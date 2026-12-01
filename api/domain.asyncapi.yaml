@@ -1,0 +1,128 @@
+asyncapi: 2.6.0
+info:
+  title: Memory Planet domain events
+  description: Интерфейс брокера. Сервис публикует событие в канал через publish и получает его по подписке subscribe.
+  version: 1.0.0
+defaultContentType: application/json
+servers:
+  broker:
+    url: nats.internal:4222
+    protocol: nats
+    description: Соединение использует TLS. Для каждого сервиса отдельно разрешены публикация и подписка на
+      нужные адреса событий.
+channels:
+  mp.{epoch}.memories.owner.changed.v1:
+    description: JetStream сохраняет сообщения на диск. Получатель запрашивает их через постоянную pull-подписку
+      и отправляет ACK после COMMIT. Отметка inbox не позволяет повтору event_id повторить изменение.
+    parameters:
+      epoch:
+        description: UUID эпохи восстановления отделяет новую линию событий от прежней.
+    publish:
+      operationId: memory_changed
+      message:
+        $ref: '#/components/messages/memory_changed'
+      summary: Опубликовать изменение воспоминания
+    subscribe:
+      operationId: consume_memory_changed
+      message:
+        $ref: '#/components/messages/memory_changed'
+      summary: Обновить пространственный индекс по событию
+  mp.{epoch}.memories.access.changed.v1:
+    description: Сообщение сохраняется в истории изменений. Отдельная подписка для этого события не предусмотрена.
+    parameters:
+      epoch:
+        description: UUID эпохи восстановления отделяет новую линию событий от прежней.
+    publish:
+      operationId: access_changed
+      message:
+        $ref: '#/components/messages/access_changed'
+      summary: Опубликовать изменение доступа
+  mp.{epoch}.memories.attachment.bound.v1:
+    description: JetStream сохраняет сообщения на диск. Получатель запрашивает их через постоянную pull-подписку
+      и отправляет ACK после COMMIT. Отметка inbox не позволяет повтору event_id повторить изменение.
+    parameters:
+      epoch:
+        description: UUID эпохи восстановления отделяет новую линию событий от прежней.
+    publish:
+      operationId: attachment_bound
+      message:
+        $ref: '#/components/messages/attachment_bound'
+      summary: Опубликовать привязку вложения
+    subscribe:
+      operationId: consume_attachment_bound
+      message:
+        $ref: '#/components/messages/attachment_bound'
+      summary: Принять привязку вложения в Media
+  mp.{epoch}.media.asset.ready.v1:
+    description: JetStream сохраняет сообщения на диск. Получатель запрашивает их через постоянную pull-подписку
+      и отправляет ACK после COMMIT. Отметка inbox не позволяет повтору event_id повторить изменение.
+    parameters:
+      epoch:
+        description: UUID эпохи восстановления отделяет новую линию событий от прежней.
+    publish:
+      operationId: file_ready
+      message:
+        $ref: '#/components/messages/file_ready'
+      summary: Опубликовать готовность файла
+    subscribe:
+      operationId: consume_file_ready
+      message:
+        $ref: '#/components/messages/file_ready'
+      summary: Обновить состояние вложения в Memories
+  mp.{epoch}.identity.account.changed.v1:
+    description: Сообщение сохраняется в истории изменений. Отдельная подписка для этого события не предусмотрена.
+    parameters:
+      epoch:
+        description: UUID эпохи восстановления отделяет новую линию событий от прежней.
+    publish:
+      operationId: account_changed
+      message:
+        $ref: '#/components/messages/account_changed'
+      summary: Опубликовать изменение аккаунта
+components:
+  messages:
+    memory_changed:
+      name: memory_changed
+      title: memories.owner.changed.v1
+      contentType: application/json
+      schemaFormat: 'application/schema+json;version=draft-2020-12'
+      payload:
+        $ref: ./events/memory_changed.schema.json
+      x-scenarios:
+      - S3
+    access_changed:
+      name: access_changed
+      title: memories.access.changed.v1
+      contentType: application/json
+      schemaFormat: 'application/schema+json;version=draft-2020-12'
+      payload:
+        $ref: ./events/access_changed.schema.json
+      x-scenarios:
+      - S5
+    attachment_bound:
+      name: attachment_bound
+      title: memories.attachment.bound.v1
+      contentType: application/json
+      schemaFormat: 'application/schema+json;version=draft-2020-12'
+      payload:
+        $ref: ./events/attachment_bound.schema.json
+      x-scenarios:
+      - S4
+    file_ready:
+      name: file_ready
+      title: media.asset.ready.v1
+      contentType: application/json
+      schemaFormat: 'application/schema+json;version=draft-2020-12'
+      payload:
+        $ref: ./events/file_ready.schema.json
+      x-scenarios:
+      - S4
+    account_changed:
+      name: account_changed
+      title: identity.account.changed.v1
+      contentType: application/json
+      schemaFormat: 'application/schema+json;version=draft-2020-12'
+      payload:
+        $ref: ./events/account_changed.schema.json
+      x-scenarios:
+      - SUPPORT
