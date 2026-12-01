@@ -1,0 +1,1846 @@
+openapi: 3.1.1
+info:
+  title: identity
+  version: 1.0.0
+  description: Контракт задаёт интерфейс Memory Planet. Поле x-scenarios связывает операцию с пользовательским
+    сценарием. Значение SUPPORT обозначает подготовительные и вспомогательные действия.
+servers:
+- url: https://identity.internal
+paths:
+  /internal/v1/auth/register:
+    post:
+      operationId: postAuthRegister
+      summary: Зарегистрировать аккаунт
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    const: verification_requested
+                required:
+                - status
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Без гарантии идемпотентности. Повтор регистрации может поставить ещё одно письмо в очередь.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/auth/verify-email:
+    post:
+      operationId: postAuthVerifyEmail
+      summary: Подтвердить почту
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+                  minLength: 15
+                  maxLength: 128
+                  description: Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает
+                    его.
+              required:
+              - token
+              - password
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Одноразовый токен активирует аккаунт один раз. Повтор может вернуть ошибку использованного
+        токена.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/auth/password-reset-requests:
+    post:
+      operationId: postAuthPasswordResetRequests
+      summary: Запросить восстановление пароля
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    const: email_requested
+                required:
+                - status
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+              - email
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Без гарантии идемпотентности. Повтор может выпустить новый токен и поставить письмо в
+        очередь.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/auth/password-resets:
+    post:
+      operationId: postAuthPasswordResets
+      summary: Установить пароль по одноразовому токену
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 15
+                  maxLength: 128
+                  description: Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает
+                    его.
+              required:
+              - token
+              - new_password
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Одноразовый токен разрешает только одну смену пароля. Повтор использованного токена может
+        вернуть ошибку.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/auth/login:
+    post:
+      operationId: postAuthLogin
+      summary: Войти в аккаунт
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            Set-Cookie:
+              description: Устанавливает cookie подтверждённого сеанса.
+              schema:
+                type: string
+              example: '__Host-mp_session=<token>; Path=/; Secure; HttpOnly; SameSite=Lax'
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+              required:
+              - email
+              - password
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Без гарантии идемпотентности. Повтор с теми же данными может создать второй сеанс.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/auth/session:
+    get:
+      operationId: getAuthSession
+      summary: Получить текущий сеанс
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters: []
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+    post:
+      operationId: checkSession
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - SUPPORT
+      summary: Проверить сеанс
+      security:
+      - Workload: []
+        SessionCookie: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/auth/logout:
+    post:
+      operationId: postAuthLogout
+      summary: Выйти из текущего сеанса
+      description: Требуется точный разрешённый Origin. При действующем сеансе также проверяется CSRF, после
+        чего сеанс отзывается. Если сеанса нет или он уже истёк либо отозван, сервер очищает cookie и возвращает
+        204. Ошибка зависимости не трактуется как истечение сеанса.
+      security:
+      - Workload: []
+        SessionCookie: []
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+        description: Заголовок обязателен, если cookie относится к действующему сеансу.
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            Set-Cookie:
+              description: Удаляет cookie сеанса.
+              schema:
+                type: string
+              example: '__Host-mp_session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax'
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Отзыв конкретного сеанса. Для уже завершённого сеанса сервер также возвращает 204.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/auth/logout-all:
+    post:
+      operationId: postAuthLogoutAll
+      summary: Завершить все сеансы
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            Set-Cookie:
+              description: Удаляет cookie сеанса.
+              schema:
+                type: string
+              example: '__Host-mp_session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax'
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_password:
+                  type: string
+              required:
+              - current_password
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Без гарантии идемпотентности. Повторный массовый отзыв может затронуть созданные позднее
+        сеансы.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/me/sessions:
+    get:
+      operationId: getMeSessions
+      summary: Получить список своих сеансов
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters: []
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SessionInfo'
+                required:
+                - items
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/me/sessions/{id}:
+    delete:
+      operationId: deleteMeSessionsId
+      summary: Отозвать выбранный сеанс
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Отзыв конкретного сеанса по ID. Сеанс остаётся отозванным при повторе.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/me/password:
+    put:
+      operationId: putMePassword
+      summary: Изменить пароль
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      responses:
+        '204':
+          description: Запрос выполнен, ответ без тела.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 15
+                  maxLength: 128
+                  description: Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает
+                    его.
+              required:
+              - current_password
+              - new_password
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Смена пароля требует действующих учётных данных. Получение прежнего результата при повторе
+        не гарантируется.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/me:
+    get:
+      operationId: getMe
+      summary: Получить свой профиль
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters: []
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+    patch:
+      operationId: patchMe
+      summary: Изменить свой профиль
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfilePatch'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/me/audit-events:
+    get:
+      operationId: getMeAuditEvents
+      summary: Получить историю действий аккаунта
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/me/deletion:
+    post:
+      operationId: postMeDeletion
+      summary: Запросить удаление аккаунта
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountDeletion'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_password:
+                  type: string
+                confirmation:
+                  type: string
+                  enum:
+                  - DELETE_ACCOUNT
+              required:
+              - current_password
+              - confirmation
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/auth/resend-verification:
+    post:
+      operationId: postAuthResendVerification
+      summary: Повторно запросить письмо подтверждения
+      security:
+      - Workload: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    const: email_requested
+                required:
+                - status
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+              - email
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: Без гарантии идемпотентности. Каждый принятый запрос может поставить письмо в очередь.
+      x-retry-policy: Автоматических повторов нет, в том числе после таймаута или обрыва.
+  /internal/v1/admin/users:
+    get:
+      operationId: getAdminUsers
+      summary: Получить список аккаунтов для администрирования
+      description: Администратор может искать аккаунты и фильтровать их по статусу.
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          maxLength: 200
+      - name: status
+        in: query
+        schema:
+          enum:
+          - active
+          - blocked
+          - pending
+          - deleted
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Страница аккаунтов, соответствующих фильтрам.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAccounts'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/admin/audit:
+    get:
+      operationId: getAdminAudit
+      summary: Получить журнал действий администратора
+      description: Администратор получает страницу журнала действий. Для следующей страницы используется курсор.
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Страница журнала действий администратора.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAudit'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/admin/users/{id}/block:
+    put:
+      operationId: putAdminUserBlock
+      summary: Изменить блокировку аккаунта
+      description: Администратор меняет статус блокировки аккаунта и указывает причину.
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат изменения статуса блокировки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMutation'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBlockChange'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/admin/users/{id}/revoke-sessions:
+    post:
+      operationId: postAdminUserRevokeSessions
+      summary: Отозвать сеансы пользователя
+      description: Администратор отзывает сеансы выбранного аккаунта и указывает причину.
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат отзыва сеансов.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMutation'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSessionRevoke'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/delegations:
+    post:
+      operationId: issueDelegation
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - S1
+      - S2L
+      - S2C
+      - S3
+      - S4
+      - S5
+      summary: Выдать ограниченный токен делегирования
+      security:
+      - Workload: []
+        SessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        description: Обязателен для операции изменения. Identity сверяет его с сеансом. BFF предварительно проверяет Origin.
+        schema:
+          type: string
+      description: Операция доступна только BFF по mTLS. Identity проверяет сеанс, полномочия для запрошенного scope и допустимого получателя до выпуска токена.
+      x-idempotency: Повторная выдача токена заново проверяет сеанс. Подпись может измениться, права пользователя
+        остаются прежними.
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DelegationRequest'
+  /internal/v1/subjects/status:batch:
+    post:
+      operationId: checkSubjects
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - S1
+      - S2L
+      - S2C
+      - S3
+      - S4
+      - S5
+      summary: Проверить статусы пользователей одним пакетом
+      security:
+      - Workload: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubjectsResponse'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubjectsRequest'
+  /internal/v1/sessions/check:
+    post:
+      operationId: checkMediaAuthority
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - S4
+      summary: Проверить полномочия на операцию с файлом
+      security:
+      - Workload: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subject'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCheck'
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-mp_session
+    Workload:
+      type: mutualTLS
+  parameters:
+    CSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Токен получен после проверки сеанса и привязан к этому сеансу.
+    Idempotency:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      description: Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match.
+        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
+        хранится и после обычного срока 24 часа.
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        field_errors:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      additionalProperties: false
+    MapPreferences:
+      type: object
+      properties:
+        simplified:
+          type: boolean
+        labels:
+          type: string
+          enum:
+          - local
+          - ru
+          - en
+        remember_view:
+          type: boolean
+      required:
+      - simplified
+      - labels
+      - remember_view
+      additionalProperties: false
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        handle:
+          type: string
+        display_name:
+          type: string
+        locale:
+          type: string
+          enum:
+          - ru
+          - en
+        display_timezone:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        avatar:
+          type: string
+        map_preferences:
+          $ref: '#/components/schemas/MapPreferences'
+        state:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        is_admin:
+          type: boolean
+          description: Операция разрешает администрирование аккаунта и не предоставляет доступ к личному содержимому.
+      required:
+      - id
+      - handle
+      - display_name
+      - locale
+      - display_timezone
+      - version
+      - avatar
+      - map_preferences
+      - created_at
+      additionalProperties: false
+    Session:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        csrf_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - user
+      - csrf_token
+      - expires_at
+      additionalProperties: false
+    SessionInfo:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+      required:
+      - id
+      - created_at
+      - last_seen_at
+      - expires_at
+      - current
+      additionalProperties: false
+    Registration:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 15
+          maxLength: 128
+          description: Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает его.
+        handle:
+          type: string
+          pattern: ^[a-zA-Z0-9_]{3,32}$
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        locale:
+          type: string
+          enum:
+          - ru
+          - en
+      required:
+      - email
+      - password
+      - handle
+      - display_name
+      additionalProperties: false
+    ProfilePatch:
+      type: object
+      properties:
+        display_name:
+          type: string
+        locale:
+          type: string
+          enum:
+          - ru
+          - en
+        display_timezone:
+          type: string
+        avatar:
+          type: string
+        map_preferences:
+          $ref: '#/components/schemas/MapPreferences'
+      required: []
+      additionalProperties: false
+    AuditEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        action:
+          type: string
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+          format: uuid
+        entity_version:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - action
+      - entity_type
+      - entity_id
+      - entity_version
+      - created_at
+      additionalProperties: false
+    AuditPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        next_cursor:
+          type: string
+      required:
+      - items
+      additionalProperties: false
+    AccountDeletion:
+      type: object
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        state:
+          const: DELETING
+        privacy_state:
+          const: APPLIED_PENDING_JOURNAL
+        sessions_revoked:
+          const: true
+        backup_retention_days:
+          const: 30
+      required:
+      - operation_id
+      - state
+      - privacy_state
+      - sessions_revoked
+      - backup_retention_days
+      additionalProperties: false
+    AdminAccount:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        handle:
+          type: string
+        display_name:
+          type: string
+        state:
+          enum:
+          - ACTIVE
+          - PENDING_VERIFICATION
+          - DELETING
+          - DELETED
+        blocked:
+          type: boolean
+        is_admin:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          minimum: 1
+      required:
+      - id
+      - email
+      - handle
+      - display_name
+      - state
+      - blocked
+      - is_admin
+      - created_at
+      - version
+    AdminAccounts:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAccount'
+          maxItems: 50
+        next_cursor:
+          type: string
+          format: uuid
+      required:
+      - items
+    AdminAuditEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        actor_id:
+          type: string
+          format: uuid
+        target_id:
+          type: string
+        action:
+          enum:
+          - account.block
+          - account.unblock
+          - account.revoke_sessions
+          - quota.override
+          - quota.inherit
+          - quota.default
+          - quota.all
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        previous_limit_bytes:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        limit_bytes:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - actor_id
+      - target_id
+      - action
+      - reason
+      - previous_limit_bytes
+      - limit_bytes
+      - created_at
+    AdminAudit:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAuditEntry'
+          maxItems: 50
+        next_cursor:
+          type: integer
+          minimum: 1
+      required:
+      - items
+    AdminMutation:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+      required:
+      - id
+    AdminBlockChange:
+      type: object
+      additionalProperties: false
+      properties:
+        blocked:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - blocked
+      - reason
+    AdminSessionRevoke:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - reason
+    TokenResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          maxLength: 8192
+      required:
+      - token
+      additionalProperties: false
+    DelegationRequest:
+      type: object
+      properties:
+        audience:
+          type: string
+          enum:
+          - memories
+          - media
+          - identity
+          - discovery
+        scope:
+          type: string
+          maxLength: 256
+      required:
+      - audience
+      - scope
+      additionalProperties: false
+    SessionCheck:
+      type: object
+      properties:
+        user_id: &id001
+          type: string
+          format: uuid
+        session_id: *id001
+        auth_version: &id002
+          type: integer
+          minimum: 1
+      required:
+      - user_id
+      - session_id
+      - auth_version
+      additionalProperties: false
+    SubjectsRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+          items: *id001
+      required:
+      - ids
+      additionalProperties: false
+    Subject:
+      type: object
+      properties:
+        id: *id001
+        display_name:
+          type: string
+        blocked:
+          type: boolean
+        state:
+          type: string
+          enum:
+          - ACTIVE
+          - DELETING
+          - DELETED
+          - PENDING_VERIFICATION
+        generation: *id002
+        auth_version: *id002
+      required:
+      - id
+      - display_name
+      - blocked
+      - state
+      - generation
+      - auth_version
+      additionalProperties: false
+    SubjectsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/Subject'
+      required:
+      - items
+      additionalProperties: false
+  responses:
+    Problem:
+      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса,
+        401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает
+        отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410,
+        для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка
+        проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус
+        500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса.
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+security:
+- Workload: []
