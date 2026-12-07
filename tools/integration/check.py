@@ -481,7 +481,7 @@ def main() -> int:
     for package in options.package or []:
         if (
             not package.startswith(("./contracts", "./pkg/platform", "./services/"))
-            or ".." in package
+            or ".." in package.split("/")
         ):
             parser.error("--package must select a package inside this repository")
     try:
