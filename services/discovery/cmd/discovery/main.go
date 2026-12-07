@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"memoryplanet/discovery/internal/cacheadmin"
 	"memoryplanet/discovery/internal/candidatecache"
 	"memoryplanet/discovery/internal/config"
 	"memoryplanet/discovery/internal/deletion"
@@ -32,6 +33,12 @@ import (
 func run(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) == 3 && os.Args[1] == "probe" {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
+	}
+	if len(os.Args) == 2 && os.Args[1] == "configure-cache-upgrade" {
+		return cacheadmin.RunUpgrade(ctx)
+	}
+	if len(os.Args) == 2 && os.Args[1] == "configure-cache" {
+		return cacheadmin.Run(ctx)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "configure-broker" {
 		deadline, cancel := context.WithTimeout(ctx, 15*time.Second)
