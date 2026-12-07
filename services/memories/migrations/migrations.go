@@ -1,0 +1,28 @@
+package migrations
+
+import (
+	"context"
+	"embed"
+
+	"memoryplanet/platform/events"
+	migration "memoryplanet/platform/migrations"
+)
+
+//go:embed *.sql
+var files embed.FS
+
+func Apply(ctx context.Context, dsn string) error {
+	steps := []migration.Migration{{Name: "000000_transport.sql", SQL: events.Schema}}
+	entries, err := files.ReadDir(".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		source, err := files.ReadFile(entry.Name())
+		if err != nil {
+			return err
+		}
+		steps = append(steps, migration.Migration{Name: entry.Name(), SQL: string(source)})
+	}
+	return migration.Apply(ctx, dsn, "memories", steps, runtimePolicy)
+}
