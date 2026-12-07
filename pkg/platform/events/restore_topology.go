@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go/jetstream"
 
-	envelope "memoryplanet/contracts/events"
 	wire "memoryplanet/contracts/recovery"
 )
 
@@ -23,6 +22,7 @@ func PrepareRestoreBroker(
 	ctx context.Context,
 	js jetstream.JetStream,
 	p wire.BrokerPlan,
+	policy StreamPolicy,
 ) (wire.BrokerReceipt, error) {
 	out := wire.BrokerReceipt{
 		Stamp:    p.Stamp,
@@ -39,19 +39,11 @@ func PrepareRestoreBroker(
 		"memoryplanet_checkpoint": digest,
 		"memoryplanet_snapshot":   p.Stamp.SnapshotID,
 	}
-	cfg := jetstream.StreamConfig{
-		Name:       out.Stream,
-		Subjects:   []string{"mp." + p.Stamp.Epoch + ".>"},
-		Retention:  jetstream.LimitsPolicy,
-		Storage:    jetstream.FileStorage,
-		Replicas:   1,
-		MaxBytes:   512 << 20,
-		MaxAge:     7 * 24 * time.Hour,
-		MaxMsgSize: envelope.MaxBytes,
-		Discard:    jetstream.DiscardNew,
-		Duplicates: 2 * time.Minute,
-		Metadata:   metadata,
+	cfg, err := policy.streamConfig(p.Stamp.Epoch)
+	if err != nil {
+		return out, err
 	}
+	cfg.Metadata = metadata
 	stream, err := js.Stream(ctx, out.Stream)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
 		stream, err = js.CreateStream(ctx, cfg)
