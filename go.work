@@ -1,0 +1,13 @@
+go 1.27.1
+
+use (
+	./contracts
+	./pkg/platform
+	./services/identity
+	./services/memories
+	./services/media
+	./services/discovery
+	./services/archives
+	./services/privacy-journal
+	./services/web-bff
+)
