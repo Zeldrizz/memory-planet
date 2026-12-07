@@ -25,6 +25,7 @@ import (
 	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/securetoken"
 	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/testkit"
 )
 
 type deletionParticipant func(context.Context, wire.DeleteCommand) (wire.DeleteReceipt, error)
@@ -178,7 +179,7 @@ func TestDeletionWaitsForJournalAndEveryOwner(t *testing.T) {
 	}
 	httpClient := servicehttp.Client(tlsConfig)
 	defer httpClient.CloseIdleConnections()
-	sink := privacysink.Client{HTTP: httpClient, Endpoint: "https://localhost:28443"}
+	sink := privacysink.Client{HTTP: httpClient, Endpoint: testkit.Endpoint(t, "MP_TEST_JOURNAL_URL", "https").String()}
 	receipt, err := sink.Append(ctx, raw)
 	if err != nil {
 		t.Fatal("real journal delivery", err)

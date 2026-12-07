@@ -50,13 +50,10 @@ func OwnedDatabase(t *testing.T, owner string) OwnedDatabaseConfig {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	address := url.URL{
-		Scheme:   "postgres",
-		Host:     "127.0.0.1:25432",
-		Path:     "/postgres",
-		RawQuery: "sslmode=disable",
-		User:     url.UserPassword("fixture_operator", fixture.Password),
-	}
+	address := Endpoint(t, "DATABASE_URL", "postgres", "postgresql")
+	address.Path = "/postgres"
+	address.User = url.UserPassword("fixture_operator", fixture.Password)
+
 	admin, err := pgx.Connect(ctx, address.String())
 	if err != nil {
 		t.Fatal("connect fixture operator")

@@ -35,7 +35,7 @@ func brokerClient(t *testing.T, directory, workload string) (*nats.Conn, jetstre
 		t.Fatal(err)
 	}
 	connection, js, err := Connect(
-		"tls://127.0.0.1:24222",
+		testkit.Endpoint(t, "MP_TEST_NATS_URL", "tls").String(),
 		nats.Secure(config),
 		nats.CustomInboxPrefix("_INBOX."+workload),
 		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, _ error) {}),

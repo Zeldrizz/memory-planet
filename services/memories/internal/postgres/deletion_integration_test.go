@@ -17,6 +17,7 @@ import (
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/testkit"
 )
 
 func TestAccountDeletionRequiresExactJournalAndCannotReprovision(t *testing.T) {
@@ -78,7 +79,7 @@ func TestAccountDeletionRequiresExactJournalAndCannotReprovision(t *testing.T) {
 	}
 	client := servicehttp.Client(config)
 	defer client.CloseIdleConnections()
-	journal := privacysink.Client{HTTP: client, Endpoint: "https://localhost:28443"}
+	journal := privacysink.Client{HTTP: client, Endpoint: testkit.Endpoint(t, "MP_TEST_JOURNAL_URL", "https").String()}
 	receipt, err := journal.Append(ctx, raw)
 	if err != nil {
 		t.Fatal(err)
