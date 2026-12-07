@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/redis/go-redis/v9"
 	wire "memoryplanet/contracts/discovery"
+	"memoryplanet/discovery/internal/cacheadmin"
 	"memoryplanet/platform/identitytls"
 )
 
@@ -129,10 +130,14 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixturePassword, err := os.ReadFile(filepath.Join(state, "credentials/fixture-operator-password"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	admins := make(map[string]*redis.Client)
 	for _, node := range f.Nodes {
 		client := redis.NewClient(&redis.Options{
-			Addr: node.Address, Username: "fixture-operator", Password: string(password),
+			Addr: node.Address, Username: "fixture-operator", Password: string(fixturePassword),
 			TLSConfig: transport, Protocol: 2, MaxRetries: -1, DialerRetries: 1,
 			DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second,
 			PoolSize: 1, MaxActiveConns: 1, DisableIdentity: true,
@@ -142,6 +147,31 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	plan, err := cacheadmin.ReadPlan(filepath.Join(state, "plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operatorFiles := identitytls.Files{
+		Certificate: filepath.Join(state, "pki/operator/cert.pem"),
+		Key:         filepath.Join(state, "pki/operator/key.pem"),
+		CA:          filepath.Join(state, "pki/operator/ca.pem"),
+	}
+	if err := cacheadmin.ConfigureUpgrade(ctx, plan, string(password), operatorFiles); err != nil {
+		t.Fatal("pristine installation upgrade gate failed", err)
+	}
+	info, err := admins[f.Nodes[0].Address].ClusterInfo(ctx).Result()
+	if err != nil || !strings.Contains(info, "cluster_slots_assigned:0") {
+		t.Fatal("upgrade gate performed an early cluster bootstrap", err)
+	}
+	if err := admins[f.Nodes[0].Address].ClusterAddSlotsRange(ctx, 0, 100).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := cacheadmin.Configure(ctx, plan, string(password), operatorFiles); err != nil {
+			t.Fatal("production cache initialization failed", err)
+		}
+	}
+	t.Log("The production initializer resumed a partial slot assignment and a repeated run made no destructive changes")
 	q := query()
 	value := result(q)
 	var sourceCalls atomic.Int64
@@ -274,5 +304,12 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		info, err := master.Info(ctx, "replication").Result()
 		return err == nil && strings.Contains(info, "role:slave") && strings.Contains(info, "master_link_status:up")
 	})
+	if err := cacheadmin.Configure(ctx, plan, string(password), operatorFiles); err != nil {
+		t.Fatal("restoring balanced primary placement failed", err)
+	}
+	if err := cacheadmin.Configure(ctx, plan, string(password), operatorFiles); err != nil {
+		t.Fatal("repeated recovered configuration failed", err)
+	}
+	read()
 	t.Log("Three primary shards with two replicated copies each; a killed primary was promoted automatically, source fallback stayed available, the same cache client resumed hits and fresh writes, and the old primary rejoined as a follower")
 }

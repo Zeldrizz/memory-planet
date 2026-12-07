@@ -75,7 +75,7 @@ class Node:
             'REDISCLI_AUTH="$(cat /run/credentials/operator-password)" '
             "exec redis-cli --raw --tls --cacert /run/workload/ca.pem "
             "--cert /run/workload/cert.pem --key /run/workload/key.pem "
-            '--user fixture-operator -h 127.0.0.1 -p "$@"',
+            '--user operator -h 127.0.0.1 -p "$@"',
             "redis-cli",
             str(self.port),
             *args,
@@ -106,6 +106,9 @@ def credentials(state: Path) -> None:
     password, operator = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     private_write(state / "credentials/discovery-password", password)
     private_write(state / "credentials/operator-password", operator)
+    fixture_operator, replicator = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    private_write(state / "credentials/fixture-operator-password", fixture_operator)
+    private_write(state / "credentials/replicator-password", replicator)
     private_write(state / "cache-signing-key", secrets.token_hex(32))
     private_write(
         state / "credentials/users.acl",
@@ -113,8 +116,14 @@ def credentials(state: Path) -> None:
         "user discovery on #"
         + hashlib.sha256(password.encode()).hexdigest()
         + " ~candidates:* +getrange +set +ping +hello +cluster|slots\n"
-        "user fixture-operator on #"
+        "user operator on #"
         + hashlib.sha256(operator.encode()).hexdigest()
+        + " +ping +hello +info +dbsize +cluster|myid +cluster|nodes +cluster|info +cluster|meet +cluster|addslotsrange +cluster|replicate +cluster|failover\n"
+        + "user replicator on #"
+        + hashlib.sha256(replicator.encode()).hexdigest()
+        + " +psync +replconf +ping\n"
+        + "user fixture-operator on #"
+        + hashlib.sha256(fixture_operator.encode()).hexdigest()
         + " ~* +@all\n",
     )
 
@@ -148,6 +157,7 @@ def start_node(
                 "tls-cluster yes",
                 "tls-replication yes",
                 "cluster-enabled yes",
+                "cluster-allow-replica-migration no",
                 "cluster-config-file /data/nodes.conf",
                 "cluster-node-timeout 1000",
                 "cluster-announce-hostname localhost",
@@ -155,8 +165,8 @@ def start_node(
                 f"cluster-announce-tls-port {port}",
                 f"cluster-announce-bus-port {port + 10000}",
                 "aclfile /run/credentials/users.acl",
-                "masteruser fixture-operator",
-                "masterauth " + (state / "credentials/operator-password").read_text(),
+                "masteruser replicator",
+                "masterauth " + (state / "credentials/replicator-password").read_text(),
                 "maxmemory 64mb",
                 "maxmemory-policy allkeys-lru",
                 'save ""',
@@ -220,47 +230,6 @@ def start_node(
     raise RuntimeError(f"Redis fixture node {index} did not start")
 
 
-def wait_members(nodes: list[Node]) -> None:
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if all(
-            "cluster_known_nodes:9" in node.cli("CLUSTER", "INFO") for node in nodes
-        ):
-            return
-        time.sleep(0.2)
-    raise RuntimeError("Redis cluster membership did not converge")
-
-
-def form_cluster(nodes: list[Node]) -> None:
-    for node in nodes[1:]:
-        if (
-            nodes[0].cli(
-                "CLUSTER", "MEET", node.peer_ip, str(node.port), str(node.port + 10000)
-            )
-            != "OK"
-        ):
-            raise RuntimeError("Redis cluster MEET failed")
-    wait_members(nodes)
-    masters = []
-    for index, (first, last) in enumerate(((0, 5460), (5461, 10922), (10923, 16383))):
-        if nodes[index].cli("CLUSTER", "ADDSLOTSRANGE", str(first), str(last)) != "OK":
-            raise RuntimeError("Redis slot allocation failed")
-        masters.append(nodes[index].cli("CLUSTER", "MYID"))
-    for index, node in enumerate(nodes[3:]):
-        if node.cli("CLUSTER", "REPLICATE", masters[index // 2]) != "OK":
-            raise RuntimeError("Redis follower setup failed")
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        infos = [node.cli("CLUSTER", "INFO") for node in nodes]
-        if all(
-            "cluster_state:ok" in info and "cluster_slots_ok:16384" in info
-            for info in infos
-        ):
-            return
-        time.sleep(0.2)
-    raise RuntimeError("Redis cluster slots did not become available")
-
-
 def run() -> None:
     local_docker_only()
     os.umask(0o077)
@@ -293,7 +262,27 @@ def run() -> None:
             start_node(stack, state, network, token, i, port)
             for i, port in enumerate(reservations)
         ]
-        form_cluster(nodes)
+        private_write(
+            state / "plan.json",
+            json.dumps(
+                {
+                    "version": 1,
+                    "zones": [
+                        {
+                            "name": f"zone-{zone}",
+                            "nodes": [
+                                {
+                                    "address": f"127.0.0.1:{node.port}",
+                                    "peer_address": f"{node.peer_ip}:{node.port}",
+                                }
+                                for node in nodes[zone * 3 : (zone + 1) * 3]
+                            ],
+                        }
+                        for zone in range(3)
+                    ],
+                }
+            ),
+        )
         private_write(
             state / "cluster.json",
             json.dumps(
@@ -310,7 +299,7 @@ def run() -> None:
             ),
         )
         print(
-            "Native Redis Cluster ready: three primaries, two replicas each, TLS and ACL enabled.",
+            "Nine fresh TLS Redis nodes ready; checking upgrade deferral, partial bootstrap, idempotency and failover.",
             flush=True,
         )
         env = os.environ | {
