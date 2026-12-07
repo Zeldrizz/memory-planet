@@ -1,3 +1,22 @@
+# Local builds and dependency caches.
 **/node_modules/
-LikeC4/dist/
+**/dist/
+**/*.tsbuildinfo
+**/__pycache__/
+**/.pytest_cache/
 .DS_Store
+
+# Terraform keeps lock files, but never local state, plans or provider caches.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+
+# Runtime credentials and generated Helm dependencies.
+.env
+.env.*
+!.env.example
+.runtime/
+.secrets/
+.local/
+deploy/memoryplanet/charts/
