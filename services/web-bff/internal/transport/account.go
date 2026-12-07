@@ -287,6 +287,13 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, session S
 	); err != nil {
 		return err
 	}
+	var operation struct {
+		OperationID string `json:"operation_id"`
+	}
+	if json.Unmarshal(out, &operation) != nil || operation.OperationID == "" {
+		return fault.New("dependency_unavailable")
+	}
+	w.Header().Set("Location", "/api/v1/operations/"+operation.OperationID+"?owner=identity")
 	s.clearCookie(w)
 	return writeJSON(w, 202, out)
 }

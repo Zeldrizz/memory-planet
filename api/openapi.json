@@ -5717,6 +5717,20 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "identity",
+                "memories",
+                "media"
+              ]
+            },
+            "description": "Service that accepted the operation. Only this owner is queried; its authorization checks remain mandatory."
           }
         ],
         "responses": {
@@ -11229,12 +11243,21 @@
           "effective": {
             "const": true,
             "type": "boolean"
+          },
+          "owner": {
+            "type": "string",
+            "enum": [
+              "identity",
+              "memories",
+              "media"
+            ]
           }
         },
         "required": [
           "operation_id",
           "privacy_state",
-          "effective"
+          "effective",
+          "owner"
         ],
         "additionalProperties": false
       },
@@ -12484,6 +12507,10 @@
           },
           "backup_retention_days": {
             "const": 30
+          },
+          "owner": {
+            "type": "string",
+            "const": "identity"
           }
         },
         "required": [
@@ -12491,7 +12518,8 @@
           "state",
           "privacy_state",
           "sessions_revoked",
-          "backup_retention_days"
+          "backup_retention_days",
+          "owner"
         ],
         "additionalProperties": false
       },

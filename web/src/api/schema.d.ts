@@ -2012,6 +2012,8 @@ export interface components {
             privacy_state: "APPLIED_PENDING_JOURNAL" | "DURABLE";
             /** @constant */
             effective: true;
+            /** @enum {string} */
+            owner: "identity" | "memories" | "media";
         };
         Friendship: {
             /** Format: uuid */
@@ -2325,6 +2327,8 @@ export interface components {
             sessions_revoked: true;
             /** @constant */
             backup_retention_days: 30;
+            /** @constant */
+            owner: "identity";
         };
         /** @description Owner-only trash metadata. Content, location and classification are deliberately cleared. */
         TrashMemory: {
@@ -4956,7 +4960,10 @@ export interface operations {
     };
     getOperationsId: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description Service that accepted the operation. Only this owner is queried; its authorization checks remain mandatory. */
+                owner: "identity" | "memories" | "media";
+            };
             header?: never;
             path: {
                 id: string;

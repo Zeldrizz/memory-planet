@@ -134,7 +134,7 @@ func (s *Server) memoryResult(
 			return e
 		}
 		op["id"] = out.ID
-		w.Header().Set("Location", "/api/v1/operations/"+out.OperationID)
+		w.Header().Set("Location", "/api/v1/operations/"+out.OperationID+"?owner=memories")
 		return writeJSON(w, 202, op)
 	}
 	record, e := p.Repository.Memory(r.Context(), p.Actor, out.ID)

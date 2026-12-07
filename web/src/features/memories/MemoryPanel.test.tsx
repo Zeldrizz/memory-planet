@@ -77,6 +77,7 @@ beforeEach(() => {
       return {
         id: stored.id,
         operation_id: 'trash-operation',
+        owner: 'memories',
         privacy_state: 'APPLIED_PENDING_JOURNAL',
         effective: true,
       } as never;
@@ -270,12 +271,13 @@ describe('memory actions and local date preservation', () => {
       resolveOld = resolve;
     });
     vi.mocked(api).mockImplementation(async (path, options) => {
-      if (path === '/operations/op1') {
+      if (path === '/operations/op1?owner=memories') {
         return oldPoll as never;
       }
-      if (path === '/operations/op2') {
+      if (path === '/operations/op2?owner=memories') {
         return {
           operation_id: 'op2',
+          owner: 'memories',
           privacy_state: 'DURABLE',
           effective: true,
         } as never;
@@ -289,6 +291,7 @@ describe('memory actions and local date preservation', () => {
         return {
           id: stored.id,
           operation_id: 'op' + ++operation,
+          owner: 'memories',
           privacy_state: 'APPLIED_PENDING_JOURNAL',
           effective: true,
         } as never;
@@ -318,6 +321,7 @@ describe('memory actions and local date preservation', () => {
     await act(async () =>
       resolveOld({
         operation_id: 'op1',
+        owner: 'memories',
         privacy_state: 'DURABLE',
         effective: true,
       }),
