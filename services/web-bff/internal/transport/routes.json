@@ -1,0 +1,898 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/v1/access-categories",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/access-categories",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/access-categories/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/access-categories/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/access-categories/{id}/audience-preview",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/access-categories/{id}/deletion",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/access-categories/{id}/grants",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/admin/audit",
+    "owner": "identity",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/admin/storage-policy",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/admin/storage-policy",
+    "owner": "media",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/admin/users",
+    "owner": "bff",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/admin/users/{id}/block",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/admin/users/{id}/quota",
+    "owner": "media",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/admin/users/{id}/revoke-sessions",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/exports",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/archives/exports",
+    "owner": "archives",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/exports/{id}",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/exports/{id}/content",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/v1/archives/exports/{id}/content",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/imports",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/archives/imports",
+    "owner": "archives",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/imports/{id}",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/archives/imports/{id}/apply",
+    "owner": "archives",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/archives/imports/{id}/cancel",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/archives/imports/{id}/items",
+    "owner": "archives",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/audience-groups",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/audience-groups",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/audience-groups/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/audience-groups/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/audience-groups/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/audience-groups/{id}/members",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/audience-groups/{id}/members/{user_id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/audience-groups/{id}/members/{user_id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "owner": "identity",
+    "public": true,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/logout-all",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/password-reset-requests",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/password-resets",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/register",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/resend-verification",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/session",
+    "owner": "identity",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/verify-email",
+    "owner": "identity",
+    "public": true,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/collections",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/collections",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/collections/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/collections/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/collections/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/collections/{id}/memories/{memory_id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/collections/{id}/memories/{memory_id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/friend-requests",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/friend-requests",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/friend-requests/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/friend-requests/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/friend-requests/{id}/accept",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/friends",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/friends/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/map/cities",
+    "owner": "discovery",
+    "public": true,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/map/clusters/expand",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/map/config",
+    "owner": "discovery",
+    "public": true,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/map/memories",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/me",
+    "owner": "identity",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/me",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/me/audit-events",
+    "owner": "bff",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/me/blocks",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/me/blocks/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/me/blocks/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/me/deletion",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/me/password",
+    "owner": "identity",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/me/sessions",
+    "owner": "identity",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/me/sessions/{id}",
+    "owner": "identity",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/me/storage",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/media/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/media/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/media/{id}/economy",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/media/{id}/economy",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/media/{id}/economy",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/media/{id}/metadata-proposals",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/media/{id}/original",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/v1/media/{id}/original",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/media/{id}/processing",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/media/{id}/reprocess",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/media/{id}/retry",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/media/{id}/variants/{variant_id}/content",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "HEAD",
+    "path": "/api/v1/media/{id}/variants/{variant_id}/content",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memories",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/memories/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memories/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memories/{id}/activity",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/memories/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/apply-metadata",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memories/{id}/audience-preview",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/memories/{id}/media-order",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memories/{id}/preview-as/{viewer}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/publish",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/purge",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/restore",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/unpublish",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/memories/{id}/uploads",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/memory-filters",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/operations/{id}",
+    "owner": "bff",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/tags",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/tags",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/tags/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/tags/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/tags/{id}",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/uploads/{id}",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/uploads/{id}/cancel",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/uploads/{id}/complete",
+    "owner": "media",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/uploads/{id}/part-urls",
+    "owner": "media",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/uploads/{id}/renew",
+    "owner": "media",
+    "public": false,
+    "body": false,
+    "stream": false
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/users/by-handle/{handle}",
+    "owner": "memories",
+    "public": false,
+    "body": false,
+    "stream": false
+  }
+]

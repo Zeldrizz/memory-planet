@@ -1,0 +1,311 @@
+import { createSHA256 } from 'hash-wasm';
+import { api, APIError } from '../../api/client';
+import { putUploadPart } from './uploadTransport';
+
+interface Part {
+  part_number: number;
+  bytes: number;
+  sha256: string;
+  etag: string;
+}
+export interface Upload {
+  import_id?: string;
+  upload_id: string;
+  asset_id: string;
+  state: string;
+  part_size: number;
+  part_count: number;
+  expected_bytes: number;
+  parts: Part[];
+}
+interface SignedPart {
+  part_number: number;
+  url: string;
+  headers: Record<string, string>;
+}
+export interface UploadProgress {
+  file: string;
+  bytes: number;
+  total: number;
+  phase: string;
+}
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+const hex = (bytes: ArrayBuffer) =>
+  Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('');
+
+function resumeKey(file: File, scope: string, userID: string) {
+  return `memoryplanet:upload:${userID}:${scope}:${file.name}:${file.size}:${file.lastModified}`;
+}
+export function clearFileUploadResume(file: File, memoryID: string, userID: string) {
+  sessionStorage.removeItem(resumeKey(file, memoryID, userID));
+}
+
+export async function uploadFile(
+  file: File,
+  memoryID: string,
+  userID: string,
+  signal: AbortSignal,
+  progress: (value: UploadProgress) => void,
+  onSession: (id: string) => void,
+): Promise<Upload> {
+  return transfer(file, memoryID, userID, signal, progress, onSession, false);
+}
+export async function uploadArchive(
+  file: File,
+  userID: string,
+  signal: AbortSignal,
+  progress: (value: UploadProgress) => void,
+  onSession: (id: string) => void,
+): Promise<Upload> {
+  return transfer(file, 'archive-import', userID, signal, progress, onSession, true);
+}
+interface Resume {
+  key: string;
+  upload_id?: string;
+}
+async function transfer(
+  file: File,
+  scope: string,
+  userID: string,
+  signal: AbortSignal,
+  progress: (value: UploadProgress) => void,
+  onSession: (id: string) => void,
+  archive: boolean,
+): Promise<Upload> {
+  const storageKey = resumeKey(file, scope, userID);
+  let upload: Upload;
+  const previous = sessionStorage.getItem(storageKey);
+  let resume: Resume;
+  try {
+    resume = previous?.startsWith('{')
+      ? (JSON.parse(previous) as Resume)
+      : { key: crypto.randomUUID(), upload_id: previous ?? undefined };
+  } catch {
+    resume = { key: crypto.randomUUID() };
+  }
+  if (typeof resume.key !== 'string') {
+    resume = { key: crypto.randomUUID() };
+  }
+  // Persist the creation key before the request: a lost response must not create
+  // another upload reservation when the same file is selected again.
+  sessionStorage.setItem(storageKey, JSON.stringify(resume));
+  if (resume.upload_id) {
+    try {
+      upload = await api<Upload>('/uploads/' + resume.upload_id, { signal });
+    } catch (error) {
+      if (!(error instanceof APIError && [404, 410].includes(error.status))) {
+        throw error;
+      }
+      sessionStorage.removeItem(storageKey);
+      return transfer(file, scope, userID, signal, progress, onSession, archive);
+    }
+  } else {
+    // MediaRecorder can return unquoted codec lists (vp8,opus), which are not
+    // valid MIME parameters. Scheduling needs only the base media type; the
+    // worker independently verifies the bytes and codecs.
+    const options = {
+      method: 'POST',
+      body: {
+        filename: file.name,
+        expected_bytes: file.size,
+        declared_mime: file.type.split(';', 1)[0].trim() || 'application/octet-stream',
+      },
+      signal,
+      key: resume.key,
+    };
+    try {
+      if (archive) {
+        upload = (await api<{ upload: Upload }>('/archives/imports', options)).upload;
+      } else {
+        upload = await api<Upload>('/memories/' + scope + '/uploads', options);
+      }
+    } catch (error) {
+      // A definitive admission rejection must not pin every later retry to the
+      // same rejected reservation after space or server policy has changed.
+      // Unknown outcomes keep their key so a lost response cannot duplicate it.
+      if (
+        error instanceof APIError &&
+        [
+          'payload_too_large',
+          'quota_exceeded',
+          'rate_limited',
+          'validation_failed',
+          'invalid_request',
+          'state_conflict',
+        ].includes(error.code)
+      ) {
+        sessionStorage.removeItem(storageKey);
+        if (previous && error.code === 'payload_too_large') {
+          return transfer(file, scope, userID, signal, progress, onSession, archive);
+        }
+      }
+      throw error;
+    }
+    resume.upload_id = upload.upload_id;
+    sessionStorage.setItem(storageKey, JSON.stringify(resume));
+  }
+  onSession(upload.upload_id);
+  const id = upload.upload_id;
+  const update = (bytes: number, phase: string) =>
+    progress({ file: file.name, bytes, total: file.size, phase });
+  update(0, 'Подготавливаем загрузку');
+  const start = Date.now();
+  while (upload.state === 'INITIALIZING') {
+    if (Date.now() - start > 30000) {
+      throw new Error('upload initialization pending');
+    }
+    await sleep(350, signal);
+    upload = await api<Upload>('/uploads/' + id, { signal });
+  }
+  if (upload.state === 'STORED' || upload.state === 'FINALIZING') {
+    sessionStorage.removeItem(storageKey);
+    update(file.size, 'Файл принят; обрабатываем');
+    return upload;
+  }
+  if (upload.state !== 'UPLOADING') {
+    sessionStorage.removeItem(storageKey);
+    throw new APIError(409, 'state_conflict');
+  }
+  const fullHash = await createSHA256();
+  fullHash.init();
+  const parts: Part[] = [];
+  // Bound both network concurrency and retained buffers. Hash in file order;
+  // receipts are assembled in that same order even when PUTs finish out of order.
+  const parallelParts = 3;
+  const transferController = new AbortController();
+  const stop = () => transferController.abort(signal.reason);
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) {
+    stop();
+  }
+  let completedBytes = 0;
+  try {
+    for (let first = 1; first <= upload.part_count; first += parallelParts) {
+      transferController.signal.throwIfAborted();
+      const batch = [];
+      for (
+        let number = first;
+        number <= Math.min(first + parallelParts - 1, upload.part_count);
+        number++
+      ) {
+        const from = (number - 1) * upload.part_size;
+        const data = await file
+          .slice(from, Math.min(from + upload.part_size, file.size))
+          .arrayBuffer();
+        fullHash.update(new Uint8Array(data));
+        const hash = hex(await crypto.subtle.digest('SHA-256', data));
+        const stored = upload.parts.find((part) => part.part_number === number);
+        if (stored && stored.sha256 !== hash) {
+          throw new APIError(409, 'idempotency_conflict');
+        }
+        batch.push({
+          part_number: number,
+          bytes: data.byteLength,
+          sha256: hash,
+          data,
+          etag: stored?.etag ?? '',
+        });
+      }
+      const pending = batch.filter((part) => !part.etag);
+      const signed = pending.length
+        ? await api<{ parts: SignedPart[] }>('/uploads/' + id + '/part-urls', {
+            method: 'POST',
+            body: {
+              parts: pending.map(({ part_number, bytes, sha256 }) => ({
+                part_number,
+                bytes,
+                sha256,
+              })),
+            },
+            signal: transferController.signal,
+          })
+        : { parts: [] };
+      const sent = batch.map((part) => (part.etag ? part.bytes : 0));
+      const report = () =>
+        update(completedBytes + sent.reduce((sum, bytes) => sum + bytes, 0), 'Передаём файл');
+      report();
+      const transfers = batch.map(async (part, index) => {
+        if (part.etag) {
+          return;
+        }
+        const target = signed.parts.find((value) => value.part_number === part.part_number);
+        if (!target) {
+          throw new Error('storage upload URL missing');
+        }
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            part.etag = await putUploadPart(
+              target.url,
+              target.headers,
+              part.data,
+              transferController.signal,
+              (bytes) => {
+                sent[index] = bytes;
+                report();
+              },
+            );
+            sent[index] = part.bytes;
+            report();
+            return;
+          } catch (error) {
+            if (transferController.signal.aborted || attempt === 2) {
+              throw error;
+            }
+            sent[index] = 0;
+            report();
+            await sleep(500 * (attempt + 1), transferController.signal);
+          }
+        }
+      });
+      try {
+        await Promise.all(transfers);
+      } catch (error) {
+        transferController.abort(error);
+        await Promise.allSettled(transfers);
+        throw error;
+      }
+      parts.push(
+        ...batch.map(({ part_number, bytes, sha256, etag }) => ({
+          part_number,
+          bytes,
+          sha256,
+          etag,
+        })),
+      );
+      completedBytes += batch.reduce((sum, part) => sum + part.bytes, 0);
+    }
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+  await api('/uploads/' + id + '/complete', {
+    method: 'POST',
+    body: { parts, expected_sha256: fullHash.digest('hex') },
+    key: 'complete:' + id,
+    signal,
+  });
+  sessionStorage.removeItem(storageKey);
+  update(file.size, 'Файл принят; обрабатываем');
+  return upload;
+}
+export function clearUploadResume(userID: string) {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('memoryplanet:upload:' + userID + ':')) {
+      sessionStorage.removeItem(key);
+    }
+  }
+}
