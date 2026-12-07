@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -112,8 +113,42 @@ func Open(c Config, files identitytls.Files) (*Redis, []byte, error) {
 }
 func (r *Redis) Close() error { return r.client.Close() }
 func (r *Redis) Read(ctx context.Context, key string) ([]byte, error) {
-	return r.client.GetRange(ctx, key, 0, maxValueBytes).Bytes()
+	raw, err := r.client.GetRange(ctx, key, 0, maxValueBytes).Bytes()
+	r.refreshTopology(err)
+	return raw, err
 }
 func (r *Redis) Write(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	return r.client.Set(ctx, key, value, ttl).Err()
+	err := r.client.Set(ctx, key, value, ttl).Err()
+	r.refreshTopology(err)
+	return err
+}
+
+// A disabled command retry must not leave the slot map pointing at a dead
+// primary. The SDK coalesces this asynchronous refresh; the failed command
+// still returns immediately and follows the ordinary source fallback.
+func (r *Redis) refreshTopology(err error) {
+	cluster, ok := r.client.(*redis.ClusterClient)
+	if ok && topologyMayHaveChanged(err) {
+		cluster.ReloadState(context.Background())
+	}
+}
+
+func topologyMayHaveChanged(err error) bool {
+	if err == nil || errors.Is(err, redis.Nil) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, redis.ErrClusterTopologyUnhealthy) {
+		return true
+	}
+	var network net.Error
+	if errors.As(err, &network) {
+		return true
+	}
+	for _, prefix := range []string{"MOVED ", "ASK ", "CLUSTERDOWN ", "READONLY ", "MASTERDOWN "} {
+		if redis.HasErrorPrefix(err, prefix) {
+			return true
+		}
+	}
+	return false
 }
