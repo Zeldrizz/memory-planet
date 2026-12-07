@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS build
-ENV GOWORK=off CGO_ENABLED=0
+ARG BUILD_GO_JOBS=2
+ENV GOWORK=off CGO_ENABLED=0 GOMAXPROCS=${BUILD_GO_JOBS} GOFLAGS=-p=${BUILD_GO_JOBS}
 WORKDIR /src
 COPY contracts/ contracts/
 COPY pkg/platform/ pkg/platform/
