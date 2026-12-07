@@ -86,3 +86,23 @@ type DeltaPage struct {
 	ChangedIDs   []string `json:"changed_ids"`
 	Items        []Point  `json:"items"`
 }
+
+func (q CandidateQuery) Valid() bool {
+	return ValidID(q.OwnerID) && q.Generation > 0 && q.Revision.Revision > 0 && !q.Tombstoned && ValidID(q.RecoveryEpoch) && q.Bounds.Valid()
+}
+
+// ValidFor rejects incomplete, stale and malformed optional index proofs.
+// A valid proof still requires the final authority and ACL check in Memories.
+func (c Candidates) ValidFor(revision Revision) bool {
+	if !c.Complete || c.Revision != revision || revision.Tombstoned || len(c.IDs) > CandidateLimit {
+		return false
+	}
+	seen := make(map[string]bool, len(c.IDs))
+	for _, id := range c.IDs {
+		if !ValidID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}

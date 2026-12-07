@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -21,6 +22,7 @@ from pki import certificates, private_write
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNERS = ("identity", "memories", "media", "discovery", "archives")
+REDIS_IMAGE = "redis:8.12.1-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434"
 NATS_IMAGE = "nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
 CONSUMERS = {
     "identity": "identity-provisioning-v1",
@@ -50,6 +52,97 @@ def start_container(stack: ExitStack, name: str, *args: str) -> None:
     stack.callback(
         subprocess.run, ["docker", "stop", "--timeout", "10", name], capture_output=True
     )
+
+
+def start_redis(stack: ExitStack, state: Path, env: dict, suffix: str) -> None:
+    directory = state / "redis"
+    password, operator = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    private_write(directory / "discovery-password", password)
+    private_write(directory / "operator-password", operator)
+    # The cache signing key belongs to Discovery; it is not mounted in Redis.
+    private_write(state / "cache-signing-key", secrets.token_hex(32))
+    private_write(
+        directory / "users.acl",
+        "\n".join(
+            [
+                "user default off",
+                "user discovery on #"
+                + hashlib.sha256(password.encode()).hexdigest()
+                + " ~candidates:* +getrange +set +ping +hello +cluster|slots",
+                "user fixture-operator on #"
+                + hashlib.sha256(operator.encode()).hexdigest()
+                + " ~* +@all",
+                "",
+            ]
+        ),
+    )
+    private_write(
+        directory / "redis.conf",
+        "\n".join(
+            [
+                "bind 0.0.0.0",
+                "port 0",
+                "tls-port 6379",
+                'tls-protocols "TLSv1.3"',
+                "tls-cert-file /run/workload/cert.pem",
+                "tls-key-file /run/workload/key.pem",
+                "tls-ca-cert-file /run/workload/ca.pem",
+                "tls-auth-clients yes",
+                "aclfile /run/credentials/users.acl",
+                "maxmemory 64mb",
+                "maxmemory-policy allkeys-lru",
+                'save ""',
+                "appendonly no",
+                "dir /data",
+                "",
+            ]
+        ),
+    )
+    name = f"mp-integration-redis-{suffix}"
+    start_container(
+        stack,
+        name,
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--memory=128m",
+        "--cpus=1",
+        "--tmpfs",
+        "/data:rw,mode=1777,size=16m",
+        "-p",
+        "127.0.0.1::6379",
+        "-v",
+        f"{directory}:/run/credentials:ro",
+        "-v",
+        f"{state}/pki/redis:/run/workload:ro",
+        REDIS_IMAGE,
+        "redis-server",
+        "/run/credentials/redis.conf",
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        ready = subprocess.run(
+            [
+                "docker",
+                "exec",
+                name,
+                "sh",
+                "-c",
+                'REDISCLI_AUTH="$(cat /run/credentials/discovery-password)" exec redis-cli --tls --cacert /run/workload/ca.pem --cert /run/workload/cert.pem --key /run/workload/key.pem --user discovery -h 127.0.0.1 -p 6379 ping',
+            ],
+            capture_output=True,
+        )
+        if ready.returncode == 0 and ready.stdout.strip() == b"PONG":
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("isolated TLS Redis did not become ready")
+    env["MP_TEST_REDIS_URL"] = f"rediss://127.0.0.1:{published_port(name,6379)}"
+    env["MP_TEST_REDIS_PASSWORD_FILE"] = str(directory / "discovery-password")
+    env["MP_TEST_REDIS_OPERATOR_PASSWORD_FILE"] = str(directory / "operator-password")
+    env["MP_TEST_REDIS_CACHE_KEY_FILE"] = str(state / "cache-signing-key")
 
 
 def wait_database(container: str) -> None:
@@ -333,6 +426,7 @@ def run(
         env["MP_TEST_NATS_STREAM_REPLICAS"] = "1"
         env["MP_TEST_NATS_STREAM_MAX_BYTES"] = str(512 << 20)
         command("go", "run", "./tools/integration/broker.go", env=env)
+        start_redis(stack, state, env, suffix)
         env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
         packages = selected or [
             "./contracts/...",
@@ -343,7 +437,7 @@ def run(
             ],
         ]
         print(
-            "Running integration tests with isolated PostgreSQL, mTLS NATS and privacy journal.",
+            "Running integration tests with isolated PostgreSQL, mTLS NATS, TLS Redis and privacy journal.",
             flush=True,
         )
         result = subprocess.run(

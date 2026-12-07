@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net"
 	"os"
@@ -11,6 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/discovery/internal/candidatecache"
 	"memoryplanet/discovery/internal/config"
 	"memoryplanet/discovery/internal/deletion"
 	"memoryplanet/discovery/internal/postgres"
@@ -93,8 +95,21 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			if err != nil {
 				return err
 			}
+			var projection transport.Projection = store
+			if c.Cache.Mode != "off" {
+				cache, key, err := candidatecache.Open(c.Cache, c.TLS)
+				if err != nil {
+					return err
+				}
+				defer cache.Close()
+				cached, err := candidatecache.New(store, cache, key, telemetry.Default().Registry)
+				if err != nil {
+					return err
+				}
+				projection = cached
+			}
 			server := transport.Server{
-				Projection: store,
+				Projection: projection,
 				Deleter:    deletion.Service{Identity: authority, Repository: store, Epoch: c.Epoch},
 				Catalog:    store,
 				Config:     c,

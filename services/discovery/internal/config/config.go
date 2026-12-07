@@ -10,10 +10,12 @@ import (
 	"github.com/google/uuid"
 
 	wire "memoryplanet/contracts/uploads"
+	"memoryplanet/discovery/internal/candidatecache"
 	"memoryplanet/platform/identitytls"
 )
 
 type Config struct {
+	Cache                                                            candidatecache.Config
 	Listen, DSN, Epoch, IdentityURL, MemoriesURL                     string
 	TLS                                                              identitytls.Files
 	MapProvider, MapStyleURL, MapKey, SearchProvider, SearchEndpoint string
@@ -72,6 +74,10 @@ func Load() (Config, error) {
 		if err != nil || c.MaxFileBytes < 0 || c.MaxFileBytes > wire.MaxBytes {
 			return c, errors.New("invalid maximum file size")
 		}
+	}
+	c.Cache, err = candidatecache.ParseConfig(os.Getenv("MP_REDIS_MODE"), os.Getenv("MP_REDIS_ADDRESSES"), os.Getenv("MP_REDIS_PASSWORD_FILE"), os.Getenv("MP_REDIS_CACHE_KEY_FILE"))
+	if err != nil {
+		return c, err
 	}
 	return c, nil
 }

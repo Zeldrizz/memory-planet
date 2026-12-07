@@ -27,9 +27,7 @@ func (s Server) projectionRoutes(mux *http.ServeMux) {
 			if err := decode(w, r, &q); err != nil {
 				return err
 			}
-			if !wire.ValidID(q.OwnerID) || q.Generation < 1 || q.Revision.Revision < 1 || q.Tombstoned ||
-				q.RecoveryEpoch != s.Config.Epoch ||
-				!q.Bounds.Valid() {
+			if !q.Valid() || q.RecoveryEpoch != s.Config.Epoch {
 				return fault.New("invalid_request")
 			}
 			out, err := s.Projection.Candidates(r.Context(), q)

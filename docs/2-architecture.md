@@ -54,7 +54,7 @@
 
 Web BFF проверяет сеанс и CSRF, затем вызывает сервис, который владеет данными. Сервисы общаются по HTTP/JSON с взаимной проверкой сертификатов (mTLS). Токен делегирования ограничен сервисом-получателем, разрешёнными действиями и сроком. Доступ к чужим записям сервис-владелец проверяет отдельно. [ADR-0001](adr/0001-service-boundaries.md)
 
-Discovery находит записи, которые могут попасть на карту, а Redis кэширует этот список. Memories берёт актуальные права из своей базы и проверяет их перед группировкой точек. Все сетевые вызовы выполняются вне SQL-транзакций.
+Discovery находит записи, которые могут попасть на карту, а Redis кэширует этот список. В кэш попадают только полные списки; их подпись привязана к ключу с редакцией и областью карты. Повреждение значения или отказ Redis переводит чтение на базу Discovery. Memories берёт актуальные права из своей базы и проверяет их перед группировкой точек. Все сетевые вызовы выполняются вне SQL-транзакций.
 
 При изменении данных сервис в той же транзакции добавляет событие в таблицу исходящих сообщений (outbox). Получатель сохраняет отметку о получении (inbox) вместе с результатом обработки и после фиксации транзакции отправляет подтверждение (ACK). При повторной доставке отметка в inbox защищает от повторного изменения данных. [ADR-0002](adr/0002-events-and-privacy.md)
 
@@ -146,7 +146,7 @@ BFF хранит сеанс в Identity. Владелец выбирает ша�
 | 2 | 2b → 11a | issueDelegation → identity_read | Identity за один вызов проверяет сеанс и выдаёт BFF токен для Memories. |
 | 3 | 3a → при нескольких авторах 12q → 6a → 11b | getMapMemories → reader_owners → checkSubjects | Memories определяет владельцев, Identity проверяет читателя и их статусы по шардам. |
 | 4, 80% действий | 12m → 8a | owner_revision → findCandidates | Для запроса одного автора Memories получает его редакцию и передаёт её вместе с поколением и эпохой восстановления в Discovery. |
-| 5, внутри 8a | 27a, затем при промахе 14a → 27b | GET candidates → find_candidates → SET candidates | Discovery ищет кандидатов в Redis. При промахе он читает базу и записывает полный ответ в кэш. |
+| 5, внутри 8a | 27a, затем при промахе 14a → 27b | GETRANGE candidates → find_candidates → SET candidates | Discovery ищет кандидатов в Redis. При промахе он читает базу и записывает полный ответ в кэш. |
 | 6, после 8a | 6a → 11b | checkSubjects → identity_subjects | После обращения к индексу Memories заново проверяет статусы владельцев. |
 | 7 | 12o | memory_map | В одном снимке базы запрос сверяет редакцию индекса, проверяет права и группирует точки. При устаревшем индексе используются все подходящие записи основной базы. |
 | 8 | — | Ответ MapPage | Ответ содержит только доступные точки и кластеры. Закрытые записи не влияют на их положение и счётчики. |
@@ -294,7 +294,7 @@ BFF хранит сеанс в Identity. Владелец выбирает ша�
 | 24a | privacy-journal → journal-disk | RPC / запись без замены / fsync (синхронный вызов) | `append_fsync` — [файл](../db/journal-disk.md) | Журнал использует event_id как имя записи и выдаёт квитанцию после устойчивой записи файла и каталога в обоих регионах. Повтор сверяет контрольную сумму. | При EINTR запись повторяется в пределах таймаута. Ошибки EIO и ENOSPC завершают попытку отказом. | Различие контрольной суммы при том же event_id считается конфликтом и возвращается вызывающему сервису. |
 | 25a | identity → privacy-journal | HTTPS / mTLS (синхронный вызов) | `appendPrivacy` — [файл](../api/privacy-journal.openapi.yaml) | Одинаковые event_id и digest обозначают одну запись журнала, поэтому повтор возвращает её квитанцию. | HTTP 503, 504 или обрыв до ответа допускают повтор, если в BUDGET остались попытки и время. | 400 — неверный запрос / 401 — ошибка аутентификации / 403 — отказ в доступе / 404 — ресурс недоступен / 409 — конфликт состояния. |
 | 26a | media → privacy-journal | HTTPS / mTLS (синхронный вызов) | `appendPrivacy` — [файл](../api/privacy-journal.openapi.yaml) | Одинаковые event_id и digest обозначают одну запись журнала, поэтому повтор возвращает её квитанцию. | HTTP 503, 504 или обрыв до ответа допускают повтор, если в BUDGET остались попытки и время. | 400 — неверный запрос / 401 — ошибка аутентификации / 403 — отказ в доступе / 404 — ресурс недоступен / 409 — конфликт состояния. |
-| 27a | discovery → redis | RESP / TLS (синхронный вызов) | `GET candidates` — [файл](../db/redis.md) | Операция возвращает текущее состояние без изменения данных. | Повтор к Redis отключён. При ошибке Discovery читает свою базу. | WRONGTYPE и NOAUTH требуют исправить тип ключа либо права Redis. |
+| 27a | discovery → redis | RESP / TLS (синхронный вызов) | `GETRANGE candidates` — [файл](../db/redis.md) | Операция возвращает текущее состояние без изменения данных. | Повтор к Redis отключён. При ошибке Discovery читает свою базу. | WRONGTYPE и NOAUTH требуют исправить тип ключа либо права Redis. |
 | 27b | discovery → redis | RESP / TLS (синхронный вызов) | `SET candidates` — [файл](../db/redis.md) | Ключ включает владельца, поколение, редакцию, эпоху восстановления и границы карты. Повтор SET записывает тот же результат. | Повтор к Redis отключён. Ошибка записи кэша не блокирует ответ. | WRONGTYPE и OOM требуют исправить тип ключа либо освободить память Redis. |
 | 28a | web → cdn | HTTPS (синхронный вызов) | `GetTile` — [файл](../db/cdn.md) | GET возвращает публичный тайл и не меняет состояние. | Для чтения тайла выделена одна попытка с отдельным бюджетом карты. | HTTP 400 и 404 возвращаются клиенту без автоматического повтора. |
 | 29a | cdn → openfreemap | HTTPS (синхронный вызов) | `GetTileOrigin` — [файл](../db/cdn.md) | Операция возвращает текущее состояние без изменения данных. | В этом вызове предусмотрена одна попытка. | HTTP 400 и 404 возвращаются клиенту без автоматического повтора. |
@@ -668,7 +668,7 @@ BFF хранит сеанс в Identity. Владелец выбирает ша�
 | 24a — append_fsync | синхронно | 1 / 150 / 0 | 1 × 150 + (1 − 1) × 0 = 150 ≤ 150 |
 | 25a — appendPrivacy | синхронно | 1 / 500 / 0 | 1 × 500 + (1 − 1) × 0 = 500 ≤ 500 |
 | 26a — appendPrivacy | синхронно | 1 / 500 / 0 | 1 × 500 + (1 − 1) × 0 = 500 ≤ 500 |
-| 27a — GET candidates | синхронно | 1 / 20 / 0 | 1 × 20 + (1 − 1) × 0 = 20 ≤ 20 |
+| 27a — GETRANGE candidates | синхронно | 1 / 20 / 0 | 1 × 20 + (1 − 1) × 0 = 20 ≤ 20 |
 | 27b — SET candidates | синхронно | 1 / 20 / 0 | 1 × 20 + (1 − 1) × 0 = 20 ≤ 20 |
 | 28a — GetTile | синхронно | 1 / 1000 / 0 | 1 × 1000 + (1 − 1) × 0 = 1000 ≤ 1000 |
 | 29a — GetTileOrigin | синхронно | 1 / 800 / 0 | 1 × 800 + (1 − 1) × 0 = 800 ≤ 800 |
@@ -760,7 +760,7 @@ BFF хранит сеанс в Identity. Владелец выбирает ша�
 | --- | --- | --- |
 | 2a и 2b | SQL 11a 50 + своя работа 10 + транспорт 10 | 70 ≤ 70 |
 | 3a | статусы 6a 100 + ревизия в 12m 100 + 8a 250 + повтор 6a 100 + итоговый SQL 12o 180 + своя работа 60 | 790 ≤ 1100 |
-| 8a | Redis GET 20 + DB 14a 150 + Redis SET 20 + проверка и сериализация 40 | 230 ≤ 250 |
+| 8a | Redis GETRANGE 20 + DB 14a 150 + Redis SET 20 + проверка и сериализация 40 | 230 ≤ 250 |
 | 3b и 3i | список друзей 12q 50 + статусы 100 + до четырёх волн 12n по 180 + слияние и транспорт 150 | 1020 ≤ 1100 |
 | 3c | 6a 100 + SQL 12a 180 + своя работа 40 | 320 ≤ 400 |
 | 3d и 3e | 6a 100 + SQL 12b/12h 180 + своя работа 40 | 320 ≤ 350 |
@@ -875,7 +875,7 @@ SLO — измеримая цель надёжности. Для p99 порог
 | identity / M3 | Identity измеряет проверку сеансов, обращения к зависимостям и результаты фоновых заданий. | memoryplanet_service_requests_total<br>memoryplanet_service_request_seconds_bucket<br>memoryplanet_service_jobs_total | Счётчики и таймеры находятся в API и обработчиках заданий. | Метрики объясняют нарушения ERR-* и LAT-*. |
 | memories / M4 | Memories считает созданные записи и переходы на основную базу при отказе индекса, измеряет время SQL и возраст незаписанного ограничения. | memoryplanet_memories_created_total<br>memoryplanet_map_index_fallback_total<br>memoryplanet_service_request_seconds_bucket<br>memoryplanet_privacy_pending_age_seconds | Метрики обновляются после транзакций и при проверке незавершённых заданий. | ERR-S3, ERR-S5, LAT-* и PRIVACY связываются с состоянием записи. |
 | media / M5 | Media измеряет переходы загрузки, резерв места, обращения к S3 и время до READY. | memoryplanet_upload_transitions_total{from,to}<br>memoryplanet_file_ready_total{outcome}<br>memoryplanet_file_ready_seconds_bucket<br>memoryplanet_quota_reserved_bytes<br>memoryplanet_s3_requests_total{operation,outcome} | Метрики формируются в обработчиках передачи, завершения и проверки файла. | ERR-S4, LAT-S4-*, QUOTA, INTEGRITY и FILE-READY проверяются по исходам загрузки. |
-| discovery / M6 | Discovery измеряет задержку применения редакций пространственного индекса. | memoryplanet_projection_publish_total{outcome}<br>memoryplanet_projection_publish_seconds_bucket<br>memoryplanet_projection_lag_seconds<br>memoryplanet_service_requests_total | Обработчик событий Discovery отмечает редакцию после фиксации изменений в базе. | FRESHNESS проверяется напрямую. LAT-S1-99 диагностируется по отставанию индекса. |
+| discovery / M6 | Discovery измеряет задержку применения редакций пространственного индекса. | memoryplanet_projection_publish_total{outcome}<br>memoryplanet_projection_publish_seconds_bucket<br>memoryplanet_projection_lag_seconds<br>memoryplanet_service_requests_total<br>memoryplanet_discovery_cache_reads_total{outcome}<br>memoryplanet_discovery_cache_writes_total{outcome}<br>memoryplanet_discovery_candidate_loads_total{outcome} | Обработчик событий Discovery отмечает редакцию после фиксации изменений в базе. | FRESHNESS проверяется напрямую. LAT-S1-99 диагностируется по отставанию индекса. |
 | privacy-journal / M7 | Журнал считает результаты приёма ограничений и измеряет время fsync. | memoryplanet_service_requests_total<br>memoryplanet_privacy_append_seconds_bucket<br>memoryplanet_journal_fsync_failures_total | Метрики находятся в обработчике записи и формирования квитанции. | PRIVACY, ERR-S5 и LAT-S5-* связываются с подтверждением журнала. |
 | identity-db / M8 | Экспортер проверяет доступность базы, число соединений и взаимные блокировки. | pg_up<br>pg_stat_database_numbackends<br>pg_stat_database_deadlocks | postgres_exporter использует отдельную роль с правами наблюдения. | Метрики помогают найти причину ERR-*. Права доступа проверяются отдельным испытанием ACL. |
 | memories-db / M9 | Измеряются доступность основного узла, транзакции и взаимные блокировки. | pg_up<br>pg_stat_database_xact_commit<br>pg_stat_database_deadlocks | postgres_exporter читает статистику базы, а pg_stat_statements помогает оценить запросы. | Метрики помогают объяснить задержки S1, S2, S3 и S5. |
