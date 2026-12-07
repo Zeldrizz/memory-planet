@@ -1,0 +1,17 @@
+.git
+.env
+.local
+**/node_modules
+web/dist
+LikeC4
+reports
+*.zip
+**/__pycache__
+.k8s-state/
+**/.generated/
+
+# Public GeoNames snapshot needed for offline first startup.
+!local/catalog/cities500.zip
+
+# Isolated Python environment for local alert checks.
+.venv-alerting/

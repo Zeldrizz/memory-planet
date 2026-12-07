@@ -1,0 +1,16 @@
+{
+  "name": "memoryplanet-api-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "openapi-typescript ../../api/openapi.json -o ../../web/src/api/schema.d.ts",
+    "check": "openapi-typescript ../../api/openapi.json -o ../../web/src/api/schema.d.ts --check",
+    "test": "node --test validate.test.mjs"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}
