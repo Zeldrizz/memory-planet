@@ -13,9 +13,10 @@ export function useOperationPolling(
   update.current = onUpdate;
   const operationID = operation?.operation_id;
   const state = operation?.privacy_state;
+  const owner = operation?.owner;
 
   useEffect(() => {
-    if (!operationID || state === 'DURABLE') {
+    if (!operationID || !owner || state === 'DURABLE') {
       return;
     }
 
@@ -25,7 +26,7 @@ export function useOperationPolling(
     async function poll() {
       let complete = false;
       try {
-        const result = await api<Operation>('/operations/' + operationID, {
+        const result = await api<Operation>('/operations/' + operationID + '?owner=' + owner, {
           signal: abort.signal,
         });
         if (abort.signal.aborted) {
@@ -47,5 +48,5 @@ export function useOperationPolling(
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [operationID, state]);
+  }, [operationID, owner, state]);
 }

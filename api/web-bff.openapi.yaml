@@ -3953,8 +3953,7 @@ paths:
         required: true
         schema:
           type: string
-          enum:
-          - memories
+          enum: [identity, memories, media]
         description: Имя сервиса, который вернул Location. BFF направляет опрос только этому владельцу операции.
       responses:
         '200':
@@ -6858,7 +6857,7 @@ components:
       properties:
         owner:
           type: string
-          const: memories
+          enum: [identity, memories, media]
         id:
           type: string
           format: uuid
@@ -7586,6 +7585,9 @@ components:
     AccountDeletion:
       type: object
       properties:
+        owner:
+          type: string
+          const: identity
         operation_id:
           type: string
           format: uuid
@@ -7598,6 +7600,7 @@ components:
         backup_retention_days:
           const: 30
       required:
+      - owner
       - operation_id
       - state
       - privacy_state

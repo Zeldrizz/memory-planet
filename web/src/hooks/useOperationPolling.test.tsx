@@ -9,6 +9,7 @@ vi.mock('../api/client', () => ({ api: vi.fn() }));
 const pending = (id: string): Operation => ({
   id: 'memory',
   operation_id: id,
+  owner: 'memories',
   privacy_state: 'APPLIED_PENDING_JOURNAL',
   effective: true,
 });
@@ -41,6 +42,9 @@ describe('operation polling', () => {
     renderHook(() => useOperationPolling(pending('one'), onUpdate));
     await advance(10_000);
     expect(api).toHaveBeenCalledTimes(1);
+    expect(api).toHaveBeenCalledWith('/operations/one?owner=memories', {
+      signal: expect.any(AbortSignal),
+    });
     await act(async () => response.resolve(durable('one')));
     expect(onUpdate).toHaveBeenCalledWith(durable('one'));
     await advance(10_000);
@@ -77,6 +81,22 @@ describe('operation polling', () => {
     await advance(2000);
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onUpdate).toHaveBeenCalledWith(durable('two'));
+  });
+
+  it('cancels the previous owner when the same operation ID changes authority', async () => {
+    const response = deferred();
+    vi.mocked(api).mockReturnValue(response.promise as never);
+    const view = renderHook(({ operation }) => useOperationPolling(operation, vi.fn()), {
+      initialProps: { operation: pending('one') },
+    });
+    await advance(2000);
+    const signal = vi.mocked(api).mock.calls[0][1]?.signal;
+    view.rerender({ operation: { ...pending('one'), owner: 'media' } });
+    expect(signal?.aborted).toBe(true);
+    await advance(2000);
+    expect(api).toHaveBeenLastCalledWith('/operations/one?owner=media', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('aborts on unmount without callbacks or another poll', async () => {

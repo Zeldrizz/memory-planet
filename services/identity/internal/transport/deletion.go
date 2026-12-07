@@ -87,8 +87,10 @@ func (s *Server) deletionRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
+			w.Header().Set("Location", "/api/v1/operations/"+out.OperationID+"?owner=identity")
 			return servicehttp.JSON(w, 202, map[string]any{
 				"operation_id":          out.OperationID,
+				"owner":                 "identity",
 				"state":                 "DELETING",
 				"privacy_state":         "APPLIED_PENDING_JOURNAL",
 				"sessions_revoked":      true,

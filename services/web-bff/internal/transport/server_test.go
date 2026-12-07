@@ -285,29 +285,6 @@ func TestAuditGlobalPaginationCutoffAndFailure(t *testing.T) {
 	unavailable = "media"
 	requireStatus(t, request(t, s, "GET", "/api/v1/me/audit-events", "", nil), 503)
 }
-func TestOperationFanoutRejectsPartialAndDuplicate(t *testing.T) {
-	for _, scenario := range []string{"none", "one", "unavailable", "duplicate"} {
-		t.Run(scenario, func(t *testing.T) {
-			s := facade(t, func(owner string, w http.ResponseWriter, r *http.Request) {
-				if scenario == "unavailable" && owner == "archives" {
-					w.WriteHeader(503)
-					_, _ = w.Write([]byte(`{"code":"dependency_unavailable"}`))
-					return
-				}
-				if (scenario != "none" && owner == "memories") ||
-					(scenario == "duplicate" && owner == "media") {
-					_ = json.NewEncoder(w).
-						Encode(map[string]any{"operation_id": actorID, "privacy_state": "DURABLE", "effective": true})
-					return
-				}
-				w.WriteHeader(404)
-				_, _ = w.Write([]byte(`{"code":"resource_not_found"}`))
-			})
-			expected := map[string]int{"none": 404, "one": 200, "unavailable": 503, "duplicate": 503}[scenario]
-			requireStatus(t, request(t, s, "GET", "/api/v1/operations/"+actorID, "", nil), expected)
-		})
-	}
-}
 func TestContentRangeStreaming(t *testing.T) {
 	s := facade(t, func(owner string, w http.ResponseWriter, r *http.Request) {
 		if owner != "media" || r.Header.Get("Range") != "bytes=2-4" {

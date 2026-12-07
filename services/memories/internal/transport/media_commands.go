@@ -84,7 +84,7 @@ func (s *Server) mediaCommandRoutes() {
 			if e != nil {
 				return e
 			}
-			w.Header().Set("Location", "/api/v1/operations/"+out.OperationID)
+			w.Header().Set("Location", "/api/v1/operations/"+out.OperationID+"?owner=memories")
 			return writeJSON(w, 202, op)
 		}),
 	)

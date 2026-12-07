@@ -100,36 +100,6 @@ func (s *Server) auditPage(w http.ResponseWriter, r *http.Request, session Sessi
 	}
 	return writeJSON(w, 200, map[string]any{"items": items, "next_cursor": next})
 }
-func (s *Server) operation(w http.ResponseWriter, r *http.Request, _ Session) error {
-	id, err := resourceID(r.PathValue("id"))
-	if err != nil {
-		return err
-	}
-	raw, errs := s.fanout(r, func(owner string) string {
-		if owner == "identity" {
-			return "/internal/v1/operations/" + id
-		}
-		return "/internal/v1/public/api/v1/operations/" + id
-	}, nil)
-	var result json.RawMessage
-	for i, data := range raw {
-		if fault.Code(errs[i]) == "resource_not_found" {
-			continue
-		}
-		if errs[i] != nil {
-			return errs[i]
-		}
-		if result != nil {
-			s.Logger.Error("duplicate operation authority", "route", r.Pattern)
-			return fault.New("dependency_unavailable")
-		}
-		result = data
-	}
-	if result == nil {
-		return fault.New("resource_not_found")
-	}
-	return writeJSON(w, 200, result)
-}
 
 // waitTick is bounded by the request deadline and is used only for a command
 // whose durable owner already accepted it; it never replays a new mutation.
