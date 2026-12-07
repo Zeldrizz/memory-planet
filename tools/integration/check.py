@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Run integration tests with fresh loopback-only dependencies and private keys."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from contextlib import ExitStack
+from pathlib import Path
+
+from pki import certificates, private_write
+
+ROOT = Path(__file__).resolve().parents[2]
+OWNERS = ("identity", "memories", "media", "discovery", "archives")
+NATS_IMAGE = "nats:2.15.0-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4"
+CONSUMERS = {
+    "identity": "identity-provisioning-v1",
+    "memories": "memories-media-events-v1",
+    "media": "media-lifecycle-v1",
+    "discovery": "discovery-projector-v1",
+    "archives": "archives-lifecycle-v1",
+}
+
+
+def command(*args: str, **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=ROOT, check=True, text=True, **kwargs)
+
+
+def published_port(container: str, port: int) -> str:
+    output = command(
+        "docker", "port", container, f"{port}/tcp", capture_output=True
+    ).stdout.strip()
+    host, separator, allocated = output.partition(":")
+    if host != "127.0.0.1" or separator != ":" or not allocated.isdigit():
+        raise RuntimeError("fixture must publish one explicit loopback port")
+    return allocated
+
+
+def start_container(stack: ExitStack, name: str, *args: str) -> None:
+    command("docker", "run", "--rm", "-d", "--name", name, *args, capture_output=True)
+    stack.callback(
+        subprocess.run, ["docker", "stop", "--timeout", "10", name], capture_output=True
+    )
+
+
+def wait_database(container: str) -> None:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        result = subprocess.run(
+            ["docker", "exec", container, "pg_isready", "-U", "postgres"],
+            capture_output=True,
+        )
+        if result.returncode == 0:
+            return
+        time.sleep(0.25)
+    raise RuntimeError("isolated PostgreSQL did not become ready")
+
+
+def bootstrap_database(container: str, manifest: dict) -> None:
+    # Identifiers are constants and generated passwords use only URL-safe bytes.
+    # SQL stays on stdin and is never printed along with fixture credentials.
+    statements = [
+        "CREATE ROLE fixture_operator SUPERUSER LOGIN;",
+        f"ALTER ROLE fixture_operator PASSWORD '{manifest['postgres_password']}';",
+        "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;",
+        "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;",
+    ]
+    for owner, credentials in manifest["owners"].items():
+        database, role = f"mp_{owner}", f"mp_{owner}_owner"
+        statements.append(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER;")
+        for kind in ("runtime", "migration"):
+            login = f"mp_{owner}_{kind}"
+            statements.append(
+                f"CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{credentials[kind + '_password']}';"
+            )
+        statements.extend(
+            [
+                f"GRANT {role} TO {database}_migration;",
+                f"CREATE DATABASE {database} OWNER {role};",
+                f"REVOKE ALL ON DATABASE {database} FROM PUBLIC;",
+                f"GRANT CONNECT ON DATABASE {database} TO {database}_runtime, {database}_migration;",
+                f"\\connect {database}",
+                "REVOKE CREATE ON SCHEMA public FROM PUBLIC;",
+                f"CREATE SCHEMA app AUTHORIZATION {role};",
+                f"CREATE SCHEMA runtime AUTHORIZATION {role};",
+                f"GRANT USAGE ON SCHEMA app, runtime TO {database}_runtime;",
+                f"ALTER DEFAULT PRIVILEGES FOR ROLE {role} IN SCHEMA app, runtime REVOKE ALL ON TABLES FROM {database}_runtime;",
+                f"ALTER DEFAULT PRIVILEGES FOR ROLE {role} IN SCHEMA app, runtime REVOKE ALL ON SEQUENCES FROM {database}_runtime;",
+                "\\connect postgres",
+            ]
+        )
+    result = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            container,
+            "psql",
+            "-X",
+            "-q",
+            "-U",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+        ],
+        input="\n".join(statements) + "\n",
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode:
+        raise RuntimeError("failed to prepare isolated database roles and schemas")
+
+
+def broker_configuration(manifest: dict) -> dict:
+    epoch = manifest["recovery_epoch"]
+    stream = "MP_DOMAIN_" + epoch.replace("-", "_")
+    users = []
+    for owner, consumer in CONSUMERS.items():
+        users.append(
+            {
+                "user": f"{owner}@memoryplanet.local",
+                "permissions": {
+                    "publish": [
+                        f"mp.{epoch}.{owner}.>",
+                        "$JS.API.INFO",
+                        f"$JS.API.CONSUMER.INFO.{stream}.{consumer}",
+                        f"$JS.API.CONSUMER.MSG.NEXT.{stream}.{consumer}",
+                        f"$JS.ACK.{stream}.{consumer}.>",
+                    ],
+                    "subscribe": [f"_INBOX.{owner}.>"],
+                },
+            }
+        )
+    users.append(
+        {
+            "user": "operator@memoryplanet.local",
+            "permissions": {
+                "publish": ["mp.>", "$JS.API.>", "$JS.ACK.>"],
+                "subscribe": ["_INBOX.operator.>"],
+            },
+        }
+    )
+    return {
+        "listen": "0.0.0.0:4222",
+        "max_payload": 256 << 10,
+        "jetstream": {
+            "store_dir": "/data",
+            "max_memory_store": 32 << 20,
+            "max_file_store": 512 << 20,
+        },
+        "tls": {
+            "cert_file": "/run/workload/cert.pem",
+            "key_file": "/run/workload/key.pem",
+            "ca_file": "/run/workload/ca.pem",
+            "verify_and_map": True,
+            "timeout": 2,
+        },
+        "authorization": {"users": users},
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def stop_process(process: subprocess.Popen) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def start_journal(stack: ExitStack, state: Path, env: dict[str, str]) -> str:
+    executable = state / "privacy-journal"
+    command(
+        "go",
+        "build",
+        "-p",
+        "2",
+        "-o",
+        str(executable),
+        "./services/privacy-journal/cmd/privacy-journal",
+        env=env,
+    )
+    port, diagnostics = free_port(), free_port()
+    while diagnostics == port:
+        diagnostics = free_port()
+    journal_env = dict(
+        env,
+        MP_LISTEN=f"127.0.0.1:{port}",
+        MP_DIAGNOSTICS_ADDR=f"127.0.0.1:{diagnostics}",
+        MP_JOURNAL_DIR=str(state / "journal"),
+    )
+    for name, file in (
+        ("MP_TLS_CERT_FILE", "cert.pem"),
+        ("MP_TLS_KEY_FILE", "key.pem"),
+        ("MP_TLS_CA_FILE", "ca.pem"),
+    ):
+        journal_env[name] = str(state / "pki" / "privacy-journal" / file)
+    output = stack.enter_context((state / "journal.log").open("w"))
+    process = subprocess.Popen(
+        [str(executable)],
+        cwd=ROOT,
+        env=journal_env,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+    stack.callback(stop_process, process)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("isolated privacy journal exited before readiness")
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{diagnostics}/health/ready", timeout=1
+            ) as response:
+                if response.status == 204:
+                    return f"https://localhost:{port}"
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.1)
+    raise RuntimeError("isolated privacy journal did not become ready")
+
+
+def run(postgres_image: str | None) -> int:
+    os.umask(0o077)
+    if postgres_image is None:
+        postgres_image = "memoryplanet-integration-postgres:local"
+        command(
+            "docker",
+            "build",
+            "-f",
+            "deploy/images/postgres.Dockerfile",
+            "-t",
+            postgres_image,
+            ".",
+        )
+    with tempfile.TemporaryDirectory(
+        prefix="memoryplanet-integration-"
+    ) as temporary, ExitStack() as stack:
+        state = Path(temporary)
+        manifest = {
+            "recovery_epoch": str(uuid.uuid4()),
+            "postgres_password": secrets.token_urlsafe(32),
+            "owners": {
+                owner: {
+                    f"{kind}_password": secrets.token_urlsafe(32)
+                    for kind in ("runtime", "migration")
+                }
+                for owner in OWNERS
+            },
+        }
+        private_write(state / "bootstrap.json", json.dumps(manifest))
+        private_write(state / "postgres-password", secrets.token_urlsafe(32))
+        certificates(state)
+        suffix = secrets.token_hex(5)
+        database, broker = (
+            f"mp-integration-sql-{suffix}",
+            f"mp-integration-nats-{suffix}",
+        )
+        start_container(
+            stack,
+            database,
+            "--memory=1g",
+            "--cpus=2",
+            "--tmpfs",
+            "/var/lib/postgresql:rw,size=768m",
+            "-p",
+            "127.0.0.1::5432",
+            "-e",
+            "POSTGRES_PASSWORD_FILE=/run/credentials/postgres-password",
+            "-v",
+            f"{state}/postgres-password:/run/credentials/postgres-password:ro",
+            postgres_image,
+            "-c",
+            "shared_buffers=64MB",
+            "-c",
+            "max_wal_size=64MB",
+            "-c",
+            "min_wal_size=32MB",
+            "-c",
+            "max_connections=60",
+            "-c",
+            "max_prepared_transactions=32",
+        )
+        wait_database(database)
+        bootstrap_database(database, manifest)
+        sql_port = published_port(database, 5432)
+        env = dict(
+            os.environ,
+            GOMAXPROCS="2",
+            MP_FIXTURE_DIR=str(state),
+            MP_RECOVERY_EPOCH=manifest["recovery_epoch"],
+            DATABASE_URL=f"postgresql://fixture_operator:{manifest['postgres_password']}@127.0.0.1:{sql_port}/postgres?sslmode=disable",
+        )
+        private_write(state / "nats.conf", json.dumps(broker_configuration(manifest)))
+        start_container(
+            stack,
+            broker,
+            "--memory=128m",
+            "--cpus=1",
+            "--tmpfs",
+            "/data:rw,size=768m",
+            "-p",
+            "127.0.0.1::4222",
+            "-v",
+            f"{state}/nats.conf:/etc/nats/nats.conf:ro",
+            "-v",
+            f"{state}/pki/nats:/run/workload:ro",
+            NATS_IMAGE,
+            "-c",
+            "/etc/nats/nats.conf",
+        )
+        env["MP_TEST_NATS_URL"] = f"tls://127.0.0.1:{published_port(broker,4222)}"
+        command("go", "run", "./tools/integration/broker.go", env=env)
+        env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
+        packages = [
+            "./contracts/...",
+            "./pkg/platform/...",
+            *[
+                f"./services/{owner}/..."
+                for owner in (*OWNERS, "web-bff", "privacy-journal")
+            ],
+        ]
+        print(
+            "Running integration tests with isolated PostgreSQL, mTLS NATS and privacy journal.",
+            flush=True,
+        )
+        result = subprocess.run(
+            [
+                "go",
+                "test",
+                "-count=1",
+                "-tags=integration",
+                "-p",
+                "1",
+                "-parallel",
+                "2",
+                "-timeout",
+                "10m",
+                *packages,
+            ],
+            cwd=ROOT,
+            env=env,
+        )
+        return result.returncode
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--postgres-image",
+        help="Use an existing local PostgreSQL/PostGIS image instead of building it",
+    )
+    options = parser.parse_args()
+    try:
+        return run(options.postgres_image)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        # Commands carry no passwords, but raw child output can contain SQL.
+        message = (
+            str(error) if isinstance(error, RuntimeError) else type(error).__name__
+        )
+        print(f"Integration fixture failed: {message}", flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
