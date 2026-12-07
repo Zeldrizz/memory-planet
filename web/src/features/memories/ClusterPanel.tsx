@@ -1,9 +1,9 @@
 import { memoryAuthor } from './attribution';
 import { t, formatLocalDate } from '../../i18n/locale';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MapPin, X } from 'lucide-react';
-import { memoryCover, previewURL } from '../media/preview';
-import { api, errorMessage, type Memory } from '../../api/client';
+import { previewURL } from '../media/preview';
+import { api, errorMessage, type MemorySummary } from '../../api/client';
 
 export function ClusterPanel({
   token,
@@ -14,16 +14,19 @@ export function ClusterPanel({
   onClose: () => void;
   onSelect: (id: string) => void;
 }) {
-  const [items, setItems] = useState<Memory[]>([]);
+  const [items, setItems] = useState<MemorySummary[]>([]);
   const [cursor, setCursor] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const paging = useRef<AbortController | null>(null);
+  const currentToken = useRef(token);
+  currentToken.current = token;
   useEffect(() => {
     const abort = new AbortController();
     setBusy(true);
     setError('');
     setItems([]);
-    void api<{ items: Memory[]; next_cursor?: string }>('/map/clusters/expand', {
+    void api<{ items: MemorySummary[]; next_cursor?: string }>('/map/clusters/expand', {
       method: 'POST',
       body: { cluster_token: token },
       signal: abort.signal,
@@ -45,24 +48,48 @@ export function ClusterPanel({
           setBusy(false);
         }
       });
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      paging.current?.abort();
+      paging.current = null;
+    };
   }, [token]);
   const more = async () => {
+    if (!cursor || busy || paging.current) {
+      return;
+    }
+    const request = new AbortController();
+    paging.current = request;
     setBusy(true);
+    setError('');
     try {
-      const page = await api<{ items: Memory[]; next_cursor?: string }>('/map/clusters/expand', {
-        method: 'POST',
-        body: { cluster_token: token, cursor },
-      });
+      const page = await api<{ items: MemorySummary[]; next_cursor?: string }>(
+        '/map/clusters/expand',
+        {
+          method: 'POST',
+          body: { cluster_token: token, cursor },
+          signal: request.signal,
+        },
+      );
+      if (request.signal.aborted || currentToken.current !== token) {
+        return;
+      }
       setItems((old) => [
         ...old,
         ...page.items.filter((item) => !old.some((existing) => existing.id === item.id)),
       ]);
       setCursor(page.next_cursor ?? '');
-    } catch (e) {
-      setError(errorMessage(e));
+    } catch (failure) {
+      if (!request.signal.aborted && currentToken.current === token) {
+        setError(errorMessage(failure));
+      }
     } finally {
-      setBusy(false);
+      if (paging.current === request) {
+        paging.current = null;
+        if (currentToken.current === token) {
+          setBusy(false);
+        }
+      }
     }
   };
   return (
@@ -79,7 +106,7 @@ export function ClusterPanel({
       </div>
       <h2>{t('Воспоминания в этом месте')}</h2>
       {items.map((item) => {
-        const cover = memoryCover(item.media);
+        const cover = item.cover;
         return (
           <button className="memory-list-open" key={item.id} onClick={() => onSelect(item.id)}>
             <span className="memory-list-icon">

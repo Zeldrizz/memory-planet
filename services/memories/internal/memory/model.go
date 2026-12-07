@@ -256,9 +256,10 @@ type Command struct {
 }
 
 type Filter struct {
-	MediaKind     string  `json:"media_kind"`
-	Bounds        *Bounds `json:"bounds,omitempty"`
-	PublishedOnly bool    `json:"published_only,omitempty"`
+	ClusterCell   *GridCell `json:"cluster_cell,omitempty"`
+	MediaKind     string    `json:"media_kind"`
+	Bounds        *Bounds   `json:"bounds,omitempty"`
+	PublishedOnly bool      `json:"published_only,omitempty"`
 
 	Owner           string `json:"owner"`
 	AuthorID        string `json:"author_id"`
@@ -273,8 +274,8 @@ type Filter struct {
 }
 
 type Page struct {
-	Items      []Record `json:"items"`
-	NextCursor string   `json:"next_cursor,omitempty"`
+	Items      []Summary `json:"items"`
+	NextCursor string    `json:"next_cursor,omitempty"`
 }
 
 type Bounds struct {
@@ -290,6 +291,7 @@ type MapPreview struct {
 }
 
 type MapItem struct {
+	Grid     *GridCell    `json:"-"`
 	Previews []MapPreview `json:"previews,omitempty"`
 	Preview  *MapPreview  `json:"preview,omitempty"`
 	Type     string       `json:"type"`

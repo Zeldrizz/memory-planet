@@ -2,6 +2,7 @@ package securetoken
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,5 +43,32 @@ func TestCursorBoundToViewerFilterAndExpiry(t *testing.T) {
 		if _, err = k.DecodeCursor(value, tc.actor, tc.filter, tc.at); err == nil {
 			t.Fatal("cursor binding bypass", tc.actor, tc.filter)
 		}
+	}
+}
+
+func TestScopedCursorKeepsBoundedLongFiltersWithoutWideningPageCursors(t *testing.T) {
+	k := Keyring{Current: "one", Keys: map[string][]byte{"one": bytes.Repeat([]byte{9}, 32)}}
+	now := time.Now()
+	filter := "cluster-v2:" + strings.Repeat("<", 500)
+	token, err := k.EncodeCursor(Cursor{Actor: "alice", Filter: filter, ExpiresAt: now.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(token) <= 2048 || len(token) > 8192 {
+		t.Fatal("fixture did not exercise a bounded long token", len(token))
+	}
+	if _, err = k.DecodeScopedCursor(token, "alice", "cluster-v2:", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = k.DecodeCursor(token, "alice", filter, now); err == nil {
+		t.Fatal("ordinary page cursor limit widened")
+	}
+	for _, tc := range []struct{ actor, prefix string }{{"bob", "cluster-v2:"}, {"alice", "other:"}} {
+		if _, err = k.DecodeScopedCursor(token, tc.actor, tc.prefix, now); err == nil {
+			t.Fatal("scope binding bypass")
+		}
+	}
+	if _, err = k.EncodeCursor(Cursor{Actor: "alice", Filter: strings.Repeat("x", 9000), ExpiresAt: now.Add(time.Minute)}); err == nil {
+		t.Fatal("unbounded signed cursor emitted")
 	}
 }

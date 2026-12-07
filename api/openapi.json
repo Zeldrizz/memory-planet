@@ -6177,10 +6177,12 @@
                 "type": "object",
                 "properties": {
                   "cluster_token": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 8192
                   },
                   "cursor": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 2048
                   },
                   "limit": {
                     "type": "integer",
@@ -11048,15 +11050,9 @@
         "properties": {
           "items": {
             "type": "array",
+            "maxItems": 100,
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Memory"
-                },
-                {
-                  "$ref": "#/components/schemas/TrashMemory"
-                }
-              ]
+              "$ref": "#/components/schemas/MemorySummary"
             }
           },
           "next_cursor": {
@@ -13048,11 +13044,6 @@
       },
       "MapPreview": {
         "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "asset_id",
-          "variant_id"
-        ],
         "properties": {
           "asset_id": {
             "type": "string",
@@ -13062,7 +13053,12 @@
             "type": "string",
             "format": "uuid"
           }
-        }
+        },
+        "required": [
+          "asset_id",
+          "variant_id"
+        ],
+        "additionalProperties": false
       },
       "AlbumMember": {
         "type": "object",
@@ -13167,6 +13163,146 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "MemorySummaryLocation": {
+        "type": "object",
+        "properties": {
+          "lon": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "lat": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "EXIF_ACCEPTED",
+              "SEARCH_ACCEPTED",
+              "DEVICE_ACCEPTED"
+            ]
+          },
+          "accuracy_m": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20000000
+          },
+          "place_label": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "lon",
+          "lat",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "MemorySummaryCaptureTime": {
+        "type": "object",
+        "properties": {
+          "local": {
+            "type": "string",
+            "maxLength": 19
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "INSTANT",
+              "DAY",
+              "MONTH",
+              "YEAR",
+              "UNKNOWN"
+            ]
+          }
+        },
+        "required": [
+          "local",
+          "precision"
+        ],
+        "additionalProperties": false
+      },
+      "MemorySummary": {
+        "type": "object",
+        "description": "Краткая карточка списка. Полный текст и описания вложений возвращаются при открытии воспоминания. Подпись места в списке ограничена 300 символами.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "creator_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "body_excerpt": {
+            "type": "string",
+            "maxLength": 280
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED",
+              "TRASHED"
+            ]
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemorySummaryLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "capture_time": {
+            "$ref": "#/components/schemas/MemorySummaryCaptureTime"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/MapPreview"
+          }
+        },
+        "required": [
+          "id",
+          "owner_id",
+          "created_by",
+          "creator_name",
+          "title",
+          "body_excerpt",
+          "version",
+          "state",
+          "location",
+          "created_at"
         ],
         "additionalProperties": false
       }

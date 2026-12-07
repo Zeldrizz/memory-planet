@@ -1,7 +1,7 @@
 package postgres
 
-// memoryJSON is the shared response projection for single reads, locked reads,
-// and paginated lists. $1 is always the viewer; callers apply the appropriate
+// memoryJSON is the complete projection for single and locked reads.
+// $1 is always the viewer; callers apply the appropriate
 // visibility/ownership predicate before returning this projection.
 const memoryJSON = `
 jsonb_build_object(

@@ -235,7 +235,12 @@ def start_journal(stack: ExitStack, state: Path, env: dict[str, str]) -> str:
     raise RuntimeError("isolated privacy journal did not become ready")
 
 
-def run(postgres_image: str | None) -> int:
+def run(
+    postgres_image: str | None,
+    selected: list[str] | None = None,
+    pattern: str | None = None,
+    verbose: bool = False,
+) -> int:
     os.umask(0o077)
     if postgres_image is None:
         postgres_image = "memoryplanet-integration-postgres:local"
@@ -329,7 +334,7 @@ def run(postgres_image: str | None) -> int:
         env["MP_TEST_NATS_STREAM_MAX_BYTES"] = str(512 << 20)
         command("go", "run", "./tools/integration/broker.go", env=env)
         env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
-        packages = [
+        packages = selected or [
             "./contracts/...",
             "./pkg/platform/...",
             *[
@@ -353,6 +358,8 @@ def run(postgres_image: str | None) -> int:
                 "2",
                 "-timeout",
                 "10m",
+                *(["-run", pattern] if pattern else []),
+                *(["-v"] if verbose else []),
                 *packages,
             ],
             cwd=ROOT,
@@ -367,9 +374,26 @@ def main() -> int:
         "--postgres-image",
         help="Use an existing local PostgreSQL/PostGIS image instead of building it",
     )
+    parser.add_argument(
+        "--package",
+        action="append",
+        help="Test one repository Go package; repeat to select several",
+    )
+    parser.add_argument("--run", help="Go test name pattern")
+    parser.add_argument(
+        "--verbose", action="store_true", help="Show individual tests and measurements"
+    )
     options = parser.parse_args()
+    for package in options.package or []:
+        if (
+            not package.startswith(("./contracts", "./pkg/platform", "./services/"))
+            or ".." in package
+        ):
+            parser.error("--package must select a package inside this repository")
     try:
-        return run(options.postgres_image)
+        return run(
+            options.postgres_image, options.package, options.run, options.verbose
+        )
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         # Commands carry no passwords, but raw child output can contain SQL.
         message = (

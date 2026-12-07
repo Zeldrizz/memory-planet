@@ -1954,7 +1954,7 @@ export interface components {
             creator_name?: string;
         };
         MemoryPage: {
-            items: (components["schemas"]["Memory"] | components["schemas"]["TrashMemory"])[];
+            items: components["schemas"]["MemorySummary"][];
             next_cursor?: string;
         };
         LibraryNode: {
@@ -2492,6 +2492,39 @@ export interface components {
         MemoryActivityPage: {
             items: components["schemas"]["MemoryActivity"][];
             next_cursor: string;
+        };
+        MemorySummaryLocation: {
+            lon: number;
+            lat: number;
+            /** @enum {string} */
+            source: "MANUAL" | "EXIF_ACCEPTED" | "SEARCH_ACCEPTED" | "DEVICE_ACCEPTED";
+            accuracy_m?: number;
+            place_label?: string;
+        };
+        MemorySummaryCaptureTime: {
+            local: string;
+            /** @enum {string} */
+            precision: "INSTANT" | "DAY" | "MONTH" | "YEAR" | "UNKNOWN";
+        };
+        /** @description Краткая карточка списка. Полный текст и описания вложений возвращаются при открытии воспоминания. Подпись места в списке ограничена 300 символами. */
+        MemorySummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            owner_id: string;
+            /** Format: uuid */
+            created_by: string | null;
+            creator_name: string;
+            title: string;
+            body_excerpt: string;
+            version: number;
+            /** @enum {string} */
+            state: "DRAFT" | "PUBLISHED" | "TRASHED";
+            location: components["schemas"]["MemorySummaryLocation"] | null;
+            /** Format: date-time */
+            created_at: string;
+            capture_time?: components["schemas"]["MemorySummaryCaptureTime"];
+            cover?: components["schemas"]["MapPreview"];
         };
     };
     responses: {

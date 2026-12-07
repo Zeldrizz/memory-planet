@@ -33,14 +33,14 @@ import {
   type AudienceScope,
 } from '../features/memories/MemoryAudience';
 import { AlbumFilter } from '../features/memories/AlbumFilter';
-import { memoryCover, previewURL } from '../features/media/preview';
+import { previewURL } from '../features/media/preview';
 import { removeMemoryFromAlbum } from '../features/memories/albumActions';
 import { LibraryFilters } from '../features/memories/LibraryFilters';
 import { ClusterPanel } from '../features/memories/ClusterPanel';
 import { AuthDialog } from '../features/auth/AuthDialog';
 import { useMemories } from '../features/memories/useMemories';
 import { MemoryPanel } from '../features/memories/MemoryPanel';
-import type { Memory, Operation } from '../api/client';
+import type { Memory, MemorySummary, Operation } from '../api/client';
 import { SettingsDialog, type LibrarySelection } from '../features/settings/SettingsDialog';
 import { Avatar } from '../components/Avatar';
 import { useMobileViewport } from './useMobileViewport';
@@ -280,9 +280,13 @@ export function App() {
       setFriendPicker(true);
     },
   };
-  const removeAlbumItem = async (record: Memory, albumID: string) => {
+  const removeAlbumItem = async (record: MemorySummary, albumID: string) => {
     try {
-      await removeMemoryFromAlbum(record, albumID);
+      const full = await api<Memory>('/memories/' + record.id);
+      if (full.version !== record.version) {
+        throw new APIError(412, 'version_conflict');
+      }
+      await removeMemoryFromAlbum(full, albumID);
       memories.refresh();
       setNotice(t('Воспоминание убрано из альбома.'));
     } catch (failure) {
@@ -373,7 +377,7 @@ export function App() {
       setNotice(errorMessage(error));
     }
   };
-  const restore = async (record: Memory) => {
+  const restore = async (record: MemorySummary) => {
     try {
       await api('/memories/' + record.id + '/restore', {
         method: 'POST',
@@ -385,7 +389,7 @@ export function App() {
       setNotice(errorMessage(error));
     }
   };
-  const purge = async (record: Memory) => {
+  const purge = async (record: MemorySummary) => {
     if (
       !window.confirm(
         t('Удалить воспоминание и его файлы окончательно? Восстановить их будет нельзя.'),
@@ -685,9 +689,9 @@ export function App() {
                 >
                   <span className="memory-list-icon">
                     <MapPin size={19} />
-                    {memoryCover(record.media) && (
+                    {record.cover && (
                       <img
-                        src={previewURL(memoryCover(record.media)!)}
+                        src={previewURL(record.cover)}
                         alt=""
                         loading="lazy"
                         decoding="async"
