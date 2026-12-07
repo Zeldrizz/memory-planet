@@ -1,0 +1,66 @@
+package migrations
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	migration "memoryplanet/platform/migrations"
+)
+
+// Runtime permissions are a service-owned, exhaustive schema contract. Add new
+// objects deliberately; recovery metadata is not writable by the application.
+var runtimePolicy = migration.RuntimePolicy{
+	Schemas: []string{
+		"app",
+		"runtime",
+	},
+	ReadWrite: []string{
+		"app.account_admin_audit",
+		"app.account_administrators",
+		"app.account_deletion_participants",
+		"app.account_deletions",
+		"app.account_provisioning",
+		"app.admin_commands",
+		"app.audit_events",
+		"app.email_tokens",
+		"app.idempotency_records",
+		"app.job_attempts",
+		"app.jobs",
+		"app.operator_commands",
+		"app.privacy_intents",
+		"app.privacy_replays",
+		"app.rate_limits",
+		"app.runtime_control",
+		"app.sessions",
+		"app.user_credentials",
+		"app.users",
+		"runtime.inbox",
+		"runtime.outbox",
+		"runtime.quarantine",
+		"runtime.rejected_messages",
+	},
+	ReadOnly: []string{
+		"app.restore_runtime",
+		"runtime.recovery_barrier",
+		"runtime.restore_activation",
+		"runtime.restore_broker",
+		"runtime.restore_event_checkpoints",
+		"runtime.schema_migrations",
+	},
+	Denied: []string{
+		"runtime.restore_history",
+	},
+	Sequences: []string{
+		"app.account_admin_audit_id_seq",
+	},
+	Execute: []string{},
+	DeniedFunctions: []string{
+		"runtime.enforce_recovery_barrier()",
+		"runtime.install_recovery_guards()",
+	},
+}
+
+func VerifyRuntimePermissions(ctx context.Context, tx pgx.Tx) error {
+	return runtimePolicy.Verify(ctx, tx, "identity")
+}
