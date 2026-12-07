@@ -28,6 +28,11 @@ func (d directory) Statuses(_ context.Context, ids []string) (wire.StatusBatch, 
 	out := wire.StatusBatch{}
 	for _, id := range ids {
 		if status, ok := d.statuses[id]; ok {
+			if status.State == "ACTIVE" && status.Provisioned {
+				status.Handle = "u_" + id[:8]
+				status.DisplayName = "Synthetic owner"
+				status.Avatar = "planet-sage"
+			}
 			out.Items = append(out.Items, status)
 		}
 	}

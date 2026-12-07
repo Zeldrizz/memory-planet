@@ -10,6 +10,7 @@ import (
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -103,5 +104,6 @@ func readIDs(w http.ResponseWriter, r *http.Request) ([]string, error) {
 			return nil, fault.New("invalid_request")
 		}
 	}
-	return input.IDs, nil
+	slices.Sort(input.IDs)
+	return slices.Compact(input.IDs), nil
 }

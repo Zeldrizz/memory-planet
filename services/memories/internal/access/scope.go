@@ -15,7 +15,6 @@ import (
 
 type Directory interface {
 	Statuses(context.Context, []string) (wire.StatusBatch, error)
-	Profiles(context.Context, []string) (wire.ProfileBatch, error)
 }
 
 type Relations interface {
@@ -69,47 +68,28 @@ func (s Service) Prepare(ctx context.Context, actor string, extra []string) (Sna
 		for _, id := range fresh {
 			requested[id] = true
 		}
-		active := []string{}
 		for _, status := range statuses.Items {
 			if !requested[status.ID] || !validStatus(status) {
 				return fault.New("dependency_unavailable")
 			}
 			delete(requested, status.ID)
 			out.Statuses = append(out.Statuses, status)
-			// An administrator's login block does not revoke sharing with friends.
+			// Profiles and access facts come from the same authoritative row.
+			// A login block does not revoke sharing with another active actor.
 			if status.State == "ACTIVE" && status.Provisioned {
-				active = append(active, status.ID)
-			}
-		}
-		if len(active) > 0 {
-			profiles, err := s.Directory.Profiles(ctx, active)
-			if err != nil {
-				return err
-			}
-			expected := make(map[string]bool, len(active))
-			for _, id := range active {
-				expected[id] = true
-			}
-			for _, profile := range profiles.Items {
-				if !expected[profile.ID] || profile.Version < 1 {
+				if status.Handle == "" || status.DisplayName == "" || status.Avatar == "" {
 					return fault.New("dependency_unavailable")
 				}
-				delete(expected, profile.ID)
-				out.Profiles = append(out.Profiles, profile)
+				out.Profiles = append(out.Profiles, wire.ProfileCard{
+					ID: status.ID, Handle: status.Handle, DisplayName: status.DisplayName,
+					Avatar: status.Avatar, Version: status.Version,
+				})
 			}
-			// Deletion may race the two reads. Fail closed and retry with fresh facts.
-			if len(expected) > 0 {
-				return fault.New("dependency_unavailable")
-			}
+		}
+		if len(requested) != 0 {
+			return fault.New("dependency_unavailable")
 		}
 		return nil
-	}
-	for len(ids) > 0 {
-		size := min(200, len(ids))
-		if err := fetch(ids[:size]); err != nil {
-			return out, err
-		}
-		ids = ids[size:]
 	}
 	after := ""
 	for {
@@ -126,12 +106,23 @@ func (s Service) Prepare(ctx context.Context, actor string, extra []string) (Sna
 			}
 			after = id
 		}
-		if err = fetch(batch); err != nil {
-			return out, err
+		ids = append(ids, batch...)
+		for len(ids) >= 200 {
+			if err = fetch(ids[:200]); err != nil {
+				return out, err
+			}
+			ids = ids[200:]
 		}
 		if len(batch) < 200 {
 			break
 		}
+	}
+	for len(ids) > 0 {
+		size := min(200, len(ids))
+		if err := fetch(ids[:size]); err != nil {
+			return out, err
+		}
+		ids = ids[size:]
 	}
 	for _, status := range out.Statuses {
 		if status.ID == actor && status.State == "ACTIVE" && status.Provisioned && !status.Blocked {

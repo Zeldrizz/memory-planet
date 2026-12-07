@@ -8,10 +8,14 @@ import (
 )
 
 func (s *Store) AccountStatus(ctx context.Context, id string) (wire.AccountStatus, error) {
-	var result wire.AccountStatus
-	err := s.Pool.QueryRow(ctx, `SELECT id::text,state,generation,auth_version,blocked_at IS NOT NULL,provisioned_at IS NOT NULL,version,EXISTS(SELECT 1 FROM app.account_administrators a WHERE a.user_id=u.id) FROM app.users u WHERE id=$1`, id).
-		Scan(&result.ID, &result.State, &result.Generation, &result.AuthVersion, &result.Blocked, &result.Provisioned, &result.Version, &result.IsAdmin)
-	return result, Translate(err)
+	batch, err := s.AccountStatusBatch(ctx, []string{id})
+	if err != nil {
+		return wire.AccountStatus{}, err
+	}
+	if len(batch.Items) != 1 {
+		return wire.AccountStatus{}, fault.New("resource_not_found")
+	}
+	return batch.Items[0], nil
 }
 
 // SessionActive always queries current rows. A valid delegation is insufficient

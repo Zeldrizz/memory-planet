@@ -10,6 +10,9 @@ type ProvisionCommand struct {
 }
 
 type AccountStatus struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name"`
+	Avatar      string `json:"avatar"`
 	IsAdmin     bool   `json:"is_admin"`
 	Version     int64  `json:"version"`
 	ID          string `json:"id"`
