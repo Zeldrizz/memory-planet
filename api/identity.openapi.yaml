@@ -1790,26 +1790,28 @@ components:
       type: object
       properties:
         id: *id001
+        handle:
+          type: string
+          maxLength: 32
         display_name:
           type: string
+          maxLength: 100
+        avatar:
+          type: string
+          maxLength: 64
         blocked:
           type: boolean
         state:
           type: string
-          enum:
-          - ACTIVE
-          - DELETING
-          - DELETED
-          - PENDING_VERIFICATION
+          enum: [ACTIVE, DELETING, DELETED, PENDING_VERIFICATION]
         generation: *id002
         auth_version: *id002
-      required:
-      - id
-      - display_name
-      - blocked
-      - state
-      - generation
-      - auth_version
+        version: *id002
+        provisioned:
+          type: boolean
+        is_admin:
+          type: boolean
+      required: [id, handle, display_name, avatar, blocked, state, generation, auth_version, version, provisioned, is_admin]
       additionalProperties: false
     SubjectsResponse:
       type: object

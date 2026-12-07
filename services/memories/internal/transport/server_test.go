@@ -39,7 +39,7 @@ func (a authorityFixture) Authorize(
 func (a authorityFixture) Statuses(context.Context, []string) (wire.StatusBatch, error) {
 	return wire.StatusBatch{
 		Items: []wire.AccountStatus{
-			{ID: a.actor, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true},
+			{ID: a.actor, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true, Handle: "test_actor", DisplayName: "Test actor", Avatar: "planet-sage"},
 		},
 	}, nil
 }

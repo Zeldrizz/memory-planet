@@ -10,7 +10,12 @@ import (
 func (s *Store) AccountStatusBatch(ctx context.Context, ids []string) (wire.StatusBatch, error) {
 	out := wire.StatusBatch{Items: []wire.AccountStatus{}}
 	rows, err := s.Pool.Query(ctx, `SELECT id::text,state,generation,auth_version,blocked_at IS NOT NULL,
-  provisioned_at IS NOT NULL,version,EXISTS(SELECT 1 FROM app.account_administrators a WHERE a.user_id=u.id) FROM app.users u WHERE id=ANY($1::uuid[]) ORDER BY id`, ids)
+  provisioned_at IS NOT NULL,version,
+  EXISTS(SELECT 1 FROM app.account_administrators a WHERE a.user_id=u.id),
+  CASE WHEN state='ACTIVE' AND provisioned_at IS NOT NULL THEN coalesce(handle,'') ELSE '' END,
+  CASE WHEN state='ACTIVE' AND provisioned_at IS NOT NULL THEN display_name ELSE '' END,
+  CASE WHEN state='ACTIVE' AND provisioned_at IS NOT NULL THEN avatar ELSE '' END
+  FROM app.users u WHERE id=ANY($1::uuid[]) ORDER BY id`, ids)
 	if err != nil {
 		return out, Translate(err)
 	}
@@ -26,6 +31,9 @@ func (s *Store) AccountStatusBatch(ctx context.Context, ids []string) (wire.Stat
 			&item.Provisioned,
 			&item.Version,
 			&item.IsAdmin,
+			&item.Handle,
+			&item.DisplayName,
+			&item.Avatar,
 		); err != nil {
 			return out, Translate(err)
 		}
