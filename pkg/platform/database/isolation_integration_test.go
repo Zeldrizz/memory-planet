@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/platform/testkit"
 )
 
 func TestRuntimeDatabaseOwnership(t *testing.T) {
@@ -36,10 +38,11 @@ func TestRuntimeDatabaseOwnership(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	source := testkit.Endpoint(t, "DATABASE_URL", "postgres", "postgresql")
 	connect := func(owner, kind, password, database string) (*pgx.Conn, error) {
 		location := url.URL{
 			Scheme:   "postgres",
-			Host:     "127.0.0.1:25432",
+			Host:     source.Host,
 			Path:     "/" + database,
 			User:     url.UserPassword("mp_"+owner+"_"+kind, password),
 			RawQuery: "sslmode=disable&connect_timeout=2",
