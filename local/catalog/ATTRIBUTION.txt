@@ -1,0 +1,7 @@
+cities500.zip contains geographic data from GeoNames.
+Source: https://download.geonames.org/export/dump/cities500.zip
+License: Creative Commons Attribution 4.0 International (CC BY 4.0).
+License text: https://creativecommons.org/licenses/by/4.0/
+Attribution: GeoNames, https://www.geonames.org/
+The snapshot is redistributed unchanged; retrieval date and SHA-256 are in metadata.json.
+This third-party data is covered by its own license, not the application license.
