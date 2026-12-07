@@ -111,17 +111,7 @@ func (s *Server) Handler() http.Handler {
 		if err != nil {
 			return err
 		}
-		return servicehttp.JSON(
-			w,
-			200,
-			map[string]any{
-				"user":         session.User,
-				"csrf_token":   csrf,
-				"expires_at":   session.AbsoluteExpiresAt,
-				"session_id":   session.ID,
-				"auth_version": session.User.AuthVersion,
-			},
-		)
+		return servicehttp.JSON(w, 200, sessionAuthority(session, csrf))
 	})
 	bff("POST /internal/v1/auth/verify-email", func(w http.ResponseWriter, r *http.Request) error {
 		if err := s.limitIP(r, "verify", time.Minute, 20); err != nil {
@@ -193,44 +183,7 @@ func (s *Server) Handler() http.Handler {
 		w.WriteHeader(204)
 		return nil
 	})
-	bff("POST /internal/v1/delegations", func(w http.ResponseWriter, r *http.Request) error {
-		session, _, err := s.authenticate(r)
-		if err != nil {
-			return err
-		}
-		var input struct {
-			Audience string `json:"audience"`
-			Scope    string `json:"scope"`
-		}
-		if err := decode(w, r, &input); err != nil {
-			return err
-		}
-		allowed := map[string]string{
-			"memories": "memory:user-command",
-			"media":    "media:user-command",
-			"archives": "archive:user-command",
-			"identity": "account:user-command",
-		}
-		if session.User.IsAdmin && input.Audience == "media" && input.Scope == "media:account-admin-read" {
-			allowed["media"] = input.Scope
-		}
-		if allowed[input.Audience] != input.Scope || input.Scope == "" {
-			return fault.New("operation_not_allowed")
-		}
-		token, err := s.Signer.Issue(
-			session.User.ID,
-			session.ID,
-			session.User.AuthVersion,
-			"web-bff",
-			input.Audience,
-			input.Scope,
-			1,
-		)
-		if err != nil {
-			return err
-		}
-		return servicehttp.JSON(w, 200, map[string]string{"token": token})
-	})
+	bff("POST /internal/v1/delegations", s.issueDelegation)
 	mux.Handle(
 		"GET /internal/v1/keys",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
@@ -318,7 +271,7 @@ func (s *Server) handle(next func(http.ResponseWriter, *http.Request) error) htt
 				status = 400
 			case "authentication_required", "invalid_credentials":
 				status = 401
-			case "operation_not_allowed", "email_verification_required", "account_blocked":
+			case "csrf_failed", "operation_not_allowed", "email_verification_required", "account_blocked":
 				status = 403
 			case "resource_not_found":
 				status = 404

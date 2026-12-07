@@ -48,13 +48,13 @@ func facade(t *testing.T, handler func(string, http.ResponseWriter, *http.Reques
 					return
 				}
 				_ = json.NewEncoder(w).
-					Encode(Session{User: User{ID: actorID, Version: 7, IsAdmin: true}, CSRF: "csrf-test", ID: actorID, AuthVersion: 9})
+					Encode(Session{User: User{ID: actorID, Version: 7, IsAdmin: true, State: "ACTIVE"}, CSRF: "csrf-test", ID: actorID, AuthVersion: 9})
 				return
 			}
 			if owner == "identity" && r.URL.Path == "/internal/v1/delegations" {
 				var input struct{ Audience, Scope string }
 				_ = json.NewDecoder(r.Body).Decode(&input)
-				_ = json.NewEncoder(w).Encode(map[string]string{"token": input.Audience + "-proof"})
+				_ = json.NewEncoder(w).Encode(delegationResult{Token: input.Audience + "-proof", Session: Session{User: User{ID: actorID, Version: 7, IsAdmin: true, State: "ACTIVE"}, CSRF: "csrf-test", ID: actorID, AuthVersion: 9, ExpiresAt: time.Now().Add(time.Hour)}})
 				return
 			}
 			handler(owner, w, r)

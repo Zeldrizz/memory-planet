@@ -31,6 +31,7 @@ type User struct {
 	CreatedAt      time.Time      `json:"created_at"`
 }
 type Session struct {
+	Blocked     bool      `json:"blocked"`
 	User        User      `json:"user"`
 	CSRF        string    `json:"csrf_token"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -61,32 +62,77 @@ func (s *Server) session(r *http.Request) (Session, error) {
 	err := s.Clients["identity"].JSON(r.Context(), "POST", "/internal/v1/auth/session", auth, nil, &out)
 	return out, err
 }
-func (s *Server) delegation(r *http.Request, owner, scope string) (string, error) {
+
+type delegationResult struct {
+	Token   string  `json:"token"`
+	Session Session `json:"session"`
+}
+
+func delegationScope(owner string) string {
+	switch owner {
+	case "memories":
+		return "memory:user-command"
+	case "media":
+		return "media:user-command"
+	case "archives":
+		return "archive:user-command"
+	default:
+		return ""
+	}
+}
+
+func (s *Server) requestDelegation(r *http.Request, owner, scope string) (delegationResult, error) {
+	var result delegationResult
 	if scope == "" {
-		scope = map[string]string{"memories": "memory:user-command", "media": "media:user-command", "archives": "archive:user-command"}[owner]
+		scope = delegationScope(owner)
 	}
 	if scope == "" {
-		return "", fault.New("operation_not_allowed")
+		return result, fault.New("operation_not_allowed")
 	}
-	var out struct {
-		Token string `json:"token"`
+	authorization := s.sessionAuthorization(r)
+	if authorization == "" {
+		return result, fault.New("authentication_required")
 	}
 	err := s.Clients["identity"].JSON(
-		r.Context(),
-		"POST",
-		"/internal/v1/delegations",
-		s.sessionAuthorization(r),
-		map[string]string{"audience": owner, "scope": scope},
-		&out,
+		r.Context(), http.MethodPost, "/internal/v1/delegations", authorization,
+		map[string]string{
+			"audience": owner, "scope": scope, "method": r.Method,
+			"csrf_token": r.Header.Get("X-CSRF-Token"),
+		},
+		&result,
 	)
+	if err != nil {
+		return result, err
+	}
+	if result.Token == "" {
+		return result, fault.New("dependency_unavailable")
+	}
+	return result, nil
+}
+
+func (s *Server) delegation(r *http.Request, owner, scope string) (string, error) {
+	result, err := s.requestDelegation(r, owner, scope)
 	if err != nil {
 		return "", err
 	}
-	if out.Token == "" {
-		return "", fault.New("dependency_unavailable")
-	}
-	return "Bearer " + out.Token, nil
+	return "Bearer " + result.Token, nil
 }
+
+func (s *Server) authorize(r *http.Request, owner string) (Session, string, error) {
+	result, err := s.requestDelegation(r, owner, "")
+	if err != nil {
+		return Session{}, "", err
+	}
+	session := result.Session
+	if session.ID == "" || session.User.ID == "" || session.CSRF == "" || session.AuthVersion < 1 {
+		return Session{}, "", fault.New("dependency_unavailable")
+	}
+	if session.Blocked || session.User.State != "ACTIVE" || !session.ExpiresAt.After(time.Now()) {
+		return Session{}, "", fault.New("authentication_required")
+	}
+	return session, "Bearer " + result.Token, nil
+}
+
 func (s *Server) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(
 		w,

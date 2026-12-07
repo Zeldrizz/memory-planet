@@ -148,9 +148,23 @@ func unsafe(method string) bool {
 
 func (s *Server) execute(w http.ResponseWriter, r *http.Request, route Route, observeStream func(string)) error {
 	var session Session
+	var authorization string
 	var err error
 	if !route.Public {
-		session, err = s.session(r)
+		if route.Path == "/api/v1/operations/{id}" {
+			if s.sessionAuthorization(r) == "" {
+				return fault.New("authentication_required")
+			}
+			route.Owner, err = operationOwner(r)
+			if err != nil {
+				return err
+			}
+		}
+		if delegationScope(route.Owner) != "" && !strings.HasPrefix(route.Path, "/api/v1/admin/") {
+			session, authorization, err = s.authorize(r, route.Owner)
+		} else {
+			session, err = s.session(r)
+		}
 		if err != nil {
 			return err
 		}
@@ -165,7 +179,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, route Route, ob
 	case "/api/v1/me/audit-events":
 		return s.auditPage(w, r, session)
 	case "/api/v1/operations/{id}":
-		return s.operation(w, r, session)
+		return s.operation(w, r, route.Owner, authorization)
 	}
 	if route.Owner == "identity" {
 		return s.account(w, r, session, route)
@@ -183,19 +197,12 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, route Route, ob
 			return err
 		}
 	}
-	auth := ""
-	if !route.Public {
-		auth, err = s.delegation(r, route.Owner, "")
-		if err != nil {
-			return err
-		}
-	}
 	path := "/internal/v1/public" + r.URL.EscapedPath()
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
 	if route.Stream {
-		return s.stream(w, r, route.Owner, path, auth, observeStream)
+		return s.stream(w, r, route.Owner, path, authorization, observeStream)
 	}
 	var body []byte
 	if route.Body {
@@ -204,7 +211,7 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, route Route, ob
 			return err
 		}
 	}
-	out, err := s.Clients[route.Owner].Request(r.Context(), r.Method, path, auth, body, s.headers(r))
+	out, err := s.Clients[route.Owner].Request(r.Context(), r.Method, path, authorization, body, s.headers(r))
 	if err != nil {
 		return err
 	}
