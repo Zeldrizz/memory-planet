@@ -29,23 +29,16 @@ type operationStatus struct {
 	Effective    bool   `json:"effective"`
 }
 
-func (s *Server) operation(w http.ResponseWriter, r *http.Request, _ Session) error {
+func (s *Server) operation(w http.ResponseWriter, r *http.Request, owner, authorization string) error {
 	id, err := resourceID(r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	owner, err := operationOwner(r)
-	if err != nil {
-		return err
-	}
 	path := "/internal/v1/operations/" + id
-	authorization := s.sessionAuthorization(r)
-	if owner != "identity" {
+	if owner == "identity" {
+		authorization = s.sessionAuthorization(r)
+	} else {
 		path = "/internal/v1/public/api/v1/operations/" + id
-		authorization, err = s.delegation(r, owner, "")
-		if err != nil {
-			return err
-		}
 	}
 	var result operationStatus
 	if err = s.Clients[owner].JSON(r.Context(), http.MethodGet, path, authorization, nil, &result); err != nil {

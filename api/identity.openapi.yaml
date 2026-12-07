@@ -354,7 +354,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Session'
+                $ref: '#/components/schemas/AuthoritySession'
         '400':
           description: Запрос имеет неверный формат.
           content:
@@ -1103,13 +1103,7 @@ paths:
       security:
       - Workload: []
         SessionCookie: []
-      parameters:
-      - name: X-CSRF-Token
-        in: header
-        description: Обязателен для операции изменения. Identity сверяет его с сеансом. BFF предварительно проверяет Origin.
-        schema:
-          type: string
-      description: Операция доступна только BFF по mTLS. Identity проверяет сеанс, полномочия для запрошенного scope и допустимого получателя до выпуска токена.
+      description: Операция доступна только BFF по mTLS. Identity проверяет сеанс, CSRF изменяющего запроса и полномочия, затем возвращает токен и сведения того же сеанса одним ответом.
       x-idempotency: Повторная выдача токена заново проверяет сеанс. Подпись может измениться, права пользователя
         остаются прежними.
       responses:
@@ -1739,25 +1733,49 @@ components:
         token:
           type: string
           maxLength: 8192
-      required:
-      - token
+        session:
+          $ref: '#/components/schemas/AuthoritySession'
+      required: [token, session]
+      additionalProperties: false
+    AuthoritySession:
+      type: object
+      properties:
+        user:
+          allOf:
+          - $ref: '#/components/schemas/User'
+          - required: [state]
+        csrf_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        session_id:
+          type: string
+          format: uuid
+        auth_version:
+          type: integer
+          minimum: 1
+        blocked:
+          type: boolean
+      required: [user, csrf_token, expires_at, session_id, auth_version, blocked]
       additionalProperties: false
     DelegationRequest:
       type: object
       properties:
         audience:
           type: string
-          enum:
-          - memories
-          - media
-          - identity
-          - discovery
+          enum: [memories, media, identity, archives]
         scope:
           type: string
           maxLength: 256
-      required:
-      - audience
-      - scope
+        method:
+          type: string
+          enum: [GET, HEAD, OPTIONS, POST, PUT, PATCH, DELETE]
+        csrf_token:
+          type: string
+          maxLength: 256
+          description: CSRF исходного браузерного запроса; обязателен для POST, PUT, PATCH и DELETE.
+      required: [audience, scope, method]
       additionalProperties: false
     SessionCheck:
       type: object
