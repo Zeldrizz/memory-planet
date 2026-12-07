@@ -1,0 +1,19 @@
+#include <tunables/global>
+# Only the container's namespace supervisor uses these setup permissions.
+# The decoder receives the stricter, mandatory BPF filter in internal/codec.
+profile memoryplanet-worker flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  userns,
+  network,
+  capability,
+  file,
+  mount,
+  umount,
+  pivot_root,
+  signal,
+  unix,
+  ptrace (read,trace) peer=memoryplanet-worker,
+  deny /proc/kcore rwklx,
+  deny /proc/sys/** wklx,
+  deny /sys/** wklx,
+}
