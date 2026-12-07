@@ -3473,6 +3473,7 @@ paths:
               properties:
                 cluster_token:
                   type: string
+                  maxLength: 8192
                 cursor:
                   type: string
                 limit:
@@ -5837,11 +5838,22 @@ components:
       additionalProperties: false
     MemorySummary:
       type: object
+      description: Краткая карточка списка. Полный текст и описания вложений возвращаются
+        при открытии воспоминания. Подпись места в списке ограничена 300 символами.
       properties:
-        cover:
-          $ref: '#/components/schemas/MapPreview'
-        id: *id001
-        owner_id: *id001
+        id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        created_by:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        creator_name:
+          type: string
         title:
           type: string
           maxLength: 200
@@ -5858,17 +5870,75 @@ components:
           - PUBLISHED
           - TRASHED
         location:
-          $ref: '#/components/schemas/Location'
+          anyOf:
+          - $ref: '#/components/schemas/MemorySummaryLocation'
+          - type: 'null'
         created_at:
           type: string
           format: date-time
+        capture_time:
+          $ref: '#/components/schemas/MemorySummaryCaptureTime'
+        cover:
+          $ref: '#/components/schemas/MapPreview'
       required:
       - id
       - owner_id
+      - created_by
+      - creator_name
       - title
       - body_excerpt
       - version
       - state
+      - location
+      - created_at
+      additionalProperties: false
+    MemorySummaryLocation:
+      type: object
+      properties:
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        source:
+          type: string
+          enum:
+          - MANUAL
+          - EXIF_ACCEPTED
+          - SEARCH_ACCEPTED
+          - DEVICE_ACCEPTED
+        accuracy_m:
+          type: integer
+          minimum: 0
+          maximum: 20000000
+        place_label:
+          type: string
+          maxLength: 300
+      required:
+      - lon
+      - lat
+      - source
+      additionalProperties: false
+    MemorySummaryCaptureTime:
+      type: object
+      properties:
+        local:
+          type: string
+          maxLength: 19
+        precision:
+          type: string
+          enum:
+          - INSTANT
+          - DAY
+          - MONTH
+          - YEAR
+          - UNKNOWN
+      required:
+      - local
+      - precision
       additionalProperties: false
   responses:
     Problem:

@@ -112,12 +112,16 @@ func (k Keyring) EncodeCursor(c Cursor) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return k.Current + "." + encoded + "." + mac, nil
+	token := k.Current + "." + encoded + "." + mac
+	if len(token) > 8192 {
+		return "", fmt.Errorf("cursor payload exceeds limit")
+	}
+	return token, nil
 }
 
-func (k Keyring) decodeCursor(value, actor string, now time.Time) (Cursor, error) {
+func (k Keyring) decodeCursor(value, actor string, now time.Time, maxBytes int) (Cursor, error) {
 	var c Cursor
-	if len(value) > 2048 {
+	if len(value) > maxBytes {
 		return c, fmt.Errorf("invalid cursor")
 	}
 	parts := strings.Split(value, ".")
@@ -139,7 +143,7 @@ func (k Keyring) decodeCursor(value, actor string, now time.Time) (Cursor, error
 }
 
 func (k Keyring) DecodeCursor(value, actor, filter string, now time.Time) (Cursor, error) {
-	c, e := k.decodeCursor(value, actor, now)
+	c, e := k.decodeCursor(value, actor, now, 2048)
 	if e != nil || c.Filter != filter {
 		return Cursor{}, fmt.Errorf("invalid cursor")
 	}
@@ -147,7 +151,7 @@ func (k Keyring) DecodeCursor(value, actor, filter string, now time.Time) (Curso
 }
 
 func (k Keyring) DecodeScopedCursor(value, actor, prefix string, now time.Time) (Cursor, error) {
-	c, e := k.decodeCursor(value, actor, now)
+	c, e := k.decodeCursor(value, actor, now, 8192)
 	if e != nil || prefix == "" || !strings.HasPrefix(c.Filter, prefix) {
 		return Cursor{}, fmt.Errorf("invalid cursor")
 	}

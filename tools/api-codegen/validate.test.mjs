@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import { observeAPI } from './validate.mjs'
+import { observeAPI, validateResponse } from './validate.mjs'
 
 test('bodyless API responses validate the status without requesting a nonexistent body', async () => {
   const page = new EventEmitter(), finish = observeAPI(page)
@@ -28,4 +28,18 @@ test('a missing document body is recorded as an evidence gap, not success', asyn
   assert.equal(result.unavailable_bodies, 1)
   assert.equal(result.responses, 0)
   assert.deepEqual(result.operations, [])
+})
+
+
+test('memory lists accept summaries and reject full record payloads', () => {
+  const item = {
+    id: '00000000-0000-4000-8000-000000000001',
+    owner_id: '00000000-0000-4000-8000-000000000002',
+    created_by: null, creator_name: '', title: 'На реке', body_excerpt: 'Краткое описание',
+    version: 1, state: 'PUBLISHED', location: null, created_at: '2026-01-02T03:04:05Z',
+  }
+  const validate = (row) => validateResponse('GET', '/api/v1/memories', 200, 'application/json', { items: [row] })
+  assert.doesNotThrow(() => validate(item))
+  assert.throws(() => validate({ ...item, body_markdown: 'Full private body', media: [] }), /additional properties/)
+  assert.throws(() => validate({ ...item, body_excerpt: 'Я'.repeat(281) }), /280/)
 })

@@ -4,7 +4,7 @@ import {
   directory,
   errorMessage,
   type LibraryNode,
-  type Memory,
+  type MemorySummary,
   type Session,
 } from '../../api/client';
 import type { Pin } from '../../map/Globe';
@@ -38,7 +38,7 @@ export interface ExtraFilters {
   withoutLocation: boolean;
 }
 export function useMemories(session: Session | null, report: (message: string) => void) {
-  const [items, setItems] = useState<Memory[]>([]);
+  const [items, setItems] = useState<MemorySummary[]>([]);
   const [pins, setPins] = useState<Pin[]>([]);
   const [pinsFilter, setPinsFilter] = useState('');
   const [categories, setCategories] = useState<LibraryNode[]>([]);
@@ -126,7 +126,7 @@ export function useMemories(session: Session | null, report: (message: string) =
     const abort = new AbortController();
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void api<{ items: Memory[]; next_cursor?: string }>('/memories?' + filters, {
+      void api<{ items: MemorySummary[]; next_cursor?: string }>('/memories?' + filters, {
         signal: abort.signal,
       })
         .then((page) => {
@@ -264,7 +264,7 @@ export function useMemories(session: Session | null, report: (message: string) =
     pagination.current = abort;
     setLoading(true);
     try {
-      const page = await api<{ items: Memory[]; next_cursor?: string }>(
+      const page = await api<{ items: MemorySummary[]; next_cursor?: string }>(
         '/memories?' + filters + '&cursor=' + encodeURIComponent(nextCursor),
         { signal: abort.signal },
       );

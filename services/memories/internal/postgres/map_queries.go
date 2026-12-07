@@ -12,26 +12,27 @@ import (
 	security "memoryplanet/platform/securetoken"
 )
 
-func (s *Store) ExpandCluster(
-	ctx context.Context,
-	actor, token, cursor string,
-	limit int,
-	keys security.Keyring,
-) (memory.Page, error) {
-	c, e := keys.DecodeScopedCursor(token, actor, "cluster-v1:", time.Now())
-	if e != nil {
+const clusterCursorPrefix = "cluster-v2:"
+
+type clusterScope struct {
+	Filter   memory.Filter   `json:"filter"`
+	Viewport memory.Bounds   `json:"viewport"`
+	Cell     memory.GridCell `json:"cell"`
+}
+
+func (s *Store) ExpandCluster(ctx context.Context, actor, token, cursor string, limit int, keys security.Keyring) (memory.Page, error) {
+	signed, err := keys.DecodeScopedCursor(token, actor, clusterCursorPrefix, time.Now())
+	if err != nil {
 		return memory.Page{}, fault.New("invalid_cursor")
 	}
-	var payload struct {
-		Filter memory.Filter `json:"filter"`
-		Bounds memory.Bounds `json:"bounds"`
-	}
-	if e = json.Unmarshal([]byte(strings.TrimPrefix(c.Filter, "cluster-v1:")), &payload); e != nil {
+	var scope clusterScope
+	if err = json.Unmarshal([]byte(strings.TrimPrefix(signed.Filter, clusterCursorPrefix)), &scope); err != nil || !scope.Viewport.Valid() || !scope.Cell.Valid() {
 		return memory.Page{}, fault.New("invalid_cursor")
 	}
-	payload.Filter.Bounds = &payload.Bounds
-	payload.Filter.PublishedOnly = true
-	return s.ListMemories(ctx, actor, payload.Filter, limit, cursor, keys)
+	scope.Filter.Bounds = &scope.Viewport
+	scope.Filter.ClusterCell = &scope.Cell
+	scope.Filter.PublishedOnly = true
+	return s.ListMemories(ctx, actor, scope.Filter, limit, cursor, keys)
 }
 
 // Facet rows use the authorized relation on every page. Neither a name nor a

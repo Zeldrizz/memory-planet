@@ -561,77 +561,6 @@ func filterArgs(actor string, f memory.Filter) []any {
 	}
 }
 
-func (s *Store) ListMemories(
-	ctx context.Context,
-	actor string,
-	f memory.Filter,
-	limit int,
-	cursor string,
-	keys security.Keyring,
-) (memory.Page, error) {
-	page := memory.Page{Items: []memory.Record{}}
-	encoded, e := json.Marshal(f)
-	if e != nil {
-		return page, e
-	}
-	filter := security.HexHash(encoded)
-	now := time.Now().UTC()
-	c := security.Cursor{
-		Actor:     actor,
-		Filter:    filter,
-		Cutoff:    now,
-		CreatedAt: now,
-		ID:        "ffffffff-ffff-ffff-ffff-ffffffffffff",
-		ExpiresAt: now.Add(15 * time.Minute),
-	}
-	if cursor != "" {
-		c, e = keys.DecodeCursor(cursor, actor, filter, now)
-		if e != nil {
-			return page, fault.New("invalid_cursor")
-		}
-	}
-	args := append(filterArgs(actor, f), c.Cutoff, c.CreatedAt, c.ID, limit+1)
-	rows, e := s.Pool.Query(
-		ctx,
-		`SELECT `+memoryJSON+` FROM app.memories m WHERE (`+filterSQL+`)
-            AND m.created_at <= $19
-            AND (m.created_at, m.id) < ($20, $21::uuid)
-        ORDER BY m.created_at DESC, m.id DESC
-        LIMIT $22
-        `,
-		args...)
-	if e != nil {
-		return page, Translate(e)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var b []byte
-		var r memory.Record
-		if e = rows.Scan(&b); e != nil {
-			return page, e
-		}
-		if e = json.Unmarshal(b, &r); e != nil {
-			return page, e
-		}
-		if r.State == "TRASHED" {
-			r.Input = memory.Input{Title: r.Title}
-			r.Media = []json.RawMessage{}
-		} // Trash has its own owner-only metadata DTO.
-		page.Items = append(page.Items, r)
-	}
-	if e = rows.Err(); e != nil {
-		return page, Translate(e)
-	}
-	if len(page.Items) > limit {
-		page.Items = page.Items[:limit]
-		last := page.Items[limit-1]
-		c.CreatedAt = last.CreatedAt
-		c.ID = last.ID
-		page.NextCursor, e = keys.EncodeCursor(c)
-	}
-	return page, e
-}
-
 func (s *Store) MapMemories(
 	ctx context.Context,
 	actor string,
@@ -686,7 +615,9 @@ func (s *Store) mapMemories(
 		                END
 		            )
 		    )
-		SELECT count(*)::int,
+		SELECT floor((x + 180) / $23::float8)::bigint,
+            floor((y + 90) / $23::float8)::bigint,
+            count(*)::int,
 		    min(id::text),
 		    CASE
 		        WHEN count(*) = 1 THEN min(title)
@@ -709,7 +640,10 @@ func (s *Store) mapMemories(
 		items := []memory.MapItem{}
 		for rows.Next() {
 			var item memory.MapItem
+			item.Grid = &memory.GridCell{Size: cell}
 			if e = rows.Scan(
+				&item.Grid.Column,
+				&item.Grid.Row,
 				&item.Count,
 				&item.ID,
 				&item.Title,
@@ -738,14 +672,14 @@ func (s *Store) mapMemories(
 		if len(items) <= 500 {
 			for i := range items {
 				if items[i].Type == "cluster" {
-					payload, _ := json.Marshal(struct {
-						Filter memory.Filter `json:"filter"`
-						Bounds memory.Bounds `json:"bounds"`
-					}{f, items[i].Bounds})
+					payload, err := json.Marshal(clusterScope{Filter: f, Viewport: b, Cell: *items[i].Grid})
+					if err != nil {
+						return nil, err
+					}
 					items[i].Token, e = keys.EncodeCursor(
 						security.Cursor{
 							Actor:     actor,
-							Filter:    "cluster-v1:" + string(payload),
+							Filter:    clusterCursorPrefix + string(payload),
 							ID:        uuid.NewString(),
 							ExpiresAt: time.Now().Add(10 * time.Minute),
 						},

@@ -6,6 +6,7 @@ export type Session = components['schemas']['Session'];
 export type MapConfig = components['schemas']['MapConfig'];
 export type Location = components['schemas']['Location'];
 export type Memory = components['schemas']['Memory'];
+export type MemorySummary = components['schemas']['MemorySummary'];
 export type LibraryNode = components['schemas']['LibraryNode'];
 export type Operation = components['schemas']['Operation'];
 export type MediaVariant = components['schemas']['MediaVariant'];
