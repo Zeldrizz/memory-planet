@@ -131,6 +131,12 @@ func pause(ctx context.Context, d time.Duration) bool {
 // ConfigureBroker is an explicit operator command; the runtime certificate has
 // no stream or consumer creation permissions.
 func ConfigureBroker(ctx context.Context) error {
+	policy, err := events.ParseStreamPolicy(
+		os.Getenv("MP_NATS_STREAM_REPLICAS"), os.Getenv("MP_NATS_STREAM_MAX_BYTES"),
+	)
+	if err != nil {
+		return err
+	}
 	files := identitytls.Files{
 		Certificate: os.Getenv("MP_TLS_CERT_FILE"),
 		Key:         os.Getenv("MP_TLS_KEY_FILE"),
@@ -150,7 +156,7 @@ func ConfigureBroker(ctx context.Context) error {
 	}
 	defer conn.Close()
 	epoch := os.Getenv("MP_RECOVERY_EPOCH")
-	if _, err = events.ConfigureStream(ctx, js, epoch); err != nil {
+	if _, err = events.ConfigureStream(ctx, js, epoch, policy); err != nil {
 		return err
 	}
 	_, err = events.ConfigureConsumer(

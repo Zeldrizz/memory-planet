@@ -21,7 +21,7 @@ from pki import certificates, private_write
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNERS = ("identity", "memories", "media", "discovery", "archives")
-NATS_IMAGE = "nats:2.15.0-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4"
+NATS_IMAGE = "nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
 CONSUMERS = {
     "identity": "identity-provisioning-v1",
     "memories": "memories-media-events-v1",
@@ -325,6 +325,8 @@ def run(postgres_image: str | None) -> int:
             "/etc/nats/nats.conf",
         )
         env["MP_TEST_NATS_URL"] = f"tls://127.0.0.1:{published_port(broker,4222)}"
+        env["MP_TEST_NATS_STREAM_REPLICAS"] = "1"
+        env["MP_TEST_NATS_STREAM_MAX_BYTES"] = str(512 << 20)
         command("go", "run", "./tools/integration/broker.go", env=env)
         env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
         packages = [

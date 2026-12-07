@@ -33,7 +33,7 @@ func prepare(ctx context.Context) error {
 	}
 	defer connection.Close()
 	epoch := os.Getenv("MP_RECOVERY_EPOCH")
-	if _, err = events.ConfigureStream(ctx, stream, epoch); err != nil {
+	if _, err = events.ConfigureStream(ctx, stream, epoch, events.StreamPolicy{Replicas: 1, MaxBytes: 512 << 20}); err != nil {
 		return err
 	}
 	_, err = events.ConfigureConsumer(ctx, stream, epoch, "memories-media-events-v1",
