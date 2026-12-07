@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS build
+ENV GOWORK=off CGO_ENABLED=0
+WORKDIR /src
+COPY contracts/ contracts/
+COPY pkg/platform/ pkg/platform/
+COPY services/privacy-journal/ services/privacy-journal/
+WORKDIR /src/services/privacy-journal
+RUN go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/privacy-journal ./cmd/privacy-journal
+
+FROM scratch
+COPY --from=build /out/privacy-journal /privacy-journal
+USER 10001:10001
+EXPOSE 8443
+ENTRYPOINT ["/privacy-journal"]
