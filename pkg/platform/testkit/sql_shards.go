@@ -1,0 +1,78 @@
+//go:build integration
+
+package testkit
+
+import (
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+type SQLShardNode struct {
+	ID           string
+	RuntimeDSN   string
+	MigrationDSN string
+	AdminDSN     string
+}
+
+type SQLShardFixture struct {
+	Epoch string
+	Nodes []SQLShardNode
+}
+
+// SQLShards is selected only by the two-primary fixture. It never uses the
+// application's DATABASE_URL or reads credentials from a running cluster.
+func SQLShards(t *testing.T, database string) SQLShardFixture {
+	t.Helper()
+	path := os.Getenv("MP_TEST_SQL_SHARDS")
+	if path == "" {
+		t.Skip("run tools/integration/shards.py for the isolated two-primary fixture")
+	}
+	if database != "routing_core" && database != "mp_discovery" {
+		t.Fatal("unknown fixture database")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 65536 {
+		t.Fatal("SQL shard fixture unavailable")
+	}
+	var manifest struct {
+		Format int    `json:"format"`
+		Epoch  string `json:"epoch"`
+		Nodes  []struct {
+			ID string `json:"id"`
+		} `json:"nodes"`
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Format != 1 || len(manifest.Nodes) != 2 {
+		t.Fatal("invalid SQL shard fixture")
+	}
+	if id, err := uuid.Parse(manifest.Epoch); err != nil || id == uuid.Nil || id.String() != manifest.Epoch {
+		t.Fatal("invalid SQL fixture epoch")
+	}
+	directory := filepath.Dir(path)
+	out := SQLShardFixture{Epoch: manifest.Epoch}
+	for index, id := range []string{"shard-a", "shard-b"} {
+		if manifest.Nodes[index].ID != id {
+			t.Fatal("unexpected fixture shard identity")
+		}
+		node := SQLShardNode{ID: id}
+		for role, destination := range map[string]*string{"runtime": &node.RuntimeDSN, "migration": &node.MigrationDSN, "admin": &node.AdminDSN} {
+			name := []string{"node-0.", "node-1."}[index] + role + ".dsn"
+			raw, err := os.ReadFile(filepath.Join(directory, name))
+			if err != nil || len(raw) > 32768 {
+				t.Fatal("SQL fixture credential unavailable")
+			}
+			endpoint, err := url.Parse(string(raw))
+			if err != nil || endpoint.Scheme != "postgresql" || endpoint.Hostname() != "127.0.0.1" || endpoint.Query().Get("sslmode") != "verify-full" {
+				t.Fatal("SQL fixture requires a loopback verified TLS endpoint")
+			}
+			endpoint.Path = "/" + database
+			*destination = endpoint.String()
+		}
+		out.Nodes = append(out.Nodes, node)
+	}
+	return out
+}

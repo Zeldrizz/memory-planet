@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	migration "memoryplanet/platform/migrations"
+	"memoryplanet/platform/shards"
 )
 
 // Runtime permissions are a service-owned, exhaustive schema contract. Add new
@@ -44,10 +45,12 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.schema_migrations",
 	},
 	Denied: []string{
+		"runtime.shard_identity",
+		"runtime.bucket_routes",
 		"runtime.restore_history",
 	},
 	Sequences: []string{},
-	Execute:   []string{},
+	Execute:   []string{shards.OwnerBucketSignature, shards.RequireBucketSignature},
 	DeniedFunctions: []string{
 		"runtime.enforce_recovery_barrier()",
 		"runtime.install_recovery_guards()",

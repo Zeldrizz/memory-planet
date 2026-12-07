@@ -16,7 +16,9 @@ WORKLOADS = (
     "privacy-journal",
     "operator",
     "nats",
+    "postgres",
     "redis",
+    "redis-exporter",
 )
 
 
@@ -56,7 +58,14 @@ def openssl(*arguments: str) -> bytes:
     return result.stdout
 
 
-def certificates(state: Path) -> None:
+def certificates(state: Path, *, key_algorithm: str = "ed25519") -> None:
+    algorithms = {
+        "ed25519": ["ed25519"],
+        "ec-p256": ["ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"],
+    }
+    if key_algorithm not in algorithms:
+        raise ValueError("unsupported fixture certificate key algorithm")
+    key_options = algorithms[key_algorithm]
     pki = state / "pki"
     authority = pki / "authority"
     authority.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -68,7 +77,7 @@ def certificates(state: Path) -> None:
             "req",
             "-x509",
             "-newkey",
-            "ed25519",
+            *key_options,
             "-noenc",
             "-days",
             "30",
@@ -120,7 +129,7 @@ def certificates(state: Path) -> None:
                 "req",
                 "-new",
                 "-newkey",
-                "ed25519",
+                *key_options,
                 "-noenc",
                 "-subj",
                 f"/CN={workload}",

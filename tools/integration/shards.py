@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Verify SQL bucket routing on two fresh, TLS-only PostgreSQL primaries."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from contextlib import ExitStack
+from pathlib import Path
+from urllib.parse import urlencode
+
+from check import bootstrap_database, published_port
+from pki import certificates, private_write
+from redis_cluster import local_docker_only
+
+ROOT = Path(__file__).resolve().parents[2]
+LABEL = "memoryplanet.test.sql-shards"
+START = """set -eu
+cp /run/input/cert.pem /run/pg/cert.pem
+cp /run/input/key.pem /run/pg/key.pem
+cp /run/input/ca.pem /run/pg/ca.pem
+cp /run/input/admin-password /run/pg/admin-password
+chmod 600 /run/pg/key.pem /run/pg/admin-password
+chown -R 26:26 /run/pg
+runuser -u postgres -- initdb -D /var/lib/postgresql/data --no-locale --encoding=UTF8 --auth-local=trust --auth-host=scram-sha-256 --pwfile=/run/pg/admin-password >/dev/null
+printf '%s\n' 'local all all trust' 'hostssl all all 0.0.0.0/0 scram-sha-256' 'hostnossl all all 0.0.0.0/0 reject' | runuser -u postgres -- tee /var/lib/postgresql/data/pg_hba.conf >/dev/null
+exec runuser -u postgres -- postgres -D /var/lib/postgresql/data \
+ -c listen_addresses=0.0.0.0 -c unix_socket_directories=/tmp \
+ -c ssl=on -c ssl_cert_file=/run/pg/cert.pem -c ssl_key_file=/run/pg/key.pem \
+ -c ssl_ca_file=/run/pg/ca.pem -c ssl_min_protocol_version=TLSv1.3 \
+ -c ssl_max_protocol_version=TLSv1.3 -c max_connections=30 \
+ -c max_prepared_transactions=16 -c shared_buffers=32MB \
+ -c log_min_messages=error -c log_min_error_statement=panic
+"""
+
+
+def command(*args: str, **kwargs) -> str:
+    result = subprocess.run(
+        args,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=kwargs.pop("timeout", 30),
+        **kwargs,
+    )
+    if result.returncode:
+        # SQL, DSNs and private certificate paths never reach the test transcript.
+        raise RuntimeError(f"{args[0]} failed in the isolated shard fixture")
+    return result.stdout.strip()
+
+
+def owned(name: str, token: str) -> dict:
+    state = json.loads(command("docker", "inspect", name))[0]
+    if state["Config"].get("Labels", {}).get(LABEL) != token:
+        raise RuntimeError("refusing to alter a container outside this fixture")
+    return state
+
+
+def cleanup(name: str, token: str) -> None:
+    try:
+        state = owned(name, token)
+        if state["State"].get("Paused"):
+            command("docker", "unpause", name)
+        command("docker", "rm", "-f", "-v", name)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        print(
+            "Could not clean a fixture container; inspect its test label.", flush=True
+        )
+
+
+def sql(container: str, source: str) -> None:
+    command(
+        "docker",
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-q",
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        input=source,
+    )
+
+
+def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> dict:
+    directory = state / f"input-{index}"
+    directory.mkdir(mode=0o755)
+    for filename in ("cert.pem", "key.pem", "ca.pem"):
+        shutil.copyfile(state / "pki/postgres" / filename, directory / filename)
+        (directory / filename).chmod(0o644)
+    # The outer temporary directory is 0700. Only this leaf is mounted; the
+    # entrypoint immediately copies its key to a private, postgres-owned tmpfs.
+    password = secrets.token_urlsafe(32)
+    (directory / "admin-password").write_text(password)
+    (directory / "admin-password").chmod(0o644)
+    name = f"mp-sql-shards-{token}-{index}"
+    command(
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        name,
+        "--label",
+        f"{LABEL}={token}",
+        "--user",
+        "0:0",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--cap-add=CHOWN",
+        "--cap-add=SETUID",
+        "--cap-add=SETGID",
+        "--security-opt=no-new-privileges",
+        "--memory=512m",
+        "--cpus=1",
+        "--tmpfs",
+        "/var/lib/postgresql/data:rw,mode=0700,uid=26,gid=26,size=384m",
+        "--tmpfs",
+        "/run/pg:rw,mode=0755,size=1m",
+        "--tmpfs",
+        "/tmp:rw,mode=1777,size=16m",
+        "-e",
+        "PGHOST=/tmp",
+        "-p",
+        "127.0.0.1::5432",
+        "-v",
+        f"{directory}:/run/input:ro",
+        "--entrypoint",
+        "sh",
+        image,
+        "-c",
+        START,
+    )
+    stack.callback(cleanup, name, token)
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        status = owned(name, token)
+        if not status["State"]["Running"]:
+            # This phase precedes role creation; initialization logs contain no SQL or DSNs.
+            output = subprocess.run(
+                ["docker", "logs", name], capture_output=True, text=True, timeout=10
+            )
+            raise RuntimeError(
+                "PostgreSQL initialization failed: " + output.stderr[-1800:]
+            )
+        ready = subprocess.run(
+            ["docker", "exec", name, "pg_isready", "-U", "postgres"],
+            capture_output=True,
+            timeout=5,
+        )
+        if ready.returncode == 0:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("isolated PostgreSQL did not become ready")
+    runtime, migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    bootstrap_database(
+        name,
+        {
+            "postgres_password": password,
+            "owners": {
+                "discovery": {
+                    "runtime_password": runtime,
+                    "migration_password": migration,
+                }
+            },
+        },
+    )
+    sql(
+        name,
+        r"""
+CREATE DATABASE routing_core OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE routing_core FROM PUBLIC;
+GRANT CONNECT ON DATABASE routing_core TO mp_discovery_runtime,mp_discovery_migration;
+\connect routing_core
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+\connect mp_discovery
+CREATE EXTENSION postgis;
+""",
+    )
+    port = published_port(name, 5432)
+    query = urlencode(
+        {
+            "sslmode": "verify-full",
+            "sslrootcert": str(state / "pki/postgres/ca.pem"),
+            "target_session_attrs": "read-write",
+            "channel_binding": "require",
+        }
+    )
+    for kind, user, secret in (
+        ("admin", "fixture_operator", password),
+        ("migration", "mp_discovery_migration", migration),
+        ("runtime", "mp_discovery_runtime", runtime),
+    ):
+        private_write(
+            state / f"node-{index}.{kind}.dsn",
+            f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_discovery?{query}",
+        )
+    return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
+
+
+def run(image: str) -> None:
+    local_docker_only()
+    command("docker", "image", "inspect", image)
+    with tempfile.TemporaryDirectory(
+        prefix="mp-sql-shards-"
+    ) as temporary, ExitStack() as stack:
+        state = Path(temporary)
+        state.chmod(0o700)
+        binaries = []
+        for package, filename in (
+            ("./pkg/platform/shards", "routing.test"),
+            ("./services/discovery/internal/postgres", "discovery.test"),
+        ):
+            output = state / filename
+            command(
+                "go",
+                "test",
+                "-c",
+                "-race",
+                "-tags=integration",
+                "-o",
+                str(output),
+                package,
+                env=os.environ | {"GOMAXPROCS": "2"},
+                timeout=180,
+            )
+            binaries.append(output)
+        certificates(state, key_algorithm="ec-p256")
+        token = secrets.token_hex(8)
+        nodes = [start(stack, state, image, token, index) for index in range(2)]
+        private_write(
+            state / "shards.json",
+            json.dumps(
+                {
+                    "format": 1,
+                    "epoch": str(uuid.uuid4()),
+                    "nodes": nodes,
+                }
+            ),
+        )
+        env = os.environ | {
+            "MP_TEST_SQL_SHARDS": str(state / "shards.json"),
+            "GOMAXPROCS": "2",
+        }
+
+        def verify(binary: Path, test: str) -> None:
+            result = subprocess.run(
+                [str(binary), "-test.v", f"-test.run=^{test}$", "-test.timeout=90s"],
+                env=env,
+                cwd=ROOT,
+                timeout=100,
+            )
+            if result.returncode:
+                raise RuntimeError("SQL shard routing verification failed")
+
+        print(
+            "Two fresh TLS 1.3 PostgreSQL primaries ready; checking routing and fences.",
+            flush=True,
+        )
+        verify(binaries[1], "TestRoutedCandidateProjection")
+        verify(binaries[0], "TestSQLShardRouting")
+        name = nodes[0]["container"]
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            print(
+                "One fixture primary paused; checking the independent healthy shard.",
+                flush=True,
+            )
+            verify(binaries[0], "TestRouterIsolatesPausedPrimary")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        print(
+            "SQL routing, bucket fencing, role isolation and primary failure checks passed.",
+            flush=True,
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--postgres-image",
+        required=True,
+        help="Locally built deploy/images/postgresql.Dockerfile image",
+    )
+    args = parser.parse_args()
+    try:
+        run(args.postgres_image)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        print(str(error), flush=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
