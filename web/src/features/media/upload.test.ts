@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { api, APIError } from '../../api/client';
+import { uploadFile } from './upload';
+import { putUploadPart } from './uploadTransport';
+import { webcrypto } from 'node:crypto';
+
+vi.mock('../../api/client', async (original) => ({
+  ...(await original<typeof import('../../api/client')>()),
+  api: vi.fn(),
+}));
+vi.mock('./uploadTransport', () => ({ putUploadPart: vi.fn() }));
+const put = vi.mocked(putUploadPart);
+const request = vi.mocked(api);
+const file = new File(['photo'], 'camera.jpg', {
+  type: 'image/jpeg',
+  lastModified: 1,
+});
+const send = () =>
+  uploadFile(file, 'memory', 'owner', new AbortController().signal, vi.fn(), vi.fn());
+const key = (index: number) => request.mock.calls[index][1]?.key;
+afterEach(() => {
+  sessionStorage.clear();
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('upload admission retries', () => {
+  it.each(['payload_too_large', 'quota_exceeded', 'rate_limited'])(
+    'starts a new admission after a definitive %s rejection',
+    async (code) => {
+      request.mockRejectedValueOnce(new APIError(413, code));
+      await expect(send()).rejects.toMatchObject({ code });
+      expect(sessionStorage.length).toBe(0);
+      request.mockRejectedValueOnce(new APIError(503, 'dependency_unavailable'));
+      await expect(send()).rejects.toMatchObject({ status: 503 });
+      expect(key(1)).not.toBe(key(0));
+    },
+  );
+  it('retains the creation key when an outcome is unknown', async () => {
+    request.mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    expect(key(1)).toBe(key(0));
+    expect(sessionStorage.length).toBe(1);
+  });
+  it('recovers once from a cached old size-policy rejection', async () => {
+    request.mockRejectedValueOnce(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    request.mockRejectedValueOnce(new APIError(413, 'payload_too_large'));
+    request.mockRejectedValueOnce(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(key(1)).toBe(key(0));
+    expect(key(2)).not.toBe(key(0));
+  });
+});
+
+describe('multipart transfer', () => {
+  const makeFile = () => {
+    const content = new Uint8Array([1, 2, 3, 4, 5, 6, 7]);
+    return {
+      name: 'clip.mp4',
+      size: 7,
+      lastModified: 2,
+      type: 'video/mp4',
+      slice: (from: number, to: number) => ({
+        arrayBuffer: async () => content.slice(from, to).buffer,
+      }),
+    } as File;
+  };
+  const prepare = () => {
+    vi.stubGlobal('crypto', webcrypto);
+    request.mockImplementation(async (path, options) => {
+      if (path.endsWith('/uploads')) {
+        return {
+          upload_id: 'session',
+          state: 'UPLOADING',
+          part_size: 2,
+          part_count: 4,
+          parts: [],
+        } as never;
+      }
+      if (path.endsWith('/part-urls')) {
+        const body = options?.body as { parts: { part_number: number }[] };
+        return {
+          parts: body.parts.map((part) => ({
+            ...part,
+            url: 'https://storage.invalid/' + part.part_number,
+            headers: {},
+          })),
+        } as never;
+      }
+      if (path.endsWith('/complete')) {
+        return undefined as never;
+      }
+      throw new Error('Unexpected API call');
+    });
+  };
+  it('bounds parallel buffers, reports intermediate bytes and completes in file order', async () => {
+    prepare();
+    const finish = new Map<number, () => void>();
+    let active = 0;
+    let peak = 0;
+    put.mockImplementation(
+      (url, _headers, data, _signal, progress) =>
+        new Promise((resolve) => {
+          active++;
+          peak = Math.max(peak, active);
+          const number = Number(url.split('/').pop());
+          progress(1);
+          finish.set(number, () => {
+            active--;
+            progress(data.byteLength);
+            resolve('receipt-' + number);
+          });
+        }),
+    );
+    const progress = vi.fn();
+    const pending = uploadFile(
+      makeFile(),
+      'memory',
+      'owner',
+      new AbortController().signal,
+      progress,
+      vi.fn(),
+    );
+    await vi.waitFor(() => expect(finish.size).toBe(3));
+    expect(peak).toBe(3);
+    expect(progress.mock.calls.some(([value]) => value.bytes > 0 && value.bytes < 6)).toBe(true);
+    finish.get(3)!();
+    finish.get(1)!();
+    finish.get(2)!();
+    await vi.waitFor(() => expect(finish.size).toBe(4));
+    finish.get(4)!();
+    await pending;
+    const completion = request.mock.calls.find(([path]) => path.endsWith('/complete'))![1]!
+      .body as {
+      parts: { part_number: number; etag: string }[];
+      expected_sha256: string;
+    };
+    expect(completion.parts.map((part) => part.part_number)).toEqual([1, 2, 3, 4]);
+    expect(completion.parts[2].etag).toBe('receipt-3');
+    const digest = await webcrypto.subtle.digest('SHA-256', new Uint8Array([1, 2, 3, 4, 5, 6, 7]));
+    expect(completion.expected_sha256).toBe(Buffer.from(digest).toString('hex'));
+    expect(sessionStorage.length).toBe(0);
+  });
+  it('cancels active PUTs and never completes an interrupted upload', async () => {
+    prepare();
+    const controller = new AbortController();
+    const signals: AbortSignal[] = [];
+    put.mockImplementation(
+      (_url, _headers, _data, signal) =>
+        new Promise((_resolve, reject) => {
+          signals.push(signal);
+          signal.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+    );
+    const pending = uploadFile(makeFile(), 'memory', 'owner', controller.signal, vi.fn(), vi.fn());
+    const rejection = expect(pending).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await vi.waitFor(() => expect(signals.length).toBe(3));
+    controller.abort();
+    await rejection;
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(request.mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
+    expect(sessionStorage.length).toBe(1);
+  });
+  it('retries only the failed part and retains successful sibling receipts', async () => {
+    prepare();
+    const attempts = new Map<string, number>();
+    put.mockImplementation(async (url) => {
+      const count = (attempts.get(url) ?? 0) + 1;
+      attempts.set(url, count);
+      if (url.endsWith('/2') && count === 1) {
+        throw new Error('Temporary network failure');
+      }
+      return 'receipt-' + url.split('/').pop();
+    });
+    await uploadFile(makeFile(), 'memory', 'owner', new AbortController().signal, vi.fn(), vi.fn());
+    expect([...attempts.values()].sort()).toEqual([1, 1, 1, 2]);
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1);
+  });
+});

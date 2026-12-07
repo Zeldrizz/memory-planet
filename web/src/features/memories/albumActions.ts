@@ -1,0 +1,9 @@
+import { api, type Memory, type Operation } from '../../api/client';
+
+export function removeMemoryFromAlbum(memory: Memory, albumID: string) {
+  return api<Memory | Operation>('/memories/' + memory.id, {
+    method: 'PATCH',
+    version: { kind: 'memory', id: memory.id, value: memory.version },
+    body: { collection_ids: memory.collection_ids.filter((id) => id !== albumID) },
+  });
+}

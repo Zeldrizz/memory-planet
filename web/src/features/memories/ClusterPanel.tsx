@@ -1,0 +1,127 @@
+import { memoryAuthor } from './attribution';
+import { t, formatLocalDate } from '../../i18n/locale';
+import { useEffect, useState } from 'react';
+import { ArrowRight, MapPin, X } from 'lucide-react';
+import { memoryCover, previewURL } from '../media/preview';
+import { api, errorMessage, type Memory } from '../../api/client';
+
+export function ClusterPanel({
+  token,
+  onClose,
+  onSelect,
+}: {
+  token: string;
+  onClose: () => void;
+  onSelect: (id: string) => void;
+}) {
+  const [items, setItems] = useState<Memory[]>([]);
+  const [cursor, setCursor] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    setBusy(true);
+    setError('');
+    setItems([]);
+    void api<{ items: Memory[]; next_cursor?: string }>('/map/clusters/expand', {
+      method: 'POST',
+      body: { cluster_token: token },
+      signal: abort.signal,
+    })
+      .then((page) => {
+        if (abort.signal.aborted) {
+          return;
+        }
+        setItems(page.items);
+        setCursor(page.next_cursor ?? '');
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) {
+          setError(errorMessage(e));
+        }
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) {
+          setBusy(false);
+        }
+      });
+    return () => abort.abort();
+  }, [token]);
+  const more = async () => {
+    setBusy(true);
+    try {
+      const page = await api<{ items: Memory[]; next_cursor?: string }>('/map/clusters/expand', {
+        method: 'POST',
+        body: { cluster_token: token, cursor },
+      });
+      setItems((old) => [
+        ...old,
+        ...page.items.filter((item) => !old.some((existing) => existing.id === item.id)),
+      ]);
+      setCursor(page.next_cursor ?? '');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="memory-panel" aria-label={t('Воспоминания в этом месте')}>
+      <div className="drawer-header">
+        <span className="eyebrow">{t('ВОСПОМИНАНИЯ РЯДОМ')}</span>
+        <button
+          className="icon-button"
+          aria-label={t('Закрыть список воспоминаний')}
+          onClick={onClose}
+        >
+          <X />
+        </button>
+      </div>
+      <h2>{t('Воспоминания в этом месте')}</h2>
+      {items.map((item) => {
+        const cover = memoryCover(item.media);
+        return (
+          <button className="memory-list-open" key={item.id} onClick={() => onSelect(item.id)}>
+            <span className="memory-list-icon">
+              <MapPin size={20} />
+              {cover && (
+                <img
+                  src={previewURL(cover)}
+                  alt=""
+                  loading="lazy"
+                  onError={(event) => {
+                    event.currentTarget.hidden = true;
+                  }}
+                />
+              )}
+            </span>
+            <span>
+              <strong>{item.title || t('Без названия')}</strong>
+              <small>
+                {memoryAuthor(item)} ·{' '}
+                {item.capture_time?.local
+                  ? formatLocalDate(item.capture_time.local, item.capture_time.precision)
+                  : t('Дата не указана')}
+              </small>
+            </span>
+            <ArrowRight size={17} />
+          </button>
+        );
+      })}
+      {!items.length && !busy && !error && (
+        <p className="muted">{t('Здесь больше нет доступных воспоминаний.')}</p>
+      )}
+      {busy && <p role="status">{t('Загружаем воспоминания…')}</p>}
+      {cursor && (
+        <button className="secondary-button" disabled={busy} onClick={() => void more()}>
+          {t('Показать ещё')}
+        </button>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
