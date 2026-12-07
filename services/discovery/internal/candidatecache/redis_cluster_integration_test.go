@@ -29,8 +29,10 @@ type clusterFixtureNode struct {
 }
 
 type clusterFixture struct {
-	Token string               `json:"token"`
-	Nodes []clusterFixtureNode `json:"nodes"`
+	Token        string               `json:"token"`
+	Shards       int                  `json:"shards"`
+	FailureScope string               `json:"failure_scope"`
+	Nodes        []clusterFixtureNode `json:"nodes"`
 }
 
 func loadClusterFixture(t *testing.T) clusterFixture {
@@ -48,7 +50,7 @@ func loadClusterFixture(t *testing.T) clusterFixture {
 		t.Fatal(err)
 	}
 	var f clusterFixture
-	if err = json.Unmarshal(raw, &f); err != nil || len(f.Nodes) != 9 || !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(f.Token) {
+	if err = json.Unmarshal(raw, &f); err != nil || f.Shards < 3 || len(f.Nodes) != 3*f.Shards || (f.FailureScope != "node" && f.FailureScope != "zone") || !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(f.Token) {
 		t.Fatal("invalid isolated cluster manifest")
 	}
 	seen := make(map[string]bool)
@@ -106,8 +108,8 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		Key:         filepath.Join(state, "pki/discovery/key.pem"), CA: filepath.Join(state, "pki/discovery/ca.pem"),
 	}
 	addresses := make([]string, 0, len(f.Nodes))
-	for _, node := range f.Nodes {
-		addresses = append(addresses, node.Address)
+	for zone := range 3 {
+		addresses = append(addresses, f.Nodes[zone*f.Shards].Address)
 	}
 	cfg, err := ParseConfig("cluster", strings.Join(addresses, ","), filepath.Join(state, "credentials/discovery-password"), filepath.Join(state, "cache-signing-key"))
 	if err != nil {
@@ -145,7 +147,7 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		admins[node.Address] = client
 		t.Cleanup(func() { _ = client.Close() })
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	plan, err := cacheadmin.ReadPlan(filepath.Join(state, "plan.json"))
 	if err != nil {
@@ -243,35 +245,51 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		})
 		_ = connection.Close()
 	}
-	var failed clusterFixtureNode
-	var survivor *redis.Client
-	for _, node := range f.Nodes {
+	failedIndex := -1
+	for i, node := range f.Nodes {
 		if node.Address == masterAddress {
-			failed = node
+			failedIndex = i
+			break
+		}
+	}
+	if failedIndex < 0 {
+		t.Fatal("cannot select a fixture primary")
+	}
+	var failedNodes []clusterFixtureNode
+	var survivor *redis.Client
+	for i, node := range f.Nodes {
+		selected := i == failedIndex || (f.FailureScope == "zone" && i/f.Shards == failedIndex/f.Shards)
+		if selected {
+			failedNodes = append(failedNodes, node)
 		} else if survivor == nil {
 			survivor = admins[node.Address]
 		}
 	}
-	if failed.Container == "" || survivor == nil {
-		t.Fatal("cannot select a fixture primary and surviving seed")
+	if survivor == nil {
+		t.Fatal("no surviving fixture seed")
 	}
 	baseline := sourceCalls.Load()
-	fixtureDocker(t, f, failed, "kill", "--signal=KILL")
+	for _, node := range failedNodes {
+		fixtureDocker(t, f, node, "kill", "--signal=KILL")
+	}
 	eventuallyCluster(t, 2*time.Second, func() bool { read(); return sourceCalls.Load() > baseline })
 	var after redis.ClusterSlot
 	eventuallyCluster(t, 15*time.Second, func() bool {
 		read()
 		var found bool
 		after, found = findShard(survivor)
-		return found && after.Nodes[0].ID != before.Nodes[0].ID
+		info, err := survivor.ClusterInfo(ctx).Result()
+		return found && after.Nodes[0].ID != before.Nodes[0].ID && err == nil &&
+			strings.Contains(info, "cluster_state:ok") && strings.Contains(info, "cluster_slots_ok:16384")
 	})
 	elected := admins[loopbackClusterAddress(t, after.Nodes[0].Addr)]
 	if elected == nil {
 		t.Fatal("elected primary is outside the fixture")
 	}
-	if replicated, err := elected.Get(ctx, key).Result(); err != nil || replicated != raw {
-		t.Fatal("replicated signed cache value was lost during primary failover", err)
-	}
+	eventuallyCluster(t, 5*time.Second, func() bool {
+		replicated, err := elected.Get(ctx, key).Result()
+		return err == nil && replicated == raw
+	})
 	hits := testutil.ToFloat64(s.metrics.reads.WithLabelValues("hit"))
 	eventuallyCluster(t, 15*time.Second, func() bool {
 		read()
@@ -299,7 +317,9 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		read()
 		return testutil.ToFloat64(s.metrics.reads.WithLabelValues("hit")) > hits
 	})
-	fixtureDocker(t, f, failed, "start")
+	for _, node := range failedNodes {
+		fixtureDocker(t, f, node, "start")
+	}
 	eventuallyCluster(t, 15*time.Second, func() bool {
 		info, err := master.Info(ctx, "replication").Result()
 		return err == nil && strings.Contains(info, "role:slave") && strings.Contains(info, "master_link_status:up")
@@ -311,5 +331,5 @@ func TestRedisNativeClusterFailover(t *testing.T) {
 		t.Fatal("repeated recovered configuration failed", err)
 	}
 	read()
-	t.Log("Three primary shards with two replicated copies each; a killed primary was promoted automatically, source fallback stayed available, the same cache client resumed hits and fresh writes, and the old primary rejoined as a follower")
+	t.Logf("%d primary shards with two replicated copies each; a logical %s failure stopped %d nodes, source fallback stayed available, the same cache client resumed hits and writes, and recovered nodes returned to the declared topology", f.Shards, f.FailureScope, len(failedNodes))
 }

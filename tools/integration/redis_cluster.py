@@ -82,11 +82,11 @@ class Node:
         )
 
 
-def allocate_ports(stack: ExitStack) -> list[socket.socket]:
+def allocate_ports(stack: ExitStack, count: int) -> list[socket.socket]:
     # Keep reservations until each corresponding container starts. Host ports
     # equal advertised ports; clients never need to route to Docker bridge IPs.
     sockets = []
-    for _ in range(9):
+    for _ in range(count):
         for attempt in range(256):
             listener = socket.socket()
             try:
@@ -197,7 +197,7 @@ def start_node(
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--memory=128m",
-        "--cpus=0.5",
+        "--cpus=0.25",
         "--pids-limit=64",
         "-p",
         f"127.0.0.1:{port}:{port}",
@@ -230,7 +230,7 @@ def start_node(
     raise RuntimeError(f"Redis fixture node {index} did not start")
 
 
-def run() -> None:
+def run(shards: int, failure_scope: str) -> None:
     local_docker_only()
     os.umask(0o077)
     token = secrets.token_hex(6)
@@ -255,7 +255,7 @@ def run() -> None:
         )
         certificates(state)
         credentials(state)
-        reservations = allocate_ports(stack)
+        reservations = allocate_ports(stack, 3 * shards)
         command("docker", "network", "create", "--label", f"{LABEL}={token}", network)
         stack.callback(remove, "network", "rm", network)
         nodes = [
@@ -275,7 +275,7 @@ def run() -> None:
                                     "address": f"127.0.0.1:{node.port}",
                                     "peer_address": f"{node.peer_ip}:{node.port}",
                                 }
-                                for node in nodes[zone * 3 : (zone + 1) * 3]
+                                for node in nodes[zone * shards : (zone + 1) * shards]
                             ],
                         }
                         for zone in range(3)
@@ -288,6 +288,8 @@ def run() -> None:
             json.dumps(
                 {
                     "token": token,
+                    "shards": shards,
+                    "failure_scope": failure_scope,
                     "nodes": [
                         {
                             "container": node.container,
@@ -299,7 +301,7 @@ def run() -> None:
             ),
         )
         print(
-            "Nine fresh TLS Redis nodes ready; checking upgrade deferral, partial bootstrap, idempotency and failover.",
+            f"{3 * shards} fresh TLS Redis nodes ready; checking upgrade deferral, partial bootstrap, idempotency and {failure_scope} failure.",
             flush=True,
         )
         env = os.environ | {
@@ -312,11 +314,11 @@ def run() -> None:
                 str(binary),
                 "-test.v",
                 "-test.run=^TestRedisNativeClusterFailover$",
-                "-test.timeout=120s",
+                "-test.timeout=240s",
             ],
             cwd=ROOT,
             env=env,
-            timeout=150,
+            timeout=270,
         )
         if result.returncode:
             raise RuntimeError("native Redis Cluster failover verification failed")
@@ -324,12 +326,29 @@ def run() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument(
+        "--shards",
+        type=int,
+        default=3,
+        help="Native primary shards; three copies of each",
+    )
+    parser.add_argument("--failure-scope", choices=("zone", "node"), default="zone")
+    parser.add_argument(
+        "--memory-budget-mib",
+        type=int,
+        default=4096,
+        help="Maximum aggregate container memory limits",
+    )
+    options = parser.parse_args()
+    if options.shards < 3 or 3 * options.shards * 128 > options.memory_budget_mib:
+        parser.error(
+            "at least three shards are required and their three copies must fit the explicit memory budget"
+        )
     for binary in ("docker", "go", "openssl"):
         if shutil.which(binary) is None:
             parser.error(f"{binary} is required")
     try:
-        run()
+        run(options.shards, options.failure_scope)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"Redis cluster check failed: {error}", flush=True)
