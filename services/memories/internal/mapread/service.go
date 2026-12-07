@@ -106,17 +106,7 @@ func SingleOwner(actor string, f memory.Filter) string {
 	return f.AuthorID
 }
 func validCandidates(revision wire.Revision, c wire.Candidates) bool {
-	if !c.Complete || c.Revision != revision || len(c.IDs) > wire.CandidateLimit {
-		return false
-	}
-	seen := make(map[string]bool, len(c.IDs))
-	for _, id := range c.IDs {
-		if !wire.ValidID(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
+	return c.ValidFor(revision)
 }
 
 type HTTPIndex struct{ RPC servicehttp.RPC }

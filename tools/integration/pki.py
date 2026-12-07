@@ -16,6 +16,7 @@ WORKLOADS = (
     "privacy-journal",
     "operator",
     "nats",
+    "redis",
 )
 
 
