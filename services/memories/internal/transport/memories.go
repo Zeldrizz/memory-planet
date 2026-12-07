@@ -238,6 +238,38 @@ func (s *Server) memoryRoutes() {
 	)
 
 	s.route(
+		"POST /api/v1/map/clusters/previews",
+		s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
+			var in struct {
+				Token  string `json:"cluster_token"`
+				Cursor string `json:"cursor"`
+				Limit  int    `json:"limit"`
+			}
+			if e := decode(w, r, &in); e != nil {
+				return e
+			}
+			if in.Limit == 0 {
+				in.Limit = memory.ClusterPreviewDefaultItems
+			}
+			if in.Limit < 1 || in.Limit > memory.ClusterPreviewMaxItems {
+				return fault.New("invalid_request")
+			}
+			page, e := p.Repository.ClusterPreviews(
+				r.Context(),
+				p.Actor,
+				in.Token,
+				in.Cursor,
+				in.Limit,
+				s.Keys.Cursor,
+			)
+			if e != nil {
+				return e
+			}
+			return writeJSON(w, 200, page)
+		}),
+	)
+
+	s.route(
 		"PUT /api/v1/memories/{id}/media-order",
 		s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
 			id, e := resourceID(r.PathValue("id"))

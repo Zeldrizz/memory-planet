@@ -43,3 +43,18 @@ test('memory lists accept summaries and reject full record payloads', () => {
   assert.throws(() => validate({ ...item, body_markdown: 'Full private body', media: [] }), /additional properties/)
   assert.throws(() => validate({ ...item, body_excerpt: 'Я'.repeat(281) }), /280/)
 })
+
+
+test('cluster cover pages reject full summaries and more than one initial map cover',()=>{
+  const cover={asset_id:'00000000-0000-4000-8000-000000000001',variant_id:'00000000-0000-4000-8000-000000000002'}
+  const validate=(items)=>validateResponse('POST','/api/v1/map/clusters/previews',200,'application/json',{items})
+  assert.doesNotThrow(()=>validate([cover]))
+  assert.throws(()=>validate([{...cover,body_excerpt:'Not a cover field'}]),/additional properties/)
+  assert.throws(()=>validate(Array.from({length:101},()=>cover)),/100/)
+  const map=(previews)=>validateResponse('GET','/api/v1/map/memories',200,'application/json',{
+    items:[{type:'cluster',lon:1,lat:2,count:2,bounds:{west:1,south:2,east:1,north:2},previews}],
+    viewport_id:'test',clustering_version:'grid-v1',truncated:false,
+  })
+  assert.doesNotThrow(()=>map([cover]))
+  assert.throws(()=>map([cover,cover]),/1/)
+})

@@ -6,9 +6,8 @@ import (
 	"memoryplanet/memories/internal/memory"
 )
 
-// One query supplies covers for every memory in the pins and clusters. Reapply the complete
-// map filter and candidate restriction before choosing one cover per memory;
-// a nearby private or filtered-out record must never appear in the slideshow.
+// Initial map replies contain one cover per group. Further covers come from
+// the paged cluster projection; a dense cluster must not inflate this reply.
 func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Filter, items []memory.MapItem, candidates []string) error {
 	if len(items) == 0 {
 		return nil
@@ -16,15 +15,14 @@ func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Fil
 	type group struct {
 		Index    int     `json:"index"`
 		MemoryID *string `json:"memory_id"`
-		West     float64 `json:"west"`
-		South    float64 `json:"south"`
-		East     float64 `json:"east"`
-		North    float64 `json:"north"`
+		Size     float64 `json:"size"`
+		Column   int64   `json:"column"`
+		Row      int64   `json:"row"`
 	}
 	groups := make([]group, len(items))
 	for i := range items {
 		item := &items[i]
-		groups[i] = group{Index: i, West: item.Bounds.West, South: item.Bounds.South, East: item.Bounds.East, North: item.Bounds.North}
+		groups[i] = group{Index: i, Size: item.Grid.Size, Column: item.Grid.Column, Row: item.Grid.Row}
 		if item.Type == "pin" {
 			groups[i].MemoryID = &item.ID
 		}
@@ -36,31 +34,24 @@ func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Fil
 	args := append(filterArgs(actor, filter), encoded, candidates)
 	rows, err := s.Pool.Query(ctx, `
         SELECT g.index, cover.asset_id, cover.variant_id
-        FROM jsonb_to_recordset($19::jsonb) AS g(index int, memory_id uuid,
-            west float8, south float8, east float8, north float8)
+        FROM jsonb_to_recordset($19::jsonb) AS g(index int,memory_id uuid,size float8,"column" bigint,row bigint)
         CROSS JOIN LATERAL (
-            SELECT chosen.asset_id, chosen.variant_id, m.created_at, m.id
+            SELECT chosen.asset_id, chosen.variant_id
             FROM app.memories m
-            CROSS JOIN LATERAL (
-                SELECT a.id::text AS asset_id, variant->>'id' AS variant_id
-                FROM app.attachment_slots a
-                CROSS JOIN LATERAL jsonb_array_elements(coalesce(a.descriptor->'variants','[]'::jsonb)) variant
-                WHERE a.memory_id=m.id AND a.state='READY' AND NOT a.terminal
-                    AND a.memory_generation=m.lifecycle_generation
-                    AND ((a.kind='IMAGE' AND variant->>'role' IN ('THUMBNAIL','DISPLAY'))
-                        OR (a.kind='VIDEO' AND variant->>'role'='POSTER'))
-                ORDER BY CASE WHEN a.kind='IMAGE' THEN 0 ELSE 1 END, a.position, a.id,
-                    CASE WHEN variant->>'role'='THUMBNAIL' THEN 0 ELSE 1 END
-                LIMIT 1
-            ) chosen
+            CROSS JOIN LATERAL (`+memoryCoverSelection+`) chosen
             WHERE (`+filterSQL+`)
                 AND m.state='PUBLISHED'
                 AND (g.memory_id IS NULL OR m.id=g.memory_id)
                 AND ($20::uuid[] IS NULL OR m.id=ANY($20::uuid[]))
-                AND m.approved_location && ST_MakeEnvelope(g.west,g.south,g.east,g.north,4326)
-            ORDER BY m.created_at DESC, m.id
+                AND m.approved_location && ST_MakeEnvelope(
+                    g."column"*g.size-180, g.row*g.size-90,
+                    least(180,(g."column"+1)*g.size-180), least(90,(g.row+1)*g.size-90),4326)
+                AND floor((ST_X(m.approved_location)+180)/g.size)=g."column"
+                AND floor((ST_Y(m.approved_location)+90)/g.size)=g.row
+            ORDER BY m.created_at DESC,m.id DESC
+            LIMIT 1
         ) cover
-        ORDER BY g.index, cover.created_at DESC, cover.id`, args...)
+        ORDER BY g.index`, args...)
 	if err != nil {
 		return Translate(err)
 	}
@@ -75,7 +66,7 @@ func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Fil
 		if item.Type == "pin" {
 			item.Preview = &preview
 		} else {
-			item.Previews = append(item.Previews, preview)
+			item.Previews = []memory.MapPreview{preview}
 		}
 	}
 	return Translate(rows.Err())

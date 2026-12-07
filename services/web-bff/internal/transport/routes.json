@@ -464,6 +464,14 @@
     "stream": false
   },
   {
+    "method": "POST",
+    "path": "/api/v1/map/clusters/previews",
+    "owner": "memories",
+    "public": false,
+    "body": true,
+    "stream": false
+  },
+  {
     "method": "GET",
     "path": "/api/v1/map/config",
     "owner": "discovery",

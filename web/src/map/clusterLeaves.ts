@@ -1,5 +1,4 @@
-import { api, type Memory } from '../api/client';
-import { memoryCover } from '../features/media/preview';
+import { api, type MemorySummary } from '../api/client';
 import type { Pin } from './Globe';
 
 // The existing signed cluster token keeps the actor, audience and filters in
@@ -9,11 +8,14 @@ export async function clusterLeaves(pin: Pin, signal: AbortSignal): Promise<Pin[
   const cursors = new Set<string>();
   let cursor = '';
   do {
-    const page = await api<{ items: Memory[]; next_cursor?: string }>('/map/clusters/expand', {
-      method: 'POST',
-      body: { cluster_token: pin.cluster_token, cursor, limit: 100 },
-      signal,
-    });
+    const page = await api<{ items: MemorySummary[]; next_cursor?: string }>(
+      '/map/clusters/expand',
+      {
+        method: 'POST',
+        body: { cluster_token: pin.cluster_token, cursor, limit: 100 },
+        signal,
+      },
+    );
     if (signal.aborted) {
       return;
     }
@@ -29,7 +31,7 @@ export async function clusterLeaves(pin: Pin, signal: AbortSignal): Promise<Pin[
         lat: location.lat,
         count: 1,
         type: 'pin',
-        preview: memoryCover(item.media),
+        preview: item.cover,
       });
     }
     // A concurrently changed group belongs in the refreshable list rather

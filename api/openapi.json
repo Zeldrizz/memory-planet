@@ -10306,6 +10306,104 @@
           }
         }
       }
+    },
+    "/api/v1/map/clusters/previews": {
+      "post": {
+        "operationId": "postMapClustersPreviews",
+        "summary": "Read a page of cluster covers",
+        "description": "Read-only expansion. Token expires after ten minutes, is actor/filter/bounds scoped, and is not an authorization grant. Current ACL is applied again.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Exact configured browser origin."
+          },
+          {
+            "$ref": "#/components/parameters/CSRF"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Present on versioned resource responses."
+              },
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                },
+                "description": "Canonical resource or operation for accepted mutations where a polling resource exists."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapPreviewPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cluster_token": {
+                    "type": "string",
+                    "maxLength": 8192
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 16
+                  }
+                },
+                "required": [
+                  "cluster_token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11623,7 +11721,8 @@
             "items": {
               "$ref": "#/components/schemas/MapPreview"
             },
-            "description": "One authorized cover per memory with ready preview media, within this cluster and the active map filters."
+            "description": "One initial authorized cover. Further covers are read from the paged cluster preview endpoint.",
+            "maxItems": 1
           }
         },
         "required": [
@@ -13303,6 +13402,26 @@
           "state",
           "location",
           "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "MapPreviewPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/MapPreview"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       }

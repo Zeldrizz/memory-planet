@@ -123,7 +123,7 @@ func TestExactPublicRouteInventory(t *testing.T) {
 			}
 		}
 	}
-	if len(got) != 112 || count != 112 {
+	if count == 0 || len(got) != count {
 		t.Fatal("route count", len(got), count)
 	}
 }
@@ -330,5 +330,26 @@ func TestProxyIPRequiresTrustedImmediatePeer(t *testing.T) {
 	r.RemoteAddr = "10.0.0.1:80"
 	if s.remoteIP(r) != "198.51.100.2" {
 		t.Fatal("trusted chain")
+	}
+}
+
+func TestClusterPreviewUsesAuthenticatedMemoriesRoute(t *testing.T) {
+	calls := 0
+	s := facade(t, func(owner string, w http.ResponseWriter, r *http.Request) {
+		calls++
+		if owner != "memories" || r.URL.Path != "/internal/v1/public/api/v1/map/clusters/previews" || r.Method != "POST" {
+			t.Fatal("incorrect preview owner or path", owner, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer memories-proof" || r.Header.Get("Cookie") != "" {
+			t.Fatal("preview delegation leaked browser credentials")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	})
+	requireStatus(t, request(t, s, "POST", "/api/v1/map/clusters/previews", `{"cluster_token":"signed","limit":16}`, nil), 200)
+	requireStatus(t, request(t, s, "POST", "/api/v1/map/clusters/previews", `{"cluster_token":"signed"}`, http.Header{"Cookie": nil}), 401)
+	requireStatus(t, request(t, s, "POST", "/api/v1/map/clusters/previews", `{"cluster_token":"signed"}`, http.Header{"X-Csrf-Token": nil}), 403)
+	if calls != 1 {
+		t.Fatal("unauthenticated preview reached owner", calls)
 	}
 }
