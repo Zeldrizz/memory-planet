@@ -4,6 +4,8 @@
 **/*.tsbuildinfo
 **/__pycache__/
 **/.pytest_cache/
+**/.ruff_cache/
+.venv/
 .DS_Store
 
 # Terraform keeps lock files, but never local state, plans or provider caches.

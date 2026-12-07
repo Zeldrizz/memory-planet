@@ -1,17 +1,20 @@
 .git
 .env
+.env.*
+.runtime
+.secrets
 .local
 **/node_modules
-web/dist
-LikeC4
-reports
-*.zip
+**/dist
+**/*.tsbuildinfo
 **/__pycache__
-.k8s-state/
-**/.generated/
-
-# Public GeoNames snapshot needed for offline first startup.
+**/.terraform
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfplan
+LikeC4
+*.zip
 !local/catalog/cities500.zip
 
-# Isolated Python environment for local alert checks.
-.venv-alerting/
+**/.ruff_cache
+.venv
