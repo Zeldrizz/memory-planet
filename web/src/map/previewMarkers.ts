@@ -1,5 +1,6 @@
 import { Marker, type Map as GlobeMap } from 'maplibre-gl';
 import { t } from '../i18n/locale';
+import { ClusterPreviewPages, type ClusterPreviewFeed } from './clusterPreviewPages';
 import { previewURL, type Preview } from '../features/media/preview';
 import type { Pin } from './Globe';
 import type { PinFrame } from './pinTransitions';
@@ -24,6 +25,8 @@ type Entry = {
   target: number;
   shownAt: number;
   paused: boolean;
+  feed?: ClusterPreviewFeed;
+  outgoing?: Frame;
 };
 
 // Tokens expire and change between responses. Geometry identifies a cluster
@@ -53,6 +56,7 @@ export class MapPreviewMarkers {
   private loader: ReturnType<typeof setTimeout> | undefined;
   private activeImages = 0;
   private lastImageStart = -Infinity;
+  private pages: ClusterPreviewPages;
   private disposed = false;
 
   constructor(
@@ -60,10 +64,14 @@ export class MapPreviewMarkers {
     private select: (id: string) => void,
     private openCluster: (token: string) => void,
   ) {
+    this.pages = new ClusterPreviewPages(
+      () => document.hidden || this.reducedMotion.matches || this.map.isMoving(),
+    );
     map.on('moveend', this.refresh);
     map.on('zoomend', this.refresh);
-    document.addEventListener('visibilitychange', this.pump);
-    this.reducedMotion.addEventListener('change', this.pump);
+    map.on('movestart', this.pausePages);
+    document.addEventListener('visibilitychange', this.activityChanged);
+    this.reducedMotion.addEventListener('change', this.activityChanged);
     this.timer = setInterval(this.rotate, 100);
   }
 
@@ -138,6 +146,7 @@ export class MapPreviewMarkers {
         this.markers.set(id, entry);
       }
       entry.pin = pin;
+      this.updateFeed(entry, previews);
       this.place(entry);
       const label =
         pin.type === 'cluster'
@@ -213,6 +222,88 @@ export class MapPreviewMarkers {
     return entry;
   }
 
+  // Retain one page and one prefetched page per visible cluster. Paging is
+  // unbounded in total: reaching the end starts a fresh traversal, not a cap
+  // on how many different memories the carousel can show.
+  private updateFeed(entry: Entry, initial: Preview[]) {
+    const token = entry.pin.cluster_token;
+    const eligible =
+      entry.pin.type === 'cluster' && token && initial.length === 1 && (entry.pin.count ?? 0) > 1;
+    if (!eligible) {
+      this.pages.remove(entry.feed);
+      entry.feed = undefined;
+      return;
+    }
+    if (entry.feed?.token === token) {
+      return;
+    }
+    if (entry.feed) {
+      this.pages.remove(entry.feed);
+      this.replaceFrames(entry, initial);
+    }
+    entry.feed = this.pages.add(
+      token,
+      () =>
+        (entry.index >= 0 || entry.frames.every((frame) => frame.state === 'failed')) &&
+        !entry.paused,
+      () => {
+        entry.button.hidden = true;
+        this.featureState(entry, false);
+        this.replaceFrames(entry, []);
+      },
+    );
+  }
+
+  private replaceFrames(entry: Entry, previews: Preview[]) {
+    const previous = entry.frames[entry.index];
+    const old = entry.frames;
+    const frames = previews.map((preview) => {
+      const url = previewURL(preview);
+      const existing = old.find((frame) => frame.url === url);
+      if (existing) {
+        return existing;
+      }
+      const image = document.createElement('img');
+      image.alt = '';
+      image.decoding = 'async';
+      image.hidden = true;
+      entry.button.prepend(image);
+      return { image, url, state: 'idle' as const };
+    });
+    if (entry.outgoing) {
+      this.releaseFrame(entry.outgoing);
+    }
+    entry.outgoing = frames.length && previous && !frames.includes(previous) ? previous : undefined;
+    for (const frame of old) {
+      if (!frames.includes(frame) && frame !== entry.outgoing) {
+        this.releaseFrame(frame);
+      }
+    }
+    entry.frames = frames;
+    entry.index = previous ? frames.indexOf(previous) : -1;
+    entry.target =
+      entry.index < 0 ? frames.findIndex((frame) => frame.state !== 'failed') : this.next(entry);
+    if (
+      entry.target >= 0 &&
+      entry.target !== entry.index &&
+      entry.frames[entry.target].state === 'ready'
+    ) {
+      this.show(entry, entry.target);
+    } else {
+      this.queue(entry, entry.target);
+    }
+  }
+
+  private activityChanged = () => {
+    if (document.hidden || this.reducedMotion.matches) {
+      this.pausePages();
+    }
+    this.pump();
+    this.pages.pump();
+  };
+
+  private pausePages = () => this.pages.pause();
+
   private next(entry: Entry): number {
     for (let step = 1; step <= entry.frames.length; step++) {
       const index = (Math.max(0, entry.index) + step) % entry.frames.length;
@@ -225,7 +316,18 @@ export class MapPreviewMarkers {
 
   private show(entry: Entry, index: number) {
     const previous = entry.index;
-    entry.button.classList.toggle('has-transition', previous >= 0 && previous !== index);
+    if (previous >= 0 && entry.outgoing) {
+      this.releaseFrame(entry.outgoing);
+      entry.outgoing = undefined;
+    }
+    entry.button.classList.toggle(
+      'has-transition',
+      (previous >= 0 && previous !== index) || Boolean(entry.outgoing),
+    );
+    if (entry.outgoing) {
+      entry.outgoing.image.classList.remove('is-current');
+      entry.outgoing.image.classList.add('is-previous');
+    }
     entry.frames.forEach((frame, i) => {
       frame.image.classList.toggle('is-current', i === index);
       frame.image.classList.toggle('is-previous', i === previous && previous !== index);
@@ -250,15 +352,26 @@ export class MapPreviewMarkers {
       return;
     }
     for (const entry of this.markers.values()) {
+      const exhausted =
+        entry.frames.length > 0 && entry.frames.every((frame) => frame.state === 'failed');
       if (
         entry.paused ||
-        entry.index < 0 ||
-        entry.frames.length < 2 ||
+        (entry.index < 0 && !exhausted) ||
         Date.now() - entry.shownAt < previewInterval
       ) {
         continue;
       }
-      const index = this.next(entry);
+      if (entry.feed && (entry.index === entry.frames.length - 1 || exhausted)) {
+        if (entry.feed.next) {
+          const covers = this.pages.take(entry.feed);
+          if (covers) {
+            this.replaceFrames(entry, covers);
+          }
+        } else if (!entry.feed.singlePage && !entry.feed.stopped) {
+          continue;
+        }
+      }
+      const index = entry.index < 0 ? entry.target : this.next(entry);
       if (index < 0 || index === entry.index) {
         continue;
       }
@@ -270,6 +383,7 @@ export class MapPreviewMarkers {
       }
     }
     this.pump();
+    this.pages.pump();
   };
 
   // Bound both concurrency and request rate. Large views must not flood the
@@ -332,30 +446,44 @@ export class MapPreviewMarkers {
 
   private remove(entry: Entry) {
     this.featureState(entry, false);
+    this.pages.remove(entry.feed);
     for (const frame of entry.frames) {
-      if (frame.state === 'loading') {
-        this.activeImages--;
-      }
-      frame.state = 'failed';
-      frame.image.onload = null;
-      frame.image.onerror = null;
-      frame.image.removeAttribute('src');
+      this.releaseFrame(frame);
+    }
+    if (entry.outgoing) {
+      this.releaseFrame(entry.outgoing);
     }
     entry.marker.remove();
+  }
+
+  private releaseFrame(frame: Frame) {
+    if (frame.state === 'loading') {
+      this.activeImages--;
+    }
+    frame.state = 'failed';
+    frame.image.onload = null;
+    frame.image.onerror = null;
+    frame.image.removeAttribute('src');
+    frame.image.remove();
+  }
+
+  clear() {
+    for (const entry of this.markers.values()) {
+      this.remove(entry);
+    }
+    this.markers.clear();
+    this.presentation.clear();
   }
 
   dispose() {
     this.disposed = true;
     clearInterval(this.timer);
     clearTimeout(this.loader);
-    document.removeEventListener('visibilitychange', this.pump);
-    this.reducedMotion.removeEventListener('change', this.pump);
+    document.removeEventListener('visibilitychange', this.activityChanged);
+    this.reducedMotion.removeEventListener('change', this.activityChanged);
+    this.map.off('movestart', this.pausePages);
     this.map.off('moveend', this.refresh);
     this.map.off('zoomend', this.refresh);
-    for (const entry of this.markers.values()) {
-      this.remove(entry);
-    }
-    this.markers.clear();
-    this.presentation.clear();
+    this.clear();
   }
 }

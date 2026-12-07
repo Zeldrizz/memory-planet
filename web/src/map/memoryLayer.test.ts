@@ -7,6 +7,7 @@ import { MemoryMapLayer } from './memoryLayer';
 import { pinTransitionDuration } from './pinTransitions';
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
+  clear: vi.fn(),
   present: vi.fn(),
   dispose: vi.fn(),
   setExpanded: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('./previewMarkers', () => ({
   mapItemKey: (pin: Pin) => pin.id || 'cluster',
   MapPreviewMarkers: class {
     update = mocks.update;
+    clear = mocks.clear;
     present = mocks.present;
     dispose = mocks.dispose;
     setExpanded = mocks.setExpanded;

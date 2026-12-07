@@ -62,6 +62,7 @@ export class MemoryMapLayer {
       // outgoing animation frames. Never fade private records across filters.
       this.pending = undefined;
       this.cancel();
+      this.previews.clear();
       this.pins = pins;
       this.commit();
       return;

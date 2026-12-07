@@ -4284,6 +4284,74 @@ paths:
       - S2L
       x-idempotency: safe-read
       x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /api/v1/map/clusters/previews:
+    post:
+      operationId: postMapClustersPreviews
+      summary: Получить страницу обложек кластера
+      description: 'Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан к пользователю,
+        фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются повторно.'
+      security:
+      - session: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapPreviewPage'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cluster_token:
+                  type: string
+                  maxLength: 8192
+                cursor:
+                  type: string
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 16
+              required:
+              - cluster_token
+              additionalProperties: false
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
   /api/v1/me/storage:
     get:
       operationId: getMeStorage
@@ -6777,6 +6845,20 @@ components:
             $ref: '#/components/schemas/MemorySummary'
         next_cursor:
           type: string
+      required:
+      - items
+      additionalProperties: false
+    MapPreviewPage:
+      type: object
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/MapPreview'
+        next_cursor:
+          type: string
+          maxLength: 2048
       required:
       - items
       additionalProperties: false

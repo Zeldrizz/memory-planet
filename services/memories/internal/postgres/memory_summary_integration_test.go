@@ -219,3 +219,44 @@ func TestMemorySummaryByteBudgetContinuesWithoutLosingEscapedRows(t *testing.T) 
 	}
 	t.Logf("Escaped content: %d complete rows across %d bounded pages", len(seen), pages)
 }
+
+func TestMemoryCardWireSizeForDocumentedReadProfile(t *testing.T) {
+	ctx := context.Background()
+	store, dir, owner, ids := summaryFixture(t, 1, false)
+	for i := range 10 {
+		variants := []map[string]any{}
+		for _, role := range []string{"THUMBNAIL", "DISPLAY"} {
+			variants = append(variants, map[string]any{"id": uuid.NewString(), "role": role, "mime": "image/webp", "bytes": 100000, "width": 1920, "height": 1080})
+		}
+		descriptor, _ := json.Marshal(map[string]any{"variants": variants, "original_available": true})
+		_, err := store.Pool.Exec(ctx, `INSERT INTO app.attachment_slots
+            (id,owner_id,memory_id,state,kind,display_name,caption,position,memory_generation,owner_generation,descriptor)
+            VALUES($1,$2,$3,'READY','IMAGE',$4,$5,$6,1,1,$7)`, uuid.NewString(), owner, ids[0], strings.Repeat("Ф", 32), strings.Repeat("П", 32), i, descriptor)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := scoped(t, store, dir, owner, func(repo *postgres.Store) error {
+		card, err := repo.Memory(ctx, owner, ids[0])
+		if err != nil {
+			return err
+		}
+		if len(card.Body) != 32768 || len(card.Media) != 10 {
+			t.Fatal("wrong full-card workload profile")
+		}
+		raw, err := json.Marshal(card)
+		if err != nil {
+			return err
+		}
+		// Profile: 32 KiB UTF-8 prose, ten images with both derived variants,
+		// short names/captions, plus 4 kB for request and HTTP headers.
+		if len(raw)+4096 > 48000 {
+			t.Fatalf("full-card read profile exceeds 48 kB: %d body bytes", len(raw))
+		}
+		t.Logf("Full card: 32768 UTF-8 text bytes, 10 image descriptors, %d JSON bytes; %d including HTTP reserve", len(raw), len(raw)+4096)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

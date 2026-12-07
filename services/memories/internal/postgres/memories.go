@@ -592,7 +592,7 @@ func (s *Store) mapMemories(
 	// At an integer zoom the cell is about 64 screen pixels at the equator,
 	// giving the 54px photo markers room before the next level opens.
 	cell := 360 / math.Pow(2, math.Min(25, math.Floor(math.Max(0, zoom)))+3)
-	for range 24 {
+	for cell <= 360 {
 		args := append(filterArgs(actor, f), b.West, b.South, b.East, b.North, cell, ids)
 		rows, e := s.Pool.Query(ctx, `
 		WITH
@@ -689,10 +689,32 @@ func (s *Store) mapMemories(
 					}
 				}
 			}
+			// Signed scopes and text count toward the wire budget too. Reserve
+			// the maximum UUID cover size plus the response envelope before
+			// the cover query; coarsening retains all visible members.
+			wire, err := json.Marshal(items)
+			if err != nil {
+				return nil, err
+			}
+			if len(wire)+len(items)*128+1024 > memory.MapBodyBudgetBytes {
+				cell *= 2
+				continue
+			}
 			if zoom >= 7 {
-				if e := s.mapPreviews(ctx, actor, f, items, ids); e != nil {
+				previewFilter := f
+				previewFilter.Bounds = &b
+				previewFilter.PublishedOnly = true
+				if e := s.mapPreviews(ctx, actor, previewFilter, items, ids); e != nil {
 					return nil, e
 				}
+			}
+			wire, err = json.Marshal(items)
+			if err != nil {
+				return nil, err
+			}
+			if len(wire)+1024 > memory.MapBodyBudgetBytes {
+				cell *= 2
+				continue
 			}
 			return items, nil
 		}

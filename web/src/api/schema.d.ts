@@ -1780,6 +1780,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/map/clusters/previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a page of cluster covers
+         * @description Read-only expansion. Token expires after ten minutes, is actor/filter/bounds scoped, and is not an authorization grant. Current ACL is applied again.
+         */
+        post: operations["postMapClustersPreviews"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2114,7 +2134,7 @@ export interface components {
             bounds: components["schemas"]["Bounds"];
             cluster_token?: string;
             preview?: components["schemas"]["MapPreview"];
-            /** @description One authorized cover per memory with ready preview media, within this cluster and the active map filters. */
+            /** @description One initial authorized cover. Further covers are read from the paged cluster preview endpoint. */
             previews?: components["schemas"]["MapPreview"][];
         };
         MapPage: {
@@ -2525,6 +2545,10 @@ export interface components {
             created_at: string;
             capture_time?: components["schemas"]["MemorySummaryCaptureTime"];
             cover?: components["schemas"]["MapPreview"];
+        };
+        MapPreviewPage: {
+            items: components["schemas"]["MapPreview"][];
+            next_cursor?: string;
         };
     };
     responses: {
@@ -6863,6 +6887,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryActivityPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    postMapClustersPreviews: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Exact configured browser origin. */
+                Origin: string;
+                /** @description Token returned by authenticated session bootstrap, bound to the session. */
+                "X-CSRF-Token": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    cluster_token: string;
+                    cursor?: string;
+                    /** @default 16 */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-ID"?: string;
+                    "Cache-Control"?: string;
+                    /** @description Present on versioned resource responses. */
+                    ETag?: string;
+                    /** @description Canonical resource or operation for accepted mutations where a polling resource exists. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapPreviewPage"];
                 };
             };
             default: components["responses"]["Problem"];

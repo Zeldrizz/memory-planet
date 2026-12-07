@@ -74,6 +74,7 @@ type MemoryCommandsPort interface {
 }
 
 type MapPort interface {
+	ClusterPreviews(ctx context.Context, actor, token, cursor string, limit int, keys securetoken.Keyring) (memory.PreviewPage, error)
 	MemoryFilters(ctx context.Context, actor string, q paging.Query) ([]memory.Facet, error)
 	ExpandCluster(
 		ctx context.Context,

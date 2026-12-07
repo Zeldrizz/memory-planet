@@ -2,6 +2,11 @@
 import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest';
 import type { Map as GlobeMap } from 'maplibre-gl';
 import type { Pin } from './Globe';
+import { api, APIError } from '../api/client';
+vi.mock('../api/client', async (original) => ({
+  ...(await original<typeof import('../api/client')>()),
+  api: vi.fn(),
+}));
 import { MapPreviewMarkers, mapItemKey, previewInterval } from './previewMarkers';
 
 vi.mock('maplibre-gl', () => ({
@@ -84,6 +89,9 @@ const finish = (event = 'load') => {
   }
 };
 beforeEach(() => {
+  vi.mocked(api)
+    .mockReset()
+    .mockImplementation(() => new Promise<never>(() => {}));
   vi.useFakeTimers();
   vi.setSystemTime(1000);
   motion = {
@@ -329,4 +337,182 @@ test('expanding a group hides only its parent and preserves its carousel for col
   expect(button.style.visibility).toBe('');
   expect(images()).toEqual(before);
   expect(current()).toBe(index);
+});
+
+test('pages through every cover while retaining only two bounded pages', async () => {
+  const all = Array.from({ length: 35 }, (_, i) => ({
+    asset_id: 'paged-' + i,
+    variant_id: 'thumb-' + i,
+  }));
+  vi.mocked(api).mockImplementation(async (_path, options) => {
+    const cursor = (options?.body as { cursor: string }).cursor;
+    const offset = Number(cursor || 0);
+    const items = all.slice(offset, offset + 16);
+    return {
+      items,
+      next_cursor: offset + 16 < all.length ? String(offset + 16) : undefined,
+    } as never;
+  });
+  layer.update([{ ...cluster, count: all.length, previews: [all[0]] }], false);
+  const seen = new Set<string>();
+  for (let i = 0; i < all.length * 3; i++) {
+    finish();
+    const image = images().find((element) => element.classList.contains('is-current'));
+    if (image) {
+      seen.add(image.src);
+    }
+    await vi.advanceTimersByTimeAsync(previewInterval);
+    expect(images().length).toBeLessThanOrEqual(17);
+  }
+  expect(seen.size).toBe(all.length);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.every(
+        ([path, options]) =>
+          path === '/map/clusters/previews' && (options?.body as { limit: number }).limit === 16,
+      ),
+  ).toBe(true);
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.some(([, options]) => (options?.body as { cursor: string }).cursor === '32'),
+  ).toBe(true);
+  expect(seen.has(images().find((image) => image.classList.contains('is-current'))!.src)).toBe(
+    true,
+  );
+});
+
+test('a short final page loops all covers including the initial cover', async () => {
+  const all = previews.slice(0, 2);
+  vi.mocked(api).mockResolvedValue({ items: all });
+  layer.update([{ ...cluster, count: 2, previews: [all[0]] }], false);
+  finish();
+  await vi.advanceTimersByTimeAsync(previewInterval);
+  finish();
+  const seen = new Set<string>();
+  for (let i = 0; i < 8; i++) {
+    await vi.advanceTimersByTimeAsync(previewInterval);
+    finish();
+    seen.add(images().find((image) => image.classList.contains('is-current'))!.src);
+  }
+  expect(seen.size).toBe(2);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+test('cancels stale cover pages on token, scope, viewport and visibility changes', async () => {
+  let finishOld!: (page: unknown) => void;
+  vi.mocked(api).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOld = resolve as (page: unknown) => void;
+      }),
+  );
+  layer.update([{ ...cluster, previews: [previews[0]] }], false);
+  finish();
+  await vi.advanceTimersByTimeAsync(300);
+  const signal = vi.mocked(api).mock.calls[0][1]!.signal!;
+  layer.update([{ ...cluster, cluster_token: 'new-token', previews: [previews[0]] }], false);
+  expect(signal.aborted).toBe(true);
+  finishOld({ items: [{ asset_id: 'stale', variant_id: 'stale' }] });
+  await vi.advanceTimersByTimeAsync(previewInterval);
+  expect(images().some((image) => image.src.includes('/stale/'))).toBe(false);
+  const latest = vi.mocked(api).mock.calls.at(-1)![1]!.signal!;
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(latest.aborted).toBe(true);
+  layer.clear();
+  expect(images()).toHaveLength(0);
+});
+
+test('bounds page requests and backs off dependency failures', async () => {
+  layer.update(
+    Array.from({ length: 20 }, (_, i) => ({
+      ...cluster,
+      previews: [previews[0]],
+      bounds: undefined,
+      lon: i,
+    })),
+    false,
+  );
+  finish();
+  await vi.advanceTimersByTimeAsync(10000);
+  finish();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(api).toHaveBeenCalledTimes(2);
+  layer.dispose();
+  layer = new MapPreviewMarkers(map as unknown as GlobeMap, select, open);
+  vi.mocked(api).mockReset().mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+  layer.update([{ ...cluster, previews: [previews[0]] }], false);
+  finish();
+  await vi.advanceTimersByTimeAsync(500);
+  const attempts = vi.mocked(api).mock.calls.length;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(api).toHaveBeenCalledTimes(attempts);
+});
+
+test('recovers from a broken initial cover and an entirely broken later page', async () => {
+  const all = Array.from({ length: 34 }, (_, i) => ({
+    asset_id: 'recover-' + i,
+    variant_id: 'thumb-' + i,
+  }));
+  vi.mocked(api).mockImplementation(async (_path, options) => {
+    const offset = Number((options?.body as { cursor: string }).cursor || 0);
+    return {
+      items: all.slice(offset, offset + 16),
+      next_cursor: offset + 16 < all.length ? String(offset + 16) : undefined,
+    } as never;
+  });
+  layer.update([{ ...cluster, count: 34, previews: [all[0]] }], false);
+  finish('error');
+  let recovered = false;
+  for (let i = 0; i < 100; i++) {
+    for (const image of images()) {
+      if (!image.hasAttribute('src')) {
+        continue;
+      }
+      const broken = /recover-(?:0|1[6-9]|2[0-9]|3[01])\//.test(image.src);
+      image.dispatchEvent(new Event(broken ? 'error' : 'load'));
+      if (image.src.includes('/recover-32/') && image.classList.contains('is-current')) {
+        recovered = true;
+      }
+    }
+    await vi.advanceTimersByTimeAsync(previewInterval);
+  }
+  expect(recovered).toBe(true);
+});
+
+test('a token refresh can show an already loaded initial cover without waiting for another load event', async () => {
+  vi.mocked(api).mockResolvedValue({ items: previews.slice(0, 2) });
+  layer.update([{ ...cluster, count: 2, previews: [previews[0]] }], false);
+  finish();
+  await vi.advanceTimersByTimeAsync(previewInterval);
+  finish();
+  expect(images().find((image) => image.classList.contains('is-current'))!.src).toContain(
+    '/asset-1/',
+  );
+  layer.update(
+    [{ ...cluster, count: 2, cluster_token: 'renewed-token', previews: [previews[0]] }],
+    false,
+  );
+  expect(images().find((image) => image.classList.contains('is-current'))!.src).toContain(
+    '/asset-0/',
+  );
+  await vi.advanceTimersByTimeAsync(previewInterval);
+  finish();
+  await vi.advanceTimersByTimeAsync(previewInterval);
+  expect(images().some((image) => image.classList.contains('is-current'))).toBe(true);
+});
+
+test('an authorization failure clears cached page images and restores the ordinary count', async () => {
+  vi.mocked(api).mockRejectedValue(new APIError(403, 'operation_not_allowed'));
+  layer.update([{ ...cluster, previews: [previews[0]] }], false);
+  finish();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(images()).toHaveLength(0);
+  expect(map.container.querySelector('button')!.hidden).toBe(true);
+  expect(map.setFeatureState).toHaveBeenLastCalledWith(
+    { source: 'mp-memories', id: mapItemKey(cluster) },
+    { 'preview-visible': false },
+  );
 });

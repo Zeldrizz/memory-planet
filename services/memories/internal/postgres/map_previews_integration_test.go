@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"memoryplanet/platform/fault"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -82,13 +84,75 @@ func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
 	}
 	filter := memory.Filter{Owner: "friends", CollectionID: album}
 	items := query(viewer, filter)
-	if len(items) != 1 || items[0].Count != 25 || len(items[0].Previews) != 25 || items[0].Preview != nil {
+	if len(items) != 1 || items[0].Count != 25 || len(items[0].Previews) != 1 || items[0].Preview != nil {
 		t.Fatalf("unexpected cluster: %+v", items)
 	}
 	for _, cover := range items[0].Previews {
 		if !allowed[cover.AssetID] {
 			t.Fatal("private, draft or foreign cover leaked", cover)
 		}
+	}
+	collect := func(token string) []memory.MapPreview {
+		t.Helper()
+		covers := []memory.MapPreview{}
+		cursor := ""
+		for range 20 {
+			var page memory.PreviewPage
+			err := scoped(t, store, dir, viewer, func(repo *postgres.Store) error {
+				var err error
+				page, err = repo.ClusterPreviews(ctx, viewer, token, cursor, 7, keyring())
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Items) > 7 {
+				t.Fatal("cover page limit ignored")
+			}
+			covers = append(covers, page.Items...)
+			if page.NextCursor == "" {
+				return covers
+			}
+			if page.NextCursor == cursor {
+				t.Fatal("non-advancing cover cursor")
+			}
+			cursor = page.NextCursor
+		}
+		t.Fatal("cover pagination did not end")
+		return nil
+	}
+	covers := collect(items[0].Token)
+	if len(covers) != len(allowed) {
+		t.Fatalf("cover page lost records: %d", len(covers))
+	}
+	seen := map[string]bool{}
+	for _, cover := range covers {
+		if !allowed[cover.AssetID] || seen[cover.AssetID] {
+			t.Fatal("cover leaked or duplicated", cover)
+		}
+		seen[cover.AssetID] = true
+	}
+	if _, err := store.ClusterPreviews(ctx, uuid.NewString(), items[0].Token, "", 7, keyring()); fault.Code(err) != "invalid_cursor" {
+		t.Fatal("foreign actor accepted", err)
+	}
+	if err := scoped(t, store, dir, viewer, func(repo *postgres.Store) error {
+		page, err := repo.ClusterPreviews(ctx, viewer, items[0].Token, "", 1, keyring())
+		if err != nil {
+			return err
+		}
+		if _, err = repo.ExpandCluster(ctx, viewer, items[0].Token, page.NextCursor, 1, keyring()); fault.Code(err) != "invalid_cursor" {
+			t.Fatal("cover cursor accepted by summary projection", err)
+		}
+		summary, err := repo.ExpandCluster(ctx, viewer, items[0].Token, "", 1, keyring())
+		if err != nil {
+			return err
+		}
+		if _, err = repo.ClusterPreviews(ctx, viewer, items[0].Token, summary.NextCursor, 1, keyring()); fault.Code(err) != "invalid_cursor" {
+			t.Fatal("summary cursor accepted by cover projection", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	first := items[0].Previews
 	again := query(viewer, filter)[0].Previews
@@ -106,17 +170,20 @@ func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Every additional eligible memory contributes a cover, regardless of group size.
+	// Every eligible memory remains reachable through the separate cover pages.
 	_, newest := add(owner, "PUBLISHED", true)
 	allowed[newest] = true
 	items = query(viewer, filter)
-	if items[0].Count != 26 || len(items[0].Previews) != 26 {
+	if items[0].Count != 26 || len(items[0].Previews) != 1 {
 		t.Fatal("additional cluster cover was truncated", items)
 	}
 	for _, cover := range items[0].Previews {
 		if !allowed[cover.AssetID] {
 			t.Fatal("cover leaked")
 		}
+	}
+	if got := collect(items[0].Token); len(got) != 26 {
+		t.Fatal("new cover was truncated", len(got))
 	}
 	if items := query(viewer, memory.Filter{Owner: "friends", CollectionID: uuid.NewString()}); len(items) != 0 {
 		t.Fatal("album filter ignored")
@@ -137,11 +204,23 @@ func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	items = query(viewer, filter)
+	if got := collect(items[0].Token); len(got) != 0 {
+		t.Fatal("terminal covers paged", got)
+	}
 	if len(items[0].Previews) != 0 {
 		t.Fatal("terminal attachment shown")
 	}
+	if _, err := store.Pool.Exec(ctx, `UPDATE app.attachment_slots SET terminal=false WHERE owner_id=$1`, owner); err != nil {
+		t.Fatal(err)
+	}
+	if got := collect(items[0].Token); len(got) != 25 {
+		t.Fatal("fixture did not restore covers before revocation", len(got))
+	}
 	if _, err := store.Pool.Exec(ctx, `DELETE FROM app.friendships WHERE user_low_id=least($1::uuid,$2::uuid) AND user_high_id=greatest($1::uuid,$2::uuid)`, owner, viewer); err != nil {
 		t.Fatal(err)
+	}
+	if got := collect(items[0].Token); len(got) != 0 {
+		t.Fatal("revoked covers paged", got)
 	}
 	if items := query(viewer, filter); len(items) != 0 {
 		t.Fatal("revoked audience retained previews")
@@ -236,6 +315,49 @@ func TestMapSeparatesNearbyLocationsAtMaximumCameraZoom(t *testing.T) {
 		}
 		return nil
 	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMapWireBudgetIncludesSignedTokensAndEveryVisibleMember(t *testing.T) {
+	ctx := context.Background()
+	store := fixtureStore(t)
+	dir := directory{statuses: map[string]identity.AccountStatus{}}
+	owner := seed(t, store, dir)
+	_, err := store.Pool.Exec(ctx, `INSERT INTO app.memories(id,owner_id,access_category_id,state,title,approved_location,location_source)
+        SELECT gen_random_uuid(),$1,c.id,'PUBLISHED','x',ST_SetSRID(ST_MakePoint(-170+(i%50)*6,-80+(i/50)*16),4326),'MANUAL'
+        FROM app.access_categories c CROSS JOIN generate_series(0,499) i CROSS JOIN generate_series(1,2) duplicate
+        WHERE c.owner_id=$1 AND c.is_private_system`, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = scoped(t, store, dir, owner, func(repo *postgres.Store) error {
+		items, err := repo.MapMemories(ctx, owner, memory.Filter{Owner: "me", Query: strings.Repeat("x ", 249)},
+			memory.Bounds{West: -180, East: 180, South: -90, North: 90}, 14, keyring())
+		if err != nil {
+			return err
+		}
+		total := 0
+		for _, item := range items {
+			total += item.Count
+			if len(item.Previews) > 1 {
+				t.Fatal("multiple initial covers")
+			}
+		}
+		if total != 1000 {
+			t.Fatalf("coarsening lost visible records: %d", total)
+		}
+		raw, err := json.Marshal(map[string]any{"items": items, "viewport_id": strings.Repeat("v", 100)})
+		if err != nil {
+			return err
+		}
+		if len(raw) > memory.MapBodyBudgetBytes {
+			t.Fatalf("map body exceeded budget: %d", len(raw))
+		}
+		t.Logf("1000 members, %d map groups, %d UTF-8 bytes including tokens", len(items), len(raw))
+		return nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 }

@@ -34,16 +34,9 @@ jsonb_build_object(
         )
     END,
     'cover', (
-        SELECT jsonb_build_object('asset_id', a.id, 'variant_id', v->>'id')
-        FROM app.attachment_slots a
-        CROSS JOIN LATERAL jsonb_array_elements(coalesce(a.descriptor->'variants','[]'::jsonb)) v
-        WHERE a.memory_id=m.id AND m.state<>'TRASHED'
-            AND a.memory_generation=m.lifecycle_generation AND a.state='READY' AND NOT a.terminal
-            AND ((a.kind='IMAGE' AND v->>'role' IN ('THUMBNAIL','DISPLAY'))
-                OR (a.kind='VIDEO' AND v->>'role'='POSTER'))
-        ORDER BY CASE WHEN a.kind='IMAGE' THEN 0 ELSE 1 END,
-            a.position, a.id, CASE WHEN v->>'role'='THUMBNAIL' THEN 0 ELSE 1 END, v->>'id'
-        LIMIT 1
+        SELECT jsonb_build_object('asset_id', cover.asset_id, 'variant_id', cover.variant_id)
+        FROM (` + memoryCoverSelection + `) cover
+        WHERE m.state<>'TRASHED'
     )
 )
 `

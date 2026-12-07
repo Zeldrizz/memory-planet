@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,6 +25,13 @@ func TestClusterExpansionKeepsGridCellViewportAndCursorScope(t *testing.T) {
 		_, err := store.Pool.Exec(ctx, `INSERT INTO app.memories(id,owner_id,access_category_id,state,title,approved_location,location_source)
             SELECT $2,$1,id,'PUBLISHED','Cluster fixture',ST_SetSRID(ST_MakePoint($3,$4),4326),'MANUAL'
             FROM app.access_categories WHERE owner_id=$1 AND is_private_system`, owner, id, lon, lat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor, _ := json.Marshal(map[string]any{"variants": []map[string]string{{"id": uuid.NewString(), "role": "THUMBNAIL"}}})
+		_, err = store.Pool.Exec(ctx, `INSERT INTO app.attachment_slots
+            (id,owner_id,memory_id,state,kind,display_name,position,memory_generation,owner_generation,descriptor)
+            VALUES($1,$2,$3,'READY','IMAGE','Scope fixture',0,1,1,$4)`, id, owner, id, descriptor)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +117,37 @@ func TestClusterExpansionKeepsGridCellViewportAndCursorScope(t *testing.T) {
 	}
 	if _, err = expand(otherToken, first.NextCursor, 1); fault.Code(err) != "invalid_cursor" {
 		t.Fatal("cursor reused across grid cells", err)
+	}
+	preview := func(token, cursor string, limit int) (memory.PreviewPage, error) {
+		var out memory.PreviewPage
+		err := scoped(t, store, dir, owner, func(repo *postgres.Store) error {
+			var err error
+			out, err = repo.ClusterPreviews(ctx, owner, token, cursor, limit, keyring())
+			return err
+		})
+		return out, err
+	}
+	covers, err := preview(token, "", 100)
+	if err != nil || len(covers.Items) != 3 {
+		t.Fatal("cover scope lost members", covers, err)
+	}
+	coverIDs := map[string]bool{}
+	for _, cover := range covers.Items {
+		coverIDs[cover.AssetID] = true
+	}
+	if !coverIDs[a] || !coverIDs[b] || !coverIDs[late] || coverIDs[neighbor] || coverIDs[boundary] {
+		t.Fatal("cover escaped grid", coverIDs)
+	}
+	covers, err = preview(narrowToken, "", 100)
+	if err != nil || len(covers.Items) != 2 {
+		t.Fatal("cover escaped viewport", covers, err)
+	}
+	firstCover, err := preview(token, "", 1)
+	if err != nil || firstCover.NextCursor == "" {
+		t.Fatal("missing cover cursor", err)
+	}
+	if _, err = preview(otherToken, firstCover.NextCursor, 1); fault.Code(err) != "invalid_cursor" {
+		t.Fatal("cover cursor reused in another cell", err)
 	}
 	if _, err = store.ExpandCluster(ctx, uuid.NewString(), token, "", 50, keyring()); fault.Code(err) != "invalid_cursor" {
 		t.Fatal("cluster token reused by another actor", err)
