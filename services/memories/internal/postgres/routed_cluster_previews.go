@@ -35,7 +35,7 @@ func (r *RoutedReads) ClusterPreviews(ctx context.Context, snapshot access.Snaps
 		Purpose string
 		Filter  memory.Filter
 		Route   string
-	}{"memoryplanet/routed-cluster-previews/v1", filter, r.mapRoute(owners)})
+	}{"memoryplanet/routed-cluster-previews/v1", filter, r.ownerRouteKey(owners)})
 	fingerprint := security.HexHash(raw)
 	now := time.Now().UTC()
 	position := security.Cursor{Actor: snapshot.Actor, Filter: fingerprint, Cutoff: now, CreatedAt: now,

@@ -34,7 +34,7 @@ type PrivacyPort interface {
 }
 
 type MemoriesPort interface {
-	MemoryActivity(ctx context.Context, actor, id string, q paging.Query) ([]memory.Activity, error)
+	ListMemoryActivity(ctx context.Context, actor, id string, limit int, cursor string, keys securetoken.Keyring) (paging.Page[memory.Activity], error)
 	Memory(ctx context.Context, actor, id string) (memory.Record, error)
 	ListMemories(
 		ctx context.Context,
@@ -75,7 +75,7 @@ type MemoryCommandsPort interface {
 
 type MapPort interface {
 	ClusterPreviews(ctx context.Context, actor, token, cursor string, limit int, keys securetoken.Keyring) (memory.PreviewPage, error)
-	MemoryFilters(ctx context.Context, actor string, q paging.Query) ([]memory.Facet, error)
+	ListMemoryFilters(ctx context.Context, actor string, limit int, cursor string, keys securetoken.Keyring) (paging.Page[memory.Facet], error)
 	ExpandCluster(
 		ctx context.Context,
 		actor, token, cursor string,

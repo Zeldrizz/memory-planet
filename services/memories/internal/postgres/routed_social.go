@@ -14,8 +14,6 @@ import (
 	"memoryplanet/platform/shards"
 )
 
-var errSocialChanged = errors.New("owner changed during social page assembly")
-
 type RoutedSocial struct {
 	reads     *RoutedReads
 	authority access.Service
@@ -84,14 +82,14 @@ func (r *RoutedSocial) page(ctx context.Context, actor string, selection socialS
 		seek.After = after
 		err = r.owner(ctx, selectedOwnerSnapshot(actorFacts, []string{actor}), func(s *Store) error {
 			var err error
-			current, err = socialRevision(ctx, s, actor, revision)
+			current, err = readRevision(ctx, s, actor, revision)
 			if err != nil {
 				return err
 			}
 			lead, err = s.socialCandidates(ctx, actor, selection, seek)
 			return err
 		})
-		if errors.Is(err, errSocialChanged) {
+		if errors.Is(err, errReadRevisionChanged) {
 			revision, after = -1, q.After
 			rows = rows[:0]
 			continue
@@ -119,7 +117,7 @@ func (r *RoutedSocial) page(ctx context.Context, actor string, selection socialS
 		}
 		var selected []json.RawMessage
 		err = r.owner(ctx, facts, func(s *Store) error {
-			if _, err := socialRevision(ctx, s, actor, revision); err != nil {
+			if _, err := readRevision(ctx, s, actor, revision); err != nil {
 				return err
 			}
 			var err error
@@ -137,7 +135,7 @@ func (r *RoutedSocial) page(ctx context.Context, actor string, selection socialS
 			}
 			return err
 		})
-		if errors.Is(err, errSocialChanged) {
+		if errors.Is(err, errReadRevisionChanged) {
 			revision, after = -1, q.After
 			rows = rows[:0]
 			actorFacts = facts
@@ -158,17 +156,6 @@ func (r *RoutedSocial) page(ctx context.Context, actor string, selection socialS
 		actorFacts = facts
 	}
 	return empty, fault.Wrap("dependency_unavailable", ctx.Err())
-}
-
-func socialRevision(ctx context.Context, s *Store, actor string, expected int64) (int64, error) {
-	var revision int64
-	if err := s.Pool.QueryRow(ctx, `SELECT spatial_revision FROM app.owner_revisions WHERE owner_id=$1 FOR SHARE`, actor).Scan(&revision); err != nil {
-		return 0, fault.Wrap("dependency_unavailable", err)
-	}
-	if expected >= 0 && revision != expected {
-		return 0, errSocialChanged
-	}
-	return revision, nil
 }
 
 func (r *RoutedSocial) Friendship(ctx context.Context, actor, id string) (json.RawMessage, error) {
