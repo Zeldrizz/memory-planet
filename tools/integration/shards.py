@@ -28,6 +28,41 @@ from redis_cluster import local_docker_only
 
 ROOT = Path(__file__).resolve().parents[2]
 LABEL = "memoryplanet.test.sql-shards"
+
+MEMORIES_CASES = (
+    "TestRoutedMemoryReads",
+    "TestRoutedMemoryCommands",
+    "TestRoutedLibraryCommands",
+    "TestRoutedPrivacyOperations",
+    "TestRoutedLibraryReads",
+    "TestRoutedRelations",
+    "TestRoutedSocialReads",
+    "TestRoutedMapReads",
+    "TestRoutedProjectionPages",
+    "TestRoutedMapIndex",
+    "TestRoutedAttachments",
+    "TestRoutedUploads",
+    "TestRoutedMaterialCommands",
+    "TestRoutedEconomy",
+)
+
+MEMORIES_PAUSED_CASES = (
+    "TestMemoryReadsWithUnrelatedPausedPrimary",
+    "TestMemoryCommandsWithUnrelatedPausedPrimary",
+    "TestLibraryCommandsWithUnrelatedPausedPrimary",
+    "TestPrivacyOperationWithUnrelatedPausedPrimary",
+    "TestLibraryReadsWithUnrelatedPausedPrimary",
+    "TestRelationsWithUnrelatedPausedPrimary",
+    "TestSocialReadsWithUnrelatedPausedPrimary",
+    "TestMapReadsWithUnrelatedPausedPrimary",
+    "TestProjectionPagesWithUnrelatedPausedPrimary",
+    "TestMapIndexWithUnrelatedPausedPrimary",
+    "TestAttachmentsWithUnrelatedPausedPrimary",
+    "TestUploadsWithUnrelatedPausedPrimary",
+    "TestMaterialCommandsWithUnrelatedPausedPrimary",
+    "TestEconomyWithUnrelatedPausedPrimary",
+)
+
 # Each fresh primary holds many isolated test databases. Recycle WAL within the
 # fixed tmpfs budget; PostgreSQL defaults allow more WAL than this fixture disk.
 START = """set -eu
@@ -235,6 +270,16 @@ CREATE DATABASE mp_memories_operations OWNER mp_memories_owner;
 REVOKE ALL ON DATABASE mp_memories_operations FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_memories_operations TO mp_memories_runtime,mp_memories_migration;
 \connect mp_memories_operations
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_memories_economy OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_economy FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_economy TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_economy
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
@@ -639,7 +684,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
-        verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands|TestRoutedPrivacyOperations|TestRoutedLibraryReads|TestRoutedRelations|TestRoutedSocialReads|TestRoutedMapReads|TestRoutedProjectionPages|TestRoutedMapIndex|TestRoutedAttachments|TestRoutedUploads|TestRoutedMaterialCommands")
+        verify(binaries[3], "|".join(MEMORIES_CASES))
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
@@ -651,7 +696,7 @@ def run(image: str) -> None:
                 flush=True,
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
-            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary|TestPrivacyOperationWithUnrelatedPausedPrimary|TestLibraryReadsWithUnrelatedPausedPrimary|TestRelationsWithUnrelatedPausedPrimary|TestSocialReadsWithUnrelatedPausedPrimary|TestMapReadsWithUnrelatedPausedPrimary|TestProjectionPagesWithUnrelatedPausedPrimary|TestMapIndexWithUnrelatedPausedPrimary|TestAttachmentsWithUnrelatedPausedPrimary|TestUploadsWithUnrelatedPausedPrimary|TestMaterialCommandsWithUnrelatedPausedPrimary")
+            verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
