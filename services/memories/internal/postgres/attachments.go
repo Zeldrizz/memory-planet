@@ -209,7 +209,7 @@ func (s *Store) ApplyAttachment(
 			return err
 		}
 		out = current.Receipt
-		if !active || status.State != "ACTIVE" || status.Generation != in.Fence.OwnerGeneration {
+		if !active || status.State != "ACTIVE" || !status.Provisioned || status.Generation != in.Fence.OwnerGeneration {
 			out.Terminal = true
 			return nil
 		}
@@ -264,6 +264,12 @@ func (s *Store) ApplyAttachment(
 // AuthorizeMedia uses current logical ACL without calling Media back. The owner
 // may request an original before READY; Media still verifies physical health.
 func (s *Store) AuthorizeMedia(ctx context.Context, actor, asset, variant string) (wire.Permission, error) {
+	return s.authorizeMedia(ctx, actor, "", asset, variant)
+}
+
+// An explicit owner predicate is required even when two owners share a primary.
+// Route pinning alone cannot authorize a different owner's unfenced rows.
+func (s *Store) authorizeMedia(ctx context.Context, actor, owner, asset, variant string) (wire.Permission, error) {
 	var out wire.Permission
 	var raw []byte
 	var state, kind string
@@ -272,8 +278,9 @@ func (s *Store) AuthorizeMedia(ctx context.Context, actor, asset, variant string
 	}
 	err := s.Pool.QueryRow(ctx, `SELECT a.id::text,coalesce(a.upload_session_id::text,''),a.memory_id::text,a.owner_id::text,
   a.generation,a.memory_generation,a.owner_generation,a.state,a.kind,a.display_name,a.descriptor FROM app.attachment_slots a
-  JOIN app.memories m ON m.id=a.memory_id WHERE a.id=$2 AND NOT a.terminal AND a.state<>'RESERVED'
-   AND a.memory_generation=m.lifecycle_generation AND app.can_view_memory($1,m)`, actor, asset).
+  JOIN app.memories m ON m.id=a.memory_id WHERE a.id=$2 AND ($3='' OR a.owner_id=nullif($3,'')::uuid)
+   AND NOT a.terminal AND a.state<>'RESERVED'
+   AND a.memory_generation=m.lifecycle_generation AND app.can_view_memory($1,m)`, actor, asset, owner).
 		Scan(&out.Fence.AssetID, &out.Fence.UploadID, &out.Fence.MemoryID, &out.Fence.OwnerID, &out.Fence.AssetGeneration,
 			&out.Fence.MemoryGeneration, &out.Fence.OwnerGeneration, &state, &kind, &out.Filename, &raw)
 	if err != nil {
