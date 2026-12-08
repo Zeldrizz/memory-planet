@@ -19,6 +19,7 @@ type ownerLibraryData struct {
 	Input       *library.Input `json:"input,omitempty"`
 	Groups      []string       `json:"groups,omitempty"`
 	Destination string         `json:"destination,omitempty"`
+	MemberID    string         `json:"member_id,omitempty"`
 	MemoryID    string         `json:"memory_id,omitempty"`
 	Add         bool           `json:"add,omitempty"`
 }
@@ -40,7 +41,7 @@ func libraryRoute(kind library.Kind) string {
 func (d ownerCommandData) validateLibrary(scope string) error {
 	in := d.Library
 	path := libraryRoute(in.Kind)
-	if path == "" || d.Input != nil || len(d.Patch) != 0 || len(d.Media) != 0 || d.Action != "" {
+	if (d.Kind != "SET_GROUP_MEMBER" && in.MemberID != "") || path == "" || d.Input != nil || len(d.Patch) != 0 || len(d.Media) != 0 || d.Action != "" {
 		return fault.New("invalid_request")
 	}
 	if d.Kind == "CREATE_LIBRARY" || d.Kind == "UPDATE_LIBRARY" {
@@ -80,6 +81,14 @@ func (d ownerCommandData) validateLibrary(scope string) error {
 			return fault.New("invalid_request")
 		}
 		return library.ValidateIDs(in.Groups)
+	case "SET_GROUP_MEMBER":
+		method := "DELETE "
+		if in.Add {
+			method = "PUT "
+		}
+		if in.Kind != library.Group || !canonicalID(in.MemberID) || in.Groups != nil || in.Destination != "" || in.MemoryID != "" || scope != method+path+"/members/"+in.MemberID {
+			return fault.New("invalid_request")
+		}
 	case "SET_COLLECTION_MEMORY":
 		method := "DELETE "
 		if in.Add {
@@ -96,6 +105,9 @@ func (d ownerCommandData) validateLibrary(scope string) error {
 
 func (d ownerCommandData) participants(actor, owner string) []string {
 	out := []string{actor, owner}
+	if d.Library != nil && d.Library.MemberID != "" {
+		out = append(out, d.Library.MemberID)
+	}
 	if d.Library != nil && d.Library.Input != nil {
 		for _, member := range d.Library.Input.Members {
 			out = append(out, member.UserID)
@@ -153,6 +165,8 @@ func (d ownerCommandData) applyLibrary(ctx context.Context, s *Store, c memory.C
 		return s.DeleteLibrary(ctx, c, d.ID, d.Version, in.Kind, in.Destination, keys)
 	case "REPLACE_GRANTS":
 		return s.ReplaceGrants(ctx, c, d.ID, d.Version, in.Groups, keys)
+	case "SET_GROUP_MEMBER":
+		return s.SetMembership(ctx, c, d.ID, in.MemberID, d.Version, in.Add, keys)
 	case "SET_COLLECTION_MEMORY":
 		return s.SetCollectionMemory(ctx, c, d.ID, in.MemoryID, d.Version, in.Add, keys)
 	}
@@ -178,4 +192,10 @@ func (r *RoutedCommands) ReplaceGrants(ctx context.Context, snapshot access.Snap
 }
 func (r *RoutedCommands) SetCollectionMemory(ctx context.Context, snapshot access.Snapshot, owner string, c memory.Command, collectionID, memoryID string, version int64, add bool) (memory.Mutation, error) {
 	return r.mutate(ctx, snapshot, owner, c, ownerCommandData{Kind: "SET_COLLECTION_MEMORY", ID: collectionID, Version: version, Library: &ownerLibraryData{Kind: library.Collection, MemoryID: memoryID, Add: add}})
+}
+
+// Group membership is owned by its group creator. A friendship or block change
+// uses the same account locks on this primary, so a stale grant cannot win later.
+func (r *RoutedCommands) SetMembership(ctx context.Context, snapshot access.Snapshot, owner string, c memory.Command, groupID, peer string, version int64, add bool) (memory.Mutation, error) {
+	return r.mutate(ctx, snapshot, owner, c, ownerCommandData{Kind: "SET_GROUP_MEMBER", ID: groupID, Version: version, Library: &ownerLibraryData{Kind: library.Group, MemberID: peer, Add: add}})
 }

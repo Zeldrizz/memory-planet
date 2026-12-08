@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 	wire "memoryplanet/contracts/events"
 	"memoryplanet/platform/correlation"
 	"memoryplanet/platform/events"
+	"memoryplanet/platform/fault"
 )
 
 // Every owned mutation advances a monotonically increasing owner revision. The
@@ -50,6 +52,9 @@ func auditChange(ctx context.Context, tx pgx.Tx, owner, actor, action, kind, id 
 	var epoch string
 	if err := tx.QueryRow(ctx, `UPDATE app.owner_revisions SET spatial_revision=spatial_revision+1
   WHERE owner_id=$1 RETURNING spatial_revision`, owner).Scan(&revision); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fault.Wrap("dependency_unavailable", err)
+		}
 		return err
 	}
 	if err := recordProjectionChange(ctx, tx, owner, revision, kind, id); err != nil {

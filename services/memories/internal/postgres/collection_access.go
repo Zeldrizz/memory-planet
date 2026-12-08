@@ -8,6 +8,10 @@ import (
 )
 
 func (s *Store) memoryAudience(ctx context.Context, actor, memoryID string, q paging.Query) ([]json.RawMessage, error) {
+	return s.memoryAudienceRows(ctx, actor, memoryID, q, nil)
+}
+
+func (s *Store) memoryAudienceRows(ctx context.Context, actor, memoryID string, q paging.Query, ids []string) ([]json.RawMessage, error) {
 	var exists bool
 	if err := s.Pool.QueryRow(ctx, `SELECT true FROM app.memories WHERE id=$1 AND owner_id=$2`, memoryID, actor).Scan(&exists); err != nil {
 		return nil, Translate(err)
@@ -26,5 +30,6 @@ func (s *Store) memoryAudience(ctx context.Context, actor, memoryID string, q pa
         FROM app.subjects u JOIN app.memories m ON m.id=$2 AND m.owner_id=$1
         WHERE u.id<>$1 AND u.id IN(SELECT id FROM candidates) AND app.can_view_memory(u.id,m)
             AND ($3='' OR u.id>NULLIF($3,'')::uuid)
-        ORDER BY u.id LIMIT $5`, actor, memoryID, q.After, q.Cutoff, q.Limit+1)
+            AND ($6::uuid[] IS NULL OR u.id=ANY($6))
+        ORDER BY u.id LIMIT $5`, actor, memoryID, q.After, q.Cutoff, q.Limit+1, ids)
 }

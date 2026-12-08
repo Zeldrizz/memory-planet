@@ -74,19 +74,15 @@ func (s *Server) socialRoutes() {
 				if direction != "" && direction != "incoming" && direction != "outgoing" {
 					return fault.New("invalid_request")
 				}
-				q, e := s.listQuery(r, p, nil)
+				limit, e := listLimit(r)
 				if e != nil {
 					return e
 				}
-				items, e := p.Repository.SocialList(r.Context(), p.Actor, kind, direction, q)
+				page, e := p.Repository.ListSocial(r.Context(), p.Actor, kind, direction, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 				if e != nil {
 					return e
 				}
-				key := "id"
-				if kind == "blocks" {
-					key = "user_id"
-				}
-				return s.writeList(w, q, items, key, nil)
+				return writeJSON(w, 200, page)
 			}),
 		)
 	}
@@ -159,15 +155,15 @@ func (s *Server) socialRoutes() {
 			if e != nil {
 				return e
 			}
-			q, e := s.listQuery(r, p, nil)
+			limit, e := listLimit(r)
 			if e != nil {
 				return e
 			}
-			items, e := p.Repository.GroupMembers(r.Context(), p.Actor, id, q)
+			page, e := p.Repository.ListGroupMembers(r.Context(), p.Actor, id, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 			if e != nil {
 				return e
 			}
-			return s.writeList(w, q, items, "user_id", nil)
+			return writeJSON(w, 200, page)
 		}),
 	)
 	for method, add := range map[string]bool{"PUT": true, "DELETE": false} {
@@ -222,15 +218,15 @@ func (s *Server) socialRoutes() {
 			if in.Groups == nil {
 				in.Groups = []string{}
 			}
-			q, e := s.listQuery(r, p, in)
+			limit, e := listLimit(r)
 			if e != nil {
 				return e
 			}
-			items, e := p.Repository.AudiencePreview(r.Context(), p.Actor, id, "", in.Groups, q)
+			page, e := p.Repository.PreviewAudience(r.Context(), p.Actor, id, "", in.Groups, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 			if e != nil {
 				return e
 			}
-			return s.writeList(w, q, items, "user_id", map[string]any{"preview_only": true})
+			return writeJSON(w, 200, map[string]any{"items": page.Items, "next_cursor": page.NextCursor, "preview_only": true})
 		}),
 	)
 	s.route(
@@ -258,21 +254,15 @@ func (s *Server) socialRoutes() {
 			if e != nil {
 				return e
 			}
-			q, e := s.listQuery(r, p, nil)
+			limit, e := listLimit(r)
 			if e != nil {
 				return e
 			}
-			items, e := p.Repository.AudiencePreview(r.Context(), p.Actor, "", id, nil, q)
+			page, e := p.Repository.PreviewAudience(r.Context(), p.Actor, "", id, nil, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 			if e != nil {
 				return e
 			}
-			return s.writeList(
-				w,
-				q,
-				items,
-				"user_id",
-				map[string]any{"preview_only": true, "effective_now": true},
-			)
+			return writeJSON(w, 200, map[string]any{"items": page.Items, "next_cursor": page.NextCursor, "preview_only": true, "effective_now": true})
 		}),
 	)
 }
