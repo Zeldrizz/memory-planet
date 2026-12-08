@@ -199,6 +199,15 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
     sql(
         name,
         r"""
+CREATE DATABASE mp_identity_registration OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_registration FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_registration TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_registration
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
 CREATE DATABASE routing_core OWNER mp_discovery_owner;
 REVOKE ALL ON DATABASE routing_core FROM PUBLIC;
 GRANT CONNECT ON DATABASE routing_core TO mp_discovery_runtime,mp_discovery_migration;
@@ -386,7 +395,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
-        verify(binaries[2], "TestIdentityRoutedLookup")
+        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration")
         name = nodes[0]["container"]
         owned(name, token)
         command("docker", "pause", name)
@@ -397,7 +406,10 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
-            verify(binaries[2], "TestIdentityLookupWithUnrelatedPausedPrimary")
+            verify(
+                binaries[2],
+                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary",
+            )
         finally:
             owned(name, token)
             command("docker", "unpause", name)
