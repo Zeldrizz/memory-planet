@@ -1,0 +1,431 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	identity "memoryplanet/contracts/identity"
+	"memoryplanet/memories/internal/access"
+	"memoryplanet/memories/internal/memory"
+	"memoryplanet/memories/internal/postgres"
+	"memoryplanet/platform/correlation"
+	"memoryplanet/platform/fault"
+	security "memoryplanet/platform/securetoken"
+	"memoryplanet/platform/testkit"
+)
+
+type commandDirectory struct {
+	mu       sync.Mutex
+	statuses map[string]identity.AccountStatus
+}
+
+func (d *commandDirectory) Statuses(_ context.Context, ids []string) (identity.StatusBatch, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := identity.StatusBatch{}
+	for _, id := range ids {
+		status, ok := d.statuses[id]
+		if !ok {
+			return out, fault.New("dependency_unavailable")
+		}
+		out.Items = append(out.Items, status)
+	}
+	return out, nil
+}
+func commandAuthority(f memoryReadFixture) *commandDirectory {
+	d := &commandDirectory{statuses: map[string]identity.AccountStatus{}}
+	for _, status := range f.snapshot.Statuses {
+		for _, profile := range f.snapshot.Profiles {
+			if profile.ID == status.ID {
+				status.Handle, status.DisplayName, status.Avatar = profile.Handle, profile.DisplayName, profile.Avatar
+			}
+		}
+		d.statuses[status.ID] = status
+	}
+	return d
+}
+func ownerMutation(actor, scope string) memory.Command {
+	return memory.Command{Actor: actor, Scope: scope, Key: uuid.NewString(), Hash: security.Hash("fixture request")}
+}
+func actorSnapshot(f memoryReadFixture, actor string) access.Snapshot {
+	out := f.fresh()
+	out.Actor = actor
+	return out
+}
+func createInput(title string) memory.Input {
+	return memory.Input{Title: title, Body: "Private body for durable workflow", Location: &memory.Location{Lon: 69.25, Lat: 41.31, Source: "MANUAL"}}
+}
+
+func ownerWorkflowID(t *testing.T, db *pgx.Conn, c memory.Command) string {
+	t.Helper()
+	var id string
+	if err := db.QueryRow(t.Context(), `SELECT id::text FROM app.owner_commands WHERE actor_id=$1 AND route_scope=$2 AND key_hash=$3`, c.Actor, c.Scope, security.Hash(c.Key)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+func rejectOwnerAck(t *testing.T, db *pgx.Conn, enable bool) {
+	t.Helper()
+	statement := `DROP TRIGGER fixture_reject_ack ON app.owner_commands;DROP FUNCTION app.fixture_reject_ack()`
+	if enable {
+		statement = `CREATE FUNCTION app.fixture_reject_ack() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+        IF NEW.state IN ('SUCCEEDED','FAILED') THEN RAISE EXCEPTION 'fixture acknowledgement unavailable' USING ERRCODE='40001';END IF;RETURN NEW;END;$$;
+        CREATE TRIGGER fixture_reject_ack BEFORE UPDATE ON app.owner_commands FOR EACH ROW EXECUTE FUNCTION app.fixture_reject_ack()`
+	}
+	if _, err := db.Exec(t.Context(), statement); err != nil {
+		t.Fatal(err)
+	}
+}
+func rejectOwnerReceipt(t *testing.T, db *pgx.Conn, enable bool) {
+	t.Helper()
+	statement := `DROP TRIGGER fixture_reject_receipt ON app.owner_command_receipts;DROP FUNCTION app.fixture_reject_receipt()`
+	if enable {
+		statement = `CREATE FUNCTION app.fixture_reject_receipt() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN
+        RAISE EXCEPTION 'fixture target commit unavailable' USING ERRCODE='40001';END;$$;
+        CREATE TRIGGER fixture_reject_receipt BEFORE INSERT ON app.owner_command_receipts FOR EACH ROW EXECUTE FUNCTION app.fixture_reject_receipt()`
+	}
+	if _, err := db.Exec(t.Context(), statement); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoutedMemoryCommands(t *testing.T) {
+	f := memoryReadsFixtureFor(t, "mp_memories_commands")
+	authority := commandAuthority(f)
+	source := access.Service{Directory: authority, Relations: f.reads}
+	commands, err := postgres.NewRoutedCommands(f.router, source, memoryReadKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	for index, db := range f.admins {
+		for _, owner := range []string{f.actor, f.a, f.b, f.hidden} {
+			route, _ := f.catalog.Owner(owner)
+			if route.ShardID == f.source.Nodes[index].ID {
+				if _, err = db.Exec(ctx, `INSERT INTO app.owner_revisions(owner_id) VALUES($1)`, owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = db.Exec(ctx, `INSERT INTO app.access_categories(owner_id,name,normalized_name,is_private_system) VALUES($1,'Private','private',true)`, owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	album := uuid.NewString()
+	if _, err = f.admins[1].Exec(ctx, `INSERT INTO app.collections(id,owner_id,title,share_with_friends,collaborative) VALUES($1,$2,'Joint album',true,true)`, album, f.b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.admins[1].Exec(ctx, `INSERT INTO app.collection_members(collection_id,user_id,role) VALUES($1,$2,'editor')`, album, f.actor); err != nil {
+		t.Fatal(err)
+	}
+	shared := createInput("Cross-owner contribution")
+	shared.CollectionIDs = []string{album}
+	var contribution string
+	t.Run("same_primary_creation_and_global_key_binding", func(t *testing.T) {
+		c := ownerMutation(f.actor, "POST /api/v1/memories")
+		in := createInput("Own command")
+		out, err := commands.CreateMemory(ctx, f.fresh(), f.actor, c, in)
+		if err != nil || out.Status != 201 || out.Replayed {
+			t.Fatal("first write", out, err)
+		}
+		replay, err := commands.CreateMemory(ctx, f.fresh(), f.actor, c, in)
+		if err != nil || replay.ID != out.ID || replay.Status != 201 || !replay.Replayed {
+			t.Fatal("stable HTTP outcome lost", replay, err)
+		}
+		if _, err = commands.CreateMemory(ctx, f.fresh(), f.b, c, in); fault.Code(err) != "idempotency_conflict" {
+			t.Fatal("same key moved to another owner", err)
+		}
+		changed := in
+		changed.Title = "Changed without changing caller hash"
+		if _, err = commands.CreateMemory(ctx, f.fresh(), f.actor, c, changed); fault.Code(err) != "idempotency_conflict" {
+			t.Fatal("payload not included in binding", err)
+		}
+	})
+	t.Run("collaborative_owner_and_patch_roundtrip", func(t *testing.T) {
+		c := ownerMutation(f.actor, "POST /api/v1/memories")
+		out, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, shared)
+		if err != nil || out.Status != 201 {
+			t.Fatal(out, err)
+		}
+		contribution = out.ID
+		record, err := f.reads.Memory(ctx, f.fresh(), f.b, out.ID)
+		if err != nil || record.OwnerID != f.b || record.CreatedBy == nil || *record.CreatedBy != f.actor || !record.CanEdit {
+			t.Fatal("contributor attribution/ownership", record, err)
+		}
+		title := "Edited title"
+		patch := memory.Patch{Title: memory.Optional[string]{Set: true, Value: &title}, Location: memory.Optional[memory.Location]{Set: true, Value: nil}}
+		command := ownerMutation(f.actor, "PATCH /api/v1/memories/"+out.ID)
+		result, err := commands.PatchMemory(ctx, f.fresh(), f.b, command, out.ID, record.Version, patch)
+		if err != nil || result.Status != 202 || result.OperationID == "" {
+			t.Fatal(result, err)
+		}
+		record, err = f.reads.Memory(ctx, f.fresh(), f.b, out.ID)
+		if err != nil || record.Title != title || record.Location != nil || record.Body != shared.Body {
+			t.Fatal("omitted/null/value PATCH distinction lost", record, err)
+		}
+		replay, err := commands.PatchMemory(ctx, f.fresh(), f.b, command, out.ID, 1, patch)
+		if err != nil || replay.Status != 202 || replay.OperationID != result.OperationID || !replay.Replayed {
+			t.Fatal("patch replay changed version outcome", replay, err)
+		}
+	})
+	t.Run("publication_order_and_restrictive_transition", func(t *testing.T) {
+		created, err := commands.CreateMemory(ctx, f.fresh(), f.actor, ownerMutation(f.actor, "POST /api/v1/memories"), createInput("Lifecycle command"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		published, err := commands.TransitionMemory(ctx, f.fresh(), f.actor, ownerMutation(f.actor, "POST /api/v1/memories/"+created.ID+"/publish"), created.ID, 1, "publish")
+		if err != nil || published.Status != 200 {
+			t.Fatal(published, err)
+		}
+		ordered, err := commands.OrderMedia(ctx, f.fresh(), f.actor, ownerMutation(f.actor, "PUT /api/v1/memories/"+created.ID+"/media-order"), created.ID, 2, nil)
+		if err != nil || ordered.Status != 200 {
+			t.Fatal(ordered, err)
+		}
+		c := ownerMutation(f.actor, "DELETE /api/v1/memories/"+created.ID)
+		trashed, err := commands.TransitionMemory(ctx, f.fresh(), f.actor, c, created.ID, 3, "trash")
+		if err != nil || trashed.Status != 202 || trashed.OperationID == "" {
+			t.Fatal(trashed, err)
+		}
+		replayed, err := commands.TransitionMemory(ctx, f.fresh(), f.actor, c, created.ID, 3, "trash")
+		if err != nil || replayed.Status != 202 || replayed.OperationID != trashed.OperationID || !replayed.Replayed {
+			t.Fatal(replayed, err)
+		}
+	})
+	t.Run("target_failure_rolls_back_all_effects", func(t *testing.T) {
+		c := ownerMutation(f.actor, "POST /api/v1/memories")
+		in := shared
+		in.Title = "Only after retry"
+		rejectOwnerReceipt(t, f.admins[1], true)
+		_, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, in)
+		if fault.Code(err) != "dependency_unavailable" {
+			t.Fatal("fixture did not stop target commit", err)
+		}
+		var count int
+		if err = f.admins[1].QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE title=$1`, in.Title).Scan(&count); err != nil || count != 0 {
+			t.Fatal("effect escaped receipt rollback", count, err)
+		}
+		rejectOwnerReceipt(t, f.admins[1], false)
+		if out, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, in); err != nil || out.Status != 201 {
+			t.Fatal(out, err)
+		}
+	})
+	t.Run("lost_ack_recovery_uses_existing_receipt_after_revocation", func(t *testing.T) {
+		c := ownerMutation(f.actor, "POST /api/v1/memories")
+		in := shared
+		in.Title = "Committed before lost ACK"
+		rejectOwnerAck(t, f.admins[0], true)
+		if _, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, in); fault.Code(err) != "dependency_unavailable" {
+			t.Fatal("ack fixture", err)
+		}
+		id := ownerWorkflowID(t, f.admins[0], c)
+		var sealed []byte
+		if err := f.admins[0].QueryRow(ctx, `SELECT payload_encrypted FROM app.owner_commands WHERE id=$1`, id).Scan(&sealed); err != nil || strings.Contains(string(sealed), in.Body) {
+			t.Fatal("private payload was not encrypted", err)
+		}
+		var count int
+		if err := f.admins[1].QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE title=$1`, in.Title).Scan(&count); err != nil || count != 1 {
+			t.Fatal("missing committed effect", count, err)
+		}
+		rejectOwnerAck(t, f.admins[0], false)
+		if _, err = f.admins[1].Exec(ctx, `WITH removed AS(DELETE FROM app.collection_members WHERE collection_id=$1) UPDATE app.collections SET collaborative=false,share_with_friends=false WHERE id=$1`, album); err != nil {
+			t.Fatal(err)
+		}
+		restarted, err := postgres.NewRoutedCommands(f.router, source, memoryReadKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = restarted.Execute(ctx, c.Actor, id); err != nil {
+			t.Fatal("receipt recovery required obsolete permission", err)
+		}
+		if err = f.admins[1].QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE title=$1`, in.Title).Scan(&count); err != nil || count != 1 {
+			t.Fatal("ACK retry duplicated effect", count, err)
+		}
+		var cleared bool
+		if err = f.admins[0].QueryRow(ctx, `SELECT state='SUCCEEDED' AND payload_encrypted IS NULL AND payload_key_id IS NULL FROM app.owner_commands WHERE id=$1`, id).Scan(&cleared); err != nil || !cleared {
+			t.Fatal("terminal private input retained", err)
+		}
+		if _, err = f.admins[1].Exec(ctx, `WITH added AS(INSERT INTO app.collection_members(collection_id,user_id,role) VALUES($1,$2,'editor')) UPDATE app.collections SET collaborative=true,share_with_friends=true WHERE id=$1`, album, f.actor); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("same_key_concurrent_callers", func(t *testing.T) {
+		c := ownerMutation(f.actor, "POST /api/v1/memories")
+		in := shared
+		in.Title = "Concurrent single contribution"
+		var wait sync.WaitGroup
+		results := make(chan memory.Mutation, 8)
+		failures := make(chan error, 8)
+		for range 8 {
+			wait.Go(func() {
+				for attempt := 0; attempt < 30; attempt++ {
+					out, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, in)
+					if err == nil {
+						results <- out
+						return
+					}
+					if fault.Code(err) != "dependency_unavailable" {
+						failures <- err
+						return
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				failures <- errors.New("same-key callers did not converge")
+			})
+		}
+		wait.Wait()
+		close(results)
+		close(failures)
+		for err := range failures {
+			t.Fatal(err)
+		}
+		id := ""
+		for out := range results {
+			if id != "" && out.ID != id || out.Status != 201 {
+				t.Fatal("concurrent idempotency split", out)
+			}
+			id = out.ID
+		}
+		var count int
+		if err := f.admins[1].QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE title=$1`, in.Title).Scan(&count); err != nil || count != 1 {
+			t.Fatal("duplicate creation", count, err)
+		}
+	})
+	t.Run("stable_negative_receipt_and_wrong_owner", func(t *testing.T) {
+		c := ownerMutation(f.actor, "PATCH /api/v1/memories/"+contribution)
+		title := "Wrong version"
+		patch := memory.Patch{Title: memory.Optional[string]{Set: true, Value: &title}}
+		if _, err := commands.PatchMemory(ctx, f.fresh(), f.b, c, contribution, 999, patch); fault.Code(err) != "version_conflict" {
+			t.Fatal(err)
+		}
+		if _, err := commands.PatchMemory(ctx, f.fresh(), f.b, c, contribution, 999, patch); fault.Code(err) != "version_conflict" {
+			t.Fatal("permanent failure was not stable", err)
+		}
+		another := ownerMutation(f.actor, "PATCH /api/v1/memories/"+contribution)
+		if _, err := commands.PatchMemory(ctx, f.fresh(), f.a, another, contribution, 2, patch); fault.Code(err) != "resource_not_found" {
+			t.Fatal("wrong owner touched foreign memory", err)
+		}
+	})
+	t.Run("single_connection_pools_release_before_next_phase", func(t *testing.T) {
+		_, router := memoryReadRouterWithLimit(t, f.source, 1, 1)
+		bounded, err := postgres.NewRoutedCommands(router, source, memoryReadKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace := uuid.NewString()
+		out, err := bounded.CreateMemory(correlation.With(ctx, trace), f.fresh(), f.b, ownerMutation(f.actor, "POST /api/v1/memories"), shared)
+		if err != nil || out.Status != 201 {
+			t.Fatal("coordinator retained a pool connection across phases", out, err)
+		}
+		var sameTrace bool
+		if err = f.admins[1].QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.audit_events WHERE entity_id=$1 AND correlation_id=$2)`, out.ID, trace).Scan(&sameTrace); err != nil || !sameTrace {
+			t.Fatal("original request correlation lost", err)
+		}
+	})
+	t.Run("deleting_actor_cannot_replay_an_unapplied_write", func(t *testing.T) {
+		c := ownerMutation(f.hidden, "POST /api/v1/memories")
+		in := createInput("Never applied after actor deletion")
+		rejectOwnerReceipt(t, f.admins[0], true)
+		if _, err := commands.CreateMemory(ctx, actorSnapshot(f, f.hidden), f.hidden, c, in); fault.Code(err) != "dependency_unavailable" {
+			t.Fatal(err)
+		}
+		rejectOwnerReceipt(t, f.admins[0], false)
+		id := ownerWorkflowID(t, f.admins[0], c)
+		authority.mu.Lock()
+		status := authority.statuses[f.hidden]
+		status.State, status.Version = "DELETING", 2
+		authority.statuses[f.hidden] = status
+		authority.mu.Unlock()
+		if err := commands.Execute(ctx, c.Actor, id); err != nil {
+			t.Fatal(err)
+		}
+		var safe bool
+		if err = f.admins[0].QueryRow(ctx, `SELECT state='FAILED' AND outcome->>'code'='authentication_required'
+		    AND payload_encrypted IS NULL AND NOT EXISTS(SELECT 1 FROM app.memories WHERE title=$2)
+		    FROM app.owner_commands WHERE id=$1`, id, in.Title).Scan(&safe); err != nil || !safe {
+			t.Fatal("late write survived actor deletion", err)
+		}
+	})
+	t.Run("immutable_receipts_and_bindings", func(t *testing.T) {
+		for _, statement := range []string{`UPDATE app.owner_commands SET target_id=actor_id WHERE target_id<>actor_id`, `DELETE FROM app.owner_commands`, `UPDATE app.owner_command_receipts SET outcome='{}'::jsonb`, `DELETE FROM app.owner_command_receipts`} {
+			db := f.admins[0]
+			if strings.Contains(statement, "receipts") {
+				db = f.admins[1]
+			}
+			if _, err := db.Exec(ctx, statement); err == nil {
+				t.Fatal("immutable command metadata changed")
+			}
+		}
+	})
+	// Leave durable B-owned work for the physical-failure phase of the fixture.
+	rejectOwnerReceipt(t, f.admins[1], true)
+	c := ownerMutation(f.b, "POST /api/v1/memories")
+	if _, err := commands.CreateMemory(ctx, actorSnapshot(f, f.b), f.b, c, createInput("Recovered with unrelated A down")); fault.Code(err) != "dependency_unavailable" {
+		t.Fatal("could not stage B command", err)
+	}
+	rejectOwnerReceipt(t, f.admins[1], false)
+	t.Log("Real two-primary commands preserved global key/target binding, owner attribution, PATCH semantics, atomic effect/receipt, stable failures and lost-ACK recovery")
+}
+
+type noCommandRelations struct{}
+
+func (noCommandRelations) RelatedSubjects(context.Context, string, string, int) ([]string, error) {
+	return nil, errors.New("unrelated relationship walk is forbidden for an owned command")
+}
+
+func TestMemoryCommandsWithUnrelatedPausedPrimary(t *testing.T) {
+	fixture := testkit.SQLShards(t, "mp_memories_commands")
+	_, router := memoryReadRouter(t, fixture, 1)
+	owner := "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93"
+	directory := &commandDirectory{statuses: map[string]identity.AccountStatus{owner: {ID: owner, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true, Handle: "read_" + owner[:8], DisplayName: "Healthy B", Avatar: "planet-sage"}}}
+	commands, err := postgres.NewRoutedCommands(router, access.Service{Directory: directory, Relations: noCommandRelations{}}, memoryReadKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgx.Connect(t.Context(), fixture.Nodes[1].AdminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- commands.Run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	started := time.Now()
+	for {
+		var succeeded bool
+		if err = db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands c
+                JOIN app.memories m ON m.id=(c.outcome->'result'->>'id')::uuid
+                WHERE c.actor_id=$1 AND c.state='SUCCEEDED' AND c.payload_encrypted IS NULL
+                    AND m.title='Recovered with unrelated A down'
+                    AND EXISTS(SELECT 1 FROM app.audit_events a WHERE a.entity_id=m.id AND a.correlation_id=c.correlation_id))`, owner).Scan(&succeeded); err != nil {
+			t.Fatal(err)
+		}
+		if succeeded {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("recovery worker stopped", err)
+		default:
+		}
+		if ctx.Err() != nil {
+			t.Fatal("healthy owner queue depended on A", ctx.Err())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Durable B-owned command recovered in %s with A physically paused and unrelated relationship lookup forbidden", time.Since(started))
+}

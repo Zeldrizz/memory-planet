@@ -43,6 +43,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.memories",
 		"app.memory_tags",
 		"app.owner_revisions",
+		"app.owner_commands",
+		"app.owner_command_receipts",
 		"app.privacy_intents",
 		"app.privacy_replays",
 		"app.projection_changes",
@@ -104,6 +106,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.live_subject(subject uuid)",
 	},
 	DeniedFunctions: []string{
+		"app.guard_owner_command()",
+		"app.guard_owner_command_receipt()",
 		"runtime.bind_event_owner()",
 		"runtime.guard_inbox_identity()",
 		"runtime.enforce_recovery_barrier()",

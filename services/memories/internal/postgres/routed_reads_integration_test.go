@@ -46,6 +46,11 @@ func memoryReadKeys() security.Keyring {
 
 func memoryReadRouter(t *testing.T, source testkit.SQLShardFixture, version int64) (*shards.Catalog, *shards.Router) {
 	t.Helper()
+	return memoryReadRouterWithLimit(t, source, version, 4)
+}
+
+func memoryReadRouterWithLimit(t *testing.T, source testkit.SQLShardFixture, version int64, maxConnections int32) (*shards.Catalog, *shards.Router) {
+	t.Helper()
 	spec := shards.Spec{Format: 1, Service: "memories", MapVersion: version, RecoveryEpoch: source.Epoch,
 		Shards:     []shards.Endpoint{{ID: "shard-a", DSNFile: "a.dsn"}, {ID: "shard-b", DSNFile: "b.dsn"}},
 		Placements: []shards.Placement{{First: 0, Last: 2047, ShardID: "shard-a", Generation: 1}, {First: 2048, Last: 4095, ShardID: "shard-b", Generation: 1}}}
@@ -67,7 +72,9 @@ func memoryReadRouter(t *testing.T, source testkit.SQLShardFixture, version int6
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := shards.Open(t.Context(), catalog, directory, shards.DefaultOptions())
+	options := shards.DefaultOptions()
+	options.MaxConnsPerShard = maxConnections
+	router, err := shards.Open(t.Context(), catalog, directory, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +100,12 @@ func readOwner(t *testing.T, catalog *shards.Catalog, shard string) string {
 
 func memoryReadsFixture(t *testing.T) memoryReadFixture {
 	t.Helper()
-	source := testkit.SQLShards(t, "mp_memories")
+	return memoryReadsFixtureFor(t, "mp_memories")
+}
+
+func memoryReadsFixtureFor(t *testing.T, database string) memoryReadFixture {
+	t.Helper()
+	source := testkit.SQLShards(t, database)
 	catalog, router := memoryReadRouter(t, source, 1)
 	f := memoryReadFixture{source: source, catalog: catalog, router: router, records: map[string][]string{}, categories: map[string]string{}}
 	f.actor = readOwner(t, catalog, "shard-a")
