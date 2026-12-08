@@ -38,7 +38,12 @@ type registrationFixture struct {
 
 func registrationDatabase(t *testing.T) registrationFixture {
 	t.Helper()
-	fixture := testkit.SQLShards(t, "mp_identity_registration")
+	return registrationDatabaseFor(t, "mp_identity_registration")
+}
+
+func registrationDatabaseFor(t *testing.T, databaseName string) registrationFixture {
+	t.Helper()
+	fixture := testkit.SQLShards(t, databaseName)
 	catalog, router := identityRouter(t, fixture)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	t.Cleanup(cancel)

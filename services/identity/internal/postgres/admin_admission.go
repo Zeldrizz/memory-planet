@@ -152,10 +152,11 @@ func (s *Store) AdmitAdmin(ctx context.Context, c wire.Command) (wire.Admission,
 		if c.Action == "quota.default" || c.Action == "quota.override" {
 			if _, err := tx.Exec(
 				ctx,
-				`INSERT INTO app.jobs(kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
-                VALUES('ADMIN_QUOTA','admin_command',$1,$2,2147483647)`,
+				`INSERT INTO app.jobs(owner_id,kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
+                VALUES($3,'ADMIN_QUOTA','admin_command',$1,$2,2147483647)`,
 				out.ID,
 				"admin-quota:"+out.ID,
+				c.ActorID,
 			); err != nil {
 				return err
 			}

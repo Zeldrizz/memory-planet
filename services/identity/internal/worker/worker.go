@@ -121,7 +121,7 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 		Logger:      logger,
 		Handlers: map[string]jobs.Handler{
 			"ADMIN_QUOTA": func(ctx context.Context, job jobs.Job) error {
-				admission, err := store.AdminAdmission(ctx, job.AggregateID)
+				admission, err := store.AdminAdmissionFor(ctx, job.OwnerID, job.AggregateID)
 				if err != nil {
 					return err
 				}
@@ -143,7 +143,7 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 				if receipt.CommandID != admission.ID {
 					return errors.New("quota receipt identity mismatch")
 				}
-				return store.AdminReceipt(ctx, receipt)
+				return store.AdminReceiptFor(ctx, job.OwnerID, receipt)
 			},
 		},
 	}

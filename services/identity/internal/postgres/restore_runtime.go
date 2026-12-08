@@ -72,8 +72,8 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
 		`INSERT INTO app.account_deletion_participants(workflow_id,participant)
  SELECT id,unnest(ARRAY['memories','media','archives','discovery']) FROM app.account_deletions WHERE state='PENDING' ON CONFLICT DO NOTHING`,
 
-		`INSERT INTO app.jobs(kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
- SELECT 'ADMIN_QUOTA','admin_command',id,'restore:'||current_setting('memoryplanet.restore_id')||':quota:'||id::text,2147483647
+		`INSERT INTO app.jobs(owner_id,kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
+ SELECT actor_id,'ADMIN_QUOTA','admin_command',id,'restore:'||current_setting('memoryplanet.restore_id')||':quota:'||id::text,2147483647
  FROM app.admin_commands WHERE state='ACCEPTED'`,
 	}
 	for _, statement := range statements {

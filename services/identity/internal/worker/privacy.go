@@ -2,12 +2,17 @@ package worker
 
 import (
 	"context"
-	"memoryplanet/identity/internal/postgres"
+	wire "memoryplanet/contracts/privacy"
 	"memoryplanet/platform/jobs"
 	"memoryplanet/platform/privacysink"
 )
 
-func privacyHandler(store *postgres.Store, client privacysink.Client) jobs.Handler {
+type privacyRepository interface {
+	JournalEnvelope(context.Context, jobs.Job) ([]byte, error)
+	AcknowledgePrivacy(context.Context, jobs.Job, wire.Receipt) error
+}
+
+func privacyHandler(store privacyRepository, client privacysink.Client) jobs.Handler {
 	return func(ctx context.Context, job jobs.Job) error {
 		envelope, err := store.JournalEnvelope(ctx, job)
 		if err != nil {

@@ -12,6 +12,10 @@ import (
 )
 
 func (s *Store) ClaimProvisioning(ctx context.Context) (provisioning.Work, error) {
+	return s.claimProvisioning(ctx, nil, nil)
+}
+
+func (s *Store) claimProvisioning(ctx context.Context, owner, workflow any) (provisioning.Work, error) {
 	var work provisioning.Work
 	work.Lease = uuid.NewString()
 	work.Command.RecoveryEpoch = s.Epoch
@@ -21,13 +25,14 @@ func (s *Store) ClaimProvisioning(ctx context.Context) (provisioning.Work, error
    SELECT p.id FROM app.account_provisioning p JOIN app.users u ON u.id=p.owner_id
    WHERE p.state='PENDING' AND p.available_at<=clock_timestamp()
     AND (p.lease_until IS NULL OR p.lease_until<clock_timestamp())
+    AND ($2::uuid IS NULL OR p.owner_id=$2) AND ($3::uuid IS NULL OR p.id=$3)
     AND u.generation=p.generation AND u.state IN('ACTIVE','PENDING_VERIFICATION') AND u.blocked_at IS NULL
    ORDER BY p.available_at,p.id FOR UPDATE OF p SKIP LOCKED LIMIT 1
   )
-  UPDATE app.account_provisioning p SET lease_token=$1,lease_until=clock_timestamp()+interval '30 seconds',attempts=attempts+1
+  UPDATE app.account_provisioning p SET lease_token=$1,lease_until=clock_timestamp()+interval '30 seconds',attempts=least(attempts,2147483646)+1
   FROM candidate WHERE p.id=candidate.id
   RETURNING p.id::text,p.owner_id::text,p.generation,p.memories_done,p.media_done
- `, work.Lease).Scan(&work.Command.WorkflowID, &work.Command.OwnerID, &work.Command.Generation, &work.MemoriesDone, &work.MediaDone)
+ `, work.Lease, owner, workflow).Scan(&work.Command.WorkflowID, &work.Command.OwnerID, &work.Command.Generation, &work.MemoriesDone, &work.MediaDone)
 	})
 	if errors.Is(err, pgx.ErrNoRows) || fault.Code(err) == "resource_not_found" {
 		return work, provisioning.ErrEmpty
@@ -95,7 +100,7 @@ func (s *Store) RetryProvisioning(ctx context.Context, work provisioning.Work) e
 	return s.InTx(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE app.account_provisioning SET lease_token=NULL,lease_until=NULL,
  available_at=clock_timestamp()+make_interval(secs=>least(60,least(attempts,8)*least(attempts,8)))
- WHERE id=$1 AND lease_token=$2 AND state='PENDING'`, work.Command.WorkflowID, work.Lease)
+ WHERE id=$1 AND lease_token=$2 AND state='PENDING' AND owner_id=$3 AND generation=$4`, work.Command.WorkflowID, work.Lease, work.Command.OwnerID, work.Command.Generation)
 		return err
 	})
 }
