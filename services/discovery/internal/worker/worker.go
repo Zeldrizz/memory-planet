@@ -8,27 +8,33 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	wire "memoryplanet/contracts/events"
 
 	"memoryplanet/discovery/internal/config"
-	"memoryplanet/discovery/internal/postgres"
 	"memoryplanet/discovery/internal/projector"
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/events"
 	"memoryplanet/platform/identitytls"
-	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/servicehttp"
 )
 
 const ConsumerName = events.DiscoveryConsumerName
 
+// Repository contains local projection operations. The delivery store supplies
+// the guarded transaction; the worker never selects or owns a SQL pool.
+type Repository interface {
+	projector.Repository
+	ProjectionEvent(context.Context, pgx.Tx, wire.Envelope) error
+}
+
 func Run(
 	ctx context.Context,
 	c config.Config,
-	pool *pgxpool.Pool,
-	store *postgres.Store,
+	store Repository,
+	deliveries events.DeliveryStore,
 	logger *slog.Logger,
 ) error {
 	tls, err := identitytls.Client(c.TLS, "memories")
@@ -63,8 +69,7 @@ func Run(
 		return errors.New("discovery consumer unavailable")
 	}
 	inbox := events.Consumer{
-		Ready:  func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, pool, c.Epoch) },
-		Pool:   pool,
+		Store:  deliveries,
 		Epoch:  c.Epoch,
 		Effect: store.ProjectionEvent,
 	}

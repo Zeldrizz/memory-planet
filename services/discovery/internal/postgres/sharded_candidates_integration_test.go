@@ -22,8 +22,9 @@ import (
 	"memoryplanet/platform/testkit"
 )
 
-func TestRoutedCandidateProjection(t *testing.T) {
-	fixture := testkit.SQLShards(t, "mp_discovery")
+func routedProjectionFixture(t *testing.T, databaseName string) (testkit.SQLShardFixture, *shards.Router, []*postgres.Store, []*pgx.Conn) {
+	t.Helper()
+	fixture := testkit.SQLShards(t, databaseName)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	directory := t.TempDir()
@@ -80,6 +81,13 @@ func TestRoutedCandidateProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(router.Close)
+	return fixture, router, stores, admins
+}
+
+func TestRoutedCandidateProjection(t *testing.T) {
+	_, router, stores, admins := routedProjectionFixture(t, "mp_discovery")
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
 	source, err := postgres.NewRoutedCandidates(router)
 	if err != nil {
 		t.Fatal(err)

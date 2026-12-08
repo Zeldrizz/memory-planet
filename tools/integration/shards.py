@@ -16,7 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlencode
 
-from check import bootstrap_database, published_port
+from check import NATS_IMAGE, bootstrap_database, broker_configuration, published_port
 from pki import certificates, private_write
 from redis_cluster import local_docker_only
 
@@ -52,6 +52,11 @@ def command(*args: str, **kwargs) -> str:
     )
     if result.returncode:
         # SQL, DSNs and private certificate paths never reach the test transcript.
+        if args[:3] == ("go", "test", "-c"):
+            # Compilation precedes private fixture creation; retain useful source diagnostics.
+            raise RuntimeError(
+                "integration test compilation failed:\n" + result.stderr[-4000:]
+            )
         raise RuntimeError(f"{args[0]} failed in the isolated shard fixture")
     return result.stdout.strip()
 
@@ -190,6 +195,16 @@ CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
 \connect mp_discovery
 CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_discovery_events OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE mp_discovery_events FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_discovery_events TO mp_discovery_runtime,mp_discovery_migration;
+\connect mp_discovery_events
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+CREATE EXTENSION postgis;
 """,
     )
     port = published_port(name, 5432)
@@ -243,12 +258,46 @@ def run(image: str) -> None:
         certificates(state, key_algorithm="ec-p256")
         token = secrets.token_hex(8)
         nodes = [start(stack, state, image, token, index) for index in range(2)]
+        epoch = str(uuid.uuid4())
+        broker = f"mp-sql-shards-{token}-nats"
+        private_write(
+            state / "nats.conf",
+            json.dumps(broker_configuration({"recovery_epoch": epoch})),
+        )
+        command(
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            broker,
+            "--label",
+            f"{LABEL}={token}",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--memory=128m",
+            "--cpus=1",
+            "--tmpfs",
+            "/data:rw,mode=1777,size=256m",
+            "-p",
+            "127.0.0.1::4222",
+            "-v",
+            f"{state}/nats.conf:/etc/nats/nats.conf:ro",
+            "-v",
+            f"{state}/pki/nats:/run/workload:ro",
+            NATS_IMAGE,
+            "-c",
+            "/etc/nats/nats.conf",
+        )
+        stack.callback(cleanup, broker, token)
         private_write(
             state / "shards.json",
             json.dumps(
                 {
                     "format": 1,
-                    "epoch": str(uuid.uuid4()),
+                    "epoch": epoch,
                     "nodes": nodes,
                 }
             ),
@@ -256,11 +305,13 @@ def run(image: str) -> None:
         env = os.environ | {
             "MP_TEST_SQL_SHARDS": str(state / "shards.json"),
             "GOMAXPROCS": "2",
+            "MP_TEST_NATS_URL": f"tls://127.0.0.1:{published_port(broker,4222)}",
+            "MP_FIXTURE_DIR": str(state),
         }
 
         def verify(binary: Path, test: str) -> None:
             result = subprocess.run(
-                [str(binary), "-test.v", f"-test.run=^{test}$", "-test.timeout=90s"],
+                [str(binary), "-test.v", f"-test.run=^({test})$", "-test.timeout=90s"],
                 env=env,
                 cwd=ROOT,
                 timeout=100,
@@ -272,7 +323,9 @@ def run(image: str) -> None:
             "Two fresh TLS 1.3 PostgreSQL primaries ready; checking routing and fences.",
             flush=True,
         )
-        verify(binaries[1], "TestRoutedCandidateProjection")
+        verify(
+            binaries[1], "TestRoutedCandidateProjection|TestRoutedProjectionConsumer"
+        )
         verify(binaries[0], "TestSQLShardRouting")
         name = nodes[0]["container"]
         owned(name, token)
@@ -283,6 +336,7 @@ def run(image: str) -> None:
                 flush=True,
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary")
+            verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
         finally:
             owned(name, token)
             command("docker", "unpause", name)
