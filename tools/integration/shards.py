@@ -48,6 +48,7 @@ MEMORIES_CASES = (
     "TestRoutedArchives",
     "TestRoutedOwnerServices",
     "TestRoutedJobs",
+    "TestRoutedOwnerDeletion",
 )
 
 MEMORIES_PAUSED_CASES = (
@@ -69,6 +70,7 @@ MEMORIES_PAUSED_CASES = (
     "TestArchivesWithUnrelatedPausedPrimary",
     "TestOwnerServicesWithUnrelatedPausedPrimary",
     "TestJobsWithUnrelatedPausedPrimary",
+    "TestOwnerDeletionWithUnrelatedPausedPrimary",
 )
 
 # Each fresh primary holds many isolated test databases. Recycle WAL within the
@@ -278,6 +280,16 @@ CREATE DATABASE mp_memories_operations OWNER mp_memories_owner;
 REVOKE ALL ON DATABASE mp_memories_operations FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_memories_operations TO mp_memories_runtime,mp_memories_migration;
 \connect mp_memories_operations
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_memories_deletions OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_deletions FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_deletions TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_deletions
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
