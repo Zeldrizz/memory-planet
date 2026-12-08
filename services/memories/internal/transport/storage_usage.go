@@ -35,7 +35,7 @@ func (s *Server) storageRoutes(mux *http.ServeMux) {
 			if q.Revision < 0 || (q.After != "" && q.Revision == 0) {
 				return fault.New("invalid_request")
 			}
-			status, err := s.Owners.Status(r.Context(), id)
+			status, err := s.ownerStatus(r.Context(), id)
 			if err != nil {
 				return err
 			}
