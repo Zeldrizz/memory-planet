@@ -46,6 +46,9 @@ func (s *Store) AdmitEconomyCommand(
 		if err != nil {
 			return out, err
 		}
+		if current.Fence.OwnerID != c.Actor {
+			return out, fault.New("operation_not_allowed")
+		}
 		if current.Version != version {
 			return out, fault.New("version_conflict")
 		}
