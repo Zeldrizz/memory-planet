@@ -346,6 +346,15 @@ CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
 \connect postgres
+CREATE DATABASE routing_prepared OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE routing_prepared FROM PUBLIC;
+GRANT CONNECT ON DATABASE routing_prepared TO mp_discovery_runtime,mp_discovery_migration;
+\connect routing_prepared
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+\connect postgres
 CREATE DATABASE routing_core OWNER mp_discovery_owner;
 REVOKE ALL ON DATABASE routing_core FROM PUBLIC;
 GRANT CONNECT ON DATABASE routing_core TO mp_discovery_runtime,mp_discovery_migration;
@@ -545,7 +554,7 @@ def run(image: str) -> None:
             binaries[1],
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
-        verify(binaries[0], "TestSQLShardRouting")
+        verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
         verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands|TestRoutedPrivacyOperations|TestRoutedLibraryReads")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
@@ -557,7 +566,7 @@ def run(image: str) -> None:
                 "One fixture primary paused; checking the independent healthy shard.",
                 flush=True,
             )
-            verify(binaries[0], "TestRouterIsolatesPausedPrimary")
+            verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
             verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary|TestPrivacyOperationWithUnrelatedPausedPrimary|TestLibraryReadsWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(

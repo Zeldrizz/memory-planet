@@ -26,3 +26,11 @@ const CurrentBucketsSignature = "runtime.current_buckets(requested_service text,
 var BatchSchema string
 
 const RequireBucketsSignature = "runtime.require_buckets(requested_buckets integer[], requested_service text, requested_shard text, requested_generations bigint[], requested_epoch uuid)"
+
+// PreparedSchema is opt-in. Only services with a durable two-phase coordinator
+// install these receipts and the narrowly scoped resolution guard.
+//
+//go:embed prepared.sql
+var PreparedSchema string
+
+const PreparedIdentitySignature = "runtime.require_prepared_identity(requested_service text, requested_shard text, requested_epoch uuid)"
