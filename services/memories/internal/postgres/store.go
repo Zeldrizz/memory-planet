@@ -46,7 +46,7 @@ func (s *Store) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
 		var allowed bool
 		if err := tx.QueryRow(ctx, `SELECT NOT restore_required AND recovery_epoch=$1
           FROM app.runtime_control WHERE singleton FOR SHARE`, s.Epoch).Scan(&allowed); err != nil {
-			return err
+			return fault.Wrap("dependency_unavailable", err)
 		}
 		if !allowed {
 			return fault.New("dependency_unavailable")

@@ -92,7 +92,7 @@ func (s *Server) attachmentRoutes(mux *http.ServeMux) {
 			if input.Fence.AssetID != id {
 				return fault.New("invalid_request")
 			}
-			current, err := s.Owners.Status(r.Context(), input.Fence.OwnerID)
+			current, err := s.ownerStatus(r.Context(), input.Fence.OwnerID)
 			if err != nil {
 				return err
 			}

@@ -46,7 +46,7 @@ func (s *Server) economyRoutes(mux *http.ServeMux) {
 			if application.Admission.ID != id {
 				return fault.New("state_conflict")
 			}
-			status, err := s.Owners.Status(r.Context(), application.Admission.Fence.OwnerID)
+			status, err := s.ownerStatus(r.Context(), application.Admission.Fence.OwnerID)
 			if err != nil {
 				return err
 			}

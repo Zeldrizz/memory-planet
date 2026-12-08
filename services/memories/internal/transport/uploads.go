@@ -65,7 +65,7 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			status, err := s.Owners.Status(r.Context(), work.Preparation.Fence.OwnerID)
+			status, err := s.ownerStatus(r.Context(), work.Preparation.Fence.OwnerID)
 			if err != nil {
 				return err
 			}
