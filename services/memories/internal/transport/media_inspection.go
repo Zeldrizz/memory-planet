@@ -103,11 +103,11 @@ func (s *Server) inspectMedia(
 			return logical, physical, err
 		}
 	}
-	snapshot, err := s.Access.Prepare(r.Context(), claims.Subject, nil)
+	scope, err := s.requestScope(w, r, claims.Subject, nil)
 	if err != nil {
 		return logical, physical, err
 	}
-	err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+	err = s.Within(r.Context(), scope, func(repo Repository) error {
 		if patch {
 			if _, err := repo.UpdateMedia(
 				r.Context(),

@@ -106,12 +106,12 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			snapshot, err := s.Access.Prepare(r.Context(), principal.Actor, nil)
+			scope, err := s.requestScope(w, r, principal.Actor, nil)
 			if err != nil {
 				return err
 			}
 			var result memory.Mutation
-			err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+			err = s.Within(r.Context(), scope, func(repo Repository) error {
 				var mutationErr error
 				result, mutationErr = repo.StartUpload(r.Context(), cmd, id, input, s.MaxFileBytes)
 				return mutationErr
@@ -123,12 +123,12 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 			if err = s.UploadCoordinator.Once(r.Context(), result.ID); err != nil {
 				return err
 			}
-			snapshot, err = s.Access.Prepare(r.Context(), principal.Actor, nil)
+			scope, err = s.requestScope(w, r, principal.Actor, nil)
 			if err != nil {
 				return err
 			}
 			var access wire.Access
-			err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+			err = s.Within(r.Context(), scope, func(repo Repository) error {
 				var e error
 				access, e = repo.AuthorizeUpload(r.Context(), principal.Actor, result.ID, true)
 				return e

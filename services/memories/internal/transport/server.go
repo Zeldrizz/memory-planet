@@ -37,15 +37,25 @@ type Provisioner interface {
 type LookupLimiter interface {
 	LimitLookup(context.Context, string) error
 }
-type Transaction func(context.Context, access.Snapshot, func(Repository) error) error
+
+// RequestScope fixes physical selection before a repository is constructed.
+// Identity facts authorize the actor; Owner is only an untrusted routing hint.
+type RequestScope struct {
+	Snapshot   access.Snapshot
+	Owner      string
+	Candidates []string
+}
+
+// RequestBoundary creates a repository; each adapter owns its SQL roots.
+type RequestBoundary func(context.Context, RequestScope, func(Repository) error) error
 
 type Keys struct {
 	Cursor  securetoken.Keyring `json:"cursor"`
 	Journal securetoken.Keyring `json:"journal"`
 }
 type Principal struct {
-	Actor, Target string
-	Repository    Repository
+	Actor, Target, Owner string
+	Repository           Repository
 }
 type Server struct {
 	Creations          CreationObserver
@@ -70,7 +80,7 @@ type Server struct {
 	Owners             OwnerAuthority
 	Authority          Authority
 	Access             access.Service
-	Within             Transaction
+	Within             RequestBoundary
 	Provisioner        Provisioner
 	Limiter            LookupLimiter
 	Ready              func(context.Context) error
@@ -166,12 +176,13 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, Pri
 		if err != nil {
 			return err
 		}
-		snapshot, err := s.Access.Prepare(r.Context(), principal.Actor, extra)
+		scope, err := s.requestScope(w, r, principal.Actor, extra)
 		if err != nil {
 			return err
 		}
 		response := &bufferedResponse{header: make(http.Header)}
-		err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+		principal.Owner = scope.Owner
+		err = s.Within(r.Context(), scope, func(repo Repository) error {
 			principal.Repository = repo
 			if err := next(response, r, principal); err != nil {
 				return err
@@ -184,7 +195,7 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, Pri
 		if s.Creations != nil && response.created != "" {
 			s.Creations.Created(response.created)
 		}
-		// No bytes can escape before the transaction's deferred constraints commit.
+		// No bytes escape until the repository boundary has completed successfully.
 		for name, values := range response.header {
 			w.Header()[name] = values
 		}

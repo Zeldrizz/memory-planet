@@ -110,12 +110,12 @@ func (s *Server) changeEconomy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := s.Access.Prepare(r.Context(), actor, nil)
+	scope, err := s.requestScope(w, r, actor, nil)
 	if err != nil {
 		return err
 	}
 	var mutation memory.Mutation
-	err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+	err = s.Within(r.Context(), scope, func(repo Repository) error {
 		var err error
 		mutation, err = repo.AdmitEconomyCommand(r.Context(), cmd, id, expected, input.VariantID, cancel)
 		return err

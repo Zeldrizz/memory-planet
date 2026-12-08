@@ -58,8 +58,8 @@ func (s *Server) mediaMetadataRoutes() {
 			if err != nil {
 				return err
 			}
-			// This existing wrapper refreshes authority, buffers the response and
-			// commits its local transaction before emitting any HTTP bytes.
+			// Refresh authority and complete repository operations before releasing
+			// the buffered HTTP response.
 			handler := s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
 				cmd, err := command(r, p, input)
 				if err != nil {

@@ -42,7 +42,7 @@ func TestLibraryPageRouteDelegatesCompletePageAndWaitsForCommit(t *testing.T) {
 			repo := &libraryPageRepository{}
 			server := Server{Authority: authority, Access: access.Service{Directory: authority, Relations: noRelations{}},
 				Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-			server.Within = func(ctx context.Context, _ access.Snapshot, fn func(Repository) error) error {
+			server.Within = func(ctx context.Context, _ RequestScope, fn func(Repository) error) error {
 				if err := fn(repo); err != nil {
 					return err
 				}

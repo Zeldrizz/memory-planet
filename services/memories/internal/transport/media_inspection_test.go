@@ -96,7 +96,7 @@ func TestOwnerInspectionWaitsForCommitAndDeniesFriends(t *testing.T) {
 				MediaRPC:    servicehttp.RPC{HTTP: remote.Client(), Endpoint: remote.URL},
 				Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
-			server.Within = func(ctx context.Context, _ access.Snapshot, fn func(Repository) error) error {
+			server.Within = func(ctx context.Context, _ RequestScope, fn func(Repository) error) error {
 				inTransaction = true
 				err := fn(repo)
 				inTransaction = false

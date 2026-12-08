@@ -95,7 +95,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 					RPC: servicehttp.RPC{HTTP: discoveryClient, Endpoint: cfg.DiscoveryURL},
 				},
 				Keys: cfg.Keys.Cursor,
-				Within: func(ctx context.Context, snapshot access.Snapshot, fn func(mapread.Repository) error) error {
+				Within: func(ctx context.Context, snapshot access.Snapshot, _ []string, fn func(mapread.Repository) error) error {
 					return store.WithRequest(
 						ctx,
 						snapshot,
@@ -157,10 +157,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				Ready:       pool.Ping,
 				Logger:      logger,
 				Keys:        transport.Keys{Cursor: cfg.Keys.Cursor, Journal: cfg.Keys.Journal},
-				Within: func(ctx context.Context, snapshot access.Snapshot, fn func(transport.Repository) error) error {
+				Within: func(ctx context.Context, scope transport.RequestScope, fn func(transport.Repository) error) error {
 					return store.WithRequest(
 						ctx,
-						snapshot,
+						scope.Snapshot,
 						func(scoped *postgres.Store) error { return fn(scoped) },
 					)
 				},
