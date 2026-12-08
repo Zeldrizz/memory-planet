@@ -291,6 +291,7 @@ type MapPreview struct {
 }
 
 type MapItem struct {
+	OwnerID  string       `json:"owner_id,omitempty"`
 	Grid     *GridCell    `json:"-"`
 	Previews []MapPreview `json:"previews,omitempty"`
 	Preview  *MapPreview  `json:"preview,omitempty"`
