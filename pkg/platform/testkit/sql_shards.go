@@ -32,7 +32,14 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 	if path == "" {
 		t.Skip("run tools/integration/shards.py for the isolated two-primary fixture")
 	}
-	if database != "routing_core" && database != "mp_discovery" && database != "mp_discovery_events" && database != "mp_discovery_api" && database != "mp_discovery_jobs" && database != "mp_identity" && database != "mp_identity_registration" && database != "mp_identity_background" && database != "mp_identity_outbox" && database != "mp_identity_worker" {
+	var databaseOwner string
+	switch database {
+	case "routing_core", "mp_discovery", "mp_discovery_events", "mp_discovery_api", "mp_discovery_jobs":
+		databaseOwner = "discovery"
+	case "mp_identity", "mp_identity_registration", "mp_identity_background", "mp_identity_outbox",
+		"mp_identity_worker", "mp_identity_admin":
+		databaseOwner = "identity"
+	default:
 		t.Fatal("unknown fixture database")
 	}
 	raw, err := os.ReadFile(path)
@@ -61,7 +68,7 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 		node := SQLShardNode{ID: id}
 		for role, destination := range map[string]*string{"runtime": &node.RuntimeDSN, "migration": &node.MigrationDSN, "admin": &node.AdminDSN} {
 			prefix := []string{"node-0.", "node-1."}[index]
-			if database == "mp_identity" || database == "mp_identity_registration" || database == "mp_identity_background" || database == "mp_identity_outbox" || database == "mp_identity_worker" {
+			if databaseOwner == "identity" {
 				prefix += "identity."
 			}
 			name := prefix + role + ".dsn"

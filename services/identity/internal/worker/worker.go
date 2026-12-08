@@ -109,15 +109,24 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 		Logger:        logger,
 		Handlers:      map[string]jobs.Handler{"MAIL": mail.Handler(mailConfig)},
 	}
-	quotas := jobs.Runner{
+	administrationJobs := jobs.Runner{
 		Repo:          store,
-		Role:          "identity-quota",
+		Role:          "identity-administration",
 		Concurrency:   1,
 		PollInterval:  rt.pollInterval,
 		ErrorInterval: rt.errorInterval,
 		Logger:        logger,
 		Handlers: map[string]jobs.Handler{
+			"ADMIN_ACCOUNT": func(ctx context.Context, job jobs.Job) error {
+				if job.AggregateType != "admin_command" || job.Generation != 1 {
+					return jobs.PermanentError{Code: "state_conflict"}
+				}
+				return store.ExecuteAccountAdmin(ctx, job.OwnerID, job.AggregateID)
+			},
 			"ADMIN_QUOTA": func(ctx context.Context, job jobs.Job) error {
+				if job.AggregateType != "admin_command" || job.Generation != 1 {
+					return jobs.PermanentError{Code: "state_conflict"}
+				}
 				admission, err := store.AdminAdmissionFor(ctx, job.OwnerID, job.AggregateID)
 				if err != nil {
 					return err
@@ -157,7 +166,7 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 	group.Go(func() { loop(ctx, "deletion", deletions.Once, rt.pollInterval, rt.errorInterval, logger) })
 	group.Go(func() { _ = privacyRunner.Run(ctx) })
 	group.Go(func() { _ = runner.Run(ctx) })
-	group.Go(func() { _ = quotas.Run(ctx) })
+	group.Go(func() { _ = administrationJobs.Run(ctx) })
 	group.Wait()
 	return nil
 }

@@ -53,6 +53,32 @@ func validateAdminCommand(c wire.Command) error {
 // AdmitAdmin locks the actor before reading its current role. Revocation and
 // admission therefore have a definite order, including idempotent retries.
 func (s *Store) AdmitAdmin(ctx context.Context, c wire.Command) (wire.Admission, error) {
+	return s.admitAdmin(ctx, c, inlineAccountAdmin)
+}
+
+type adminAdmissionMode uint8
+
+const (
+	inlineAccountAdmin adminAdmissionMode = iota
+	queuedAccountAdmin
+)
+
+func accountAdminAction(action string) bool {
+	return action == "account.block" || action == "account.revoke_sessions"
+}
+
+func adminBindingDigest(c wire.Command) ([32]byte, error) {
+	// Sessions authorize admission; a fresh sign-in must retain the same
+	// operation binding rather than create a different command.
+	c.SessionID, c.AuthVersion = "", 0
+	canonical, err := json.Marshal(c)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(canonical), nil
+}
+
+func (s *Store) admitAdmin(ctx context.Context, c wire.Command, mode adminAdmissionMode) (wire.Admission, error) {
 	var out wire.Admission
 	if err := validateAdminCommand(c); err != nil {
 		return out, err
@@ -61,16 +87,10 @@ func (s *Store) AdmitAdmin(ctx context.Context, c wire.Command) (wire.Admission,
 	if err != nil {
 		return out, err
 	}
-	// Session identity authorizes admission, but retry after a fresh sign-in must
-	// bind the same immutable operation rather than a particular cookie/session.
-	binding := c
-	binding.SessionID = ""
-	binding.AuthVersion = 0
-	canonical, err := json.Marshal(binding)
+	digest, err := adminBindingDigest(c)
 	if err != nil {
 		return out, err
 	}
-	digest := sha256.Sum256(canonical)
 	key := sha256.Sum256([]byte(c.IdempotencyKey))
 	err = s.InTx(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(713534321)`); err != nil {
@@ -144,8 +164,13 @@ func (s *Store) AdmitAdmin(ctx context.Context, c wire.Command) (wire.Admission,
 		if err != nil {
 			return err
 		}
-		if c.Action == "account.block" || c.Action == "account.revoke_sessions" {
-			if err := s.applyAccountAdmin(ctx, tx, &out); err != nil {
+		if accountAdminAction(c.Action) {
+			if mode == inlineAccountAdmin {
+				if err := s.applyAccountAdmin(ctx, tx, &out); err != nil {
+					return err
+				}
+			} else if _, err := tx.Exec(ctx, `INSERT INTO app.jobs(owner_id,kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
+                VALUES($1,'ADMIN_ACCOUNT','admin_command',$2,$3,2147483647)`, c.ActorID, out.ID, "admin-account:"+out.ID); err != nil {
 				return err
 			}
 		}
@@ -182,74 +207,19 @@ func (s *Store) AdmitAdmin(ctx context.Context, c wire.Command) (wire.Admission,
 		)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return wire.Admission{}, err
+	}
+	return out, nil
 }
 
 func (s *Store) applyAccountAdmin(ctx context.Context, tx pgx.Tx, out *wire.Admission) error {
 	c := out.Command
-	var state string
-	var version int64
-	if err := tx.QueryRow(ctx, `SELECT state,version FROM app.users WHERE id=$1 FOR UPDATE`, c.TargetID).
-		Scan(&state, &version); err != nil {
+	action, err := s.changeAccountTarget(ctx, tx, c)
+	if err != nil {
 		return err
 	}
-	var administrator bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.account_administrators WHERE user_id=$1)`, c.TargetID).
-		Scan(&administrator); err != nil {
-		return err
-	}
-	if c.TargetID == c.ActorID || administrator {
-		return fault.New("operation_not_allowed")
-	}
-	if state != "ACTIVE" && state != "PENDING_VERIFICATION" {
-		return fault.New("state_conflict")
-	}
-	if version != c.ExpectedVersion {
-		return fault.New("version_conflict")
-	}
-	action := c.Action
-	if action == "account.block" {
-		if _, err := tx.Exec(
-			ctx,
-			`UPDATE app.users SET blocked_at=CASE WHEN $2 THEN coalesce(blocked_at,now()) ELSE NULL END WHERE id=$1`,
-			c.TargetID,
-			c.Change.Blocked,
-		); err != nil {
-			return err
-		}
-		if !c.Change.Blocked {
-			action = "account.unblock"
-		}
-	}
-	if _, err := tx.Exec(
-		ctx,
-		`UPDATE app.users SET auth_version=auth_version+1,version=version+1,updated_at=now() WHERE id=$1`,
-		c.TargetID,
-	); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(
-		ctx,
-		`UPDATE app.sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`,
-		c.TargetID,
-	); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(
-		ctx,
-		`UPDATE app.email_tokens SET invalidated_at=now() WHERE user_id=$1 AND consumed_at IS NULL AND invalidated_at IS NULL`,
-		c.TargetID,
-	); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(
-		ctx,
-		`INSERT INTO app.account_admin_audit(actor_id,target_id,action,reason) VALUES($1,$2,$3,$4)`,
-		c.ActorID,
-		c.TargetID,
-		action,
-		strings.TrimSpace(c.Change.Reason),
-	); err != nil {
+	if err := appendAccountAdminAudit(ctx, tx, c, action); err != nil {
 		return err
 	}
 	out.State = "SUCCEEDED"

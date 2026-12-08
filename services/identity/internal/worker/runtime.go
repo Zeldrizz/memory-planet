@@ -19,6 +19,7 @@ import (
 
 type Repository interface {
 	jobs.Repository
+	ExecuteAccountAdmin(context.Context, string, string) error
 	provisioning.Repository
 	deletion.Repository
 	privacyRepository

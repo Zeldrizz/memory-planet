@@ -250,7 +250,7 @@ func (s *Server) adminChange(w http.ResponseWriter, r *http.Request) error {
 	); err != nil {
 		return err
 	}
-	if admission.State == "ACCEPTED" {
+	if admission.State == "ACCEPTED" && (action == "quota.default" || action == "quota.override") {
 		var receipt wire.Receipt
 		if err = s.Clients["media"].JSON(
 			r.Context(),
@@ -266,22 +266,22 @@ func (s *Server) adminChange(w http.ResponseWriter, r *http.Request) error {
 		); err != nil {
 			return err
 		}
-		// The owner persists/reconciles the receipt. Public success waits for the
-		// canonical Identity ledger, including on retries after a lost response.
-		for admission.State == "ACCEPTED" {
-			if err = waitTick(r.Context()); err != nil {
-				return err
-			}
-			if err = s.Clients["identity"].JSON(
-				r.Context(),
-				"GET",
-				"/internal/v1/admin/commands/"+admission.ID,
-				auth,
-				nil,
-				&admission,
-			); err != nil {
-				return err
-			}
+	}
+	// Public success waits for the canonical Identity ledger for both account
+	// and quota commands, including retries after an unknown result.
+	for admission.State == "ACCEPTED" {
+		if err = waitTick(r.Context()); err != nil {
+			return err
+		}
+		if err = s.Clients["identity"].JSON(
+			r.Context(),
+			"GET",
+			"/internal/v1/admin/commands/"+admission.ID,
+			auth,
+			nil,
+			&admission,
+		); err != nil {
+			return err
 		}
 	}
 	if admission.State == "FAILED" {
