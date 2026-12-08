@@ -783,6 +783,52 @@ paths:
       - SUPPORT
       x-idempotency: safe-read
       x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/account-deletions/{id}:
+    get:
+      operationId: getAccountDeletionProof
+      summary: Получить подтверждение записи решения об удалении в журнале
+      description: Доступно только сервисам memories, media, archives и discovery по mTLS.
+        Параметр owner определяет шард. Ответ возвращается, только если владелец, поколение
+        аккаунта и эпоха восстановления совпадают, а запись в журнале подтверждена.
+      security:
+      - Workload: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: owner
+        in: query
+        required: true
+        schema: {type: string, format: uuid}
+        description: Канонический UUID владельца из команды удаления.
+      responses:
+        '200':
+          description: Решение об удалении записано в независимый журнал.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command, journal_reference]
+                additionalProperties: false
+                properties:
+                  command:
+                    type: object
+                    required: [workflow_id, owner_id, generation, recovery_epoch]
+                    additionalProperties: false
+                    properties:
+                      workflow_id: {type: string, format: uuid}
+                      owner_id: {type: string, format: uuid}
+                      generation: {type: integer, format: int64, minimum: 1}
+                      recovery_epoch: {type: string, format: uuid}
+                  journal_reference: {type: string, pattern: '^[a-f0-9]{64}$'}
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios: [SUPPORT]
+      x-idempotency: Только чтение; повтор не меняет состояние аккаунта или журнала.
+      x-retry-policy: 503, 504 или обрыв соединения допускают повтор в пределах таймаута участника.
+        Ответ 404 означает отсутствие подтверждения; участник сохраняет запрет доступа и повторяет
+        проверку при следующей обработке команды удаления.
   /internal/v1/me/deletion:
     post:
       operationId: postMeDeletion

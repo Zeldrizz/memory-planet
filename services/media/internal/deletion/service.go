@@ -52,7 +52,7 @@ func (s Service) Apply(ctx context.Context, command wire.DeleteCommand) (wire.De
 		return out, err
 	}
 	var proof wire.DeleteProof
-	err = s.Authority.Call(ctx, "GET", "/internal/v1/account-deletions/"+command.WorkflowID, "", nil, &proof)
+	err = s.Authority.Call(ctx, "GET", "/internal/v1/account-deletions/"+command.WorkflowID+"?owner="+command.OwnerID, "", nil, &proof)
 	if fault.Code(err) == "resource_not_found" {
 		return out, nil
 	} // Journal not durable yet; fence persists.

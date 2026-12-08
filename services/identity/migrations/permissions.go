@@ -24,6 +24,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.account_provisioning",
 		"app.account_registration_receipts",
 		"app.login_directory",
+		"app.login_releases",
 		"app.registration_workflows",
 		"app.registration_participants",
 		"app.admin_commands",
@@ -67,6 +68,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.enforce_recovery_barrier()",
 		"app.registration_workflow_guard()",
 		"app.registration_participant_guard()",
+		"app.login_release_guard()",
+		"app.login_release_user_guard()",
 		"runtime.install_recovery_guards()",
 	},
 }

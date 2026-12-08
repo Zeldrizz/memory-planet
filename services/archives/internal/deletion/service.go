@@ -41,7 +41,7 @@ func (s Service) Apply(ctx context.Context, c wire.DeleteCommand) (wire.DeleteRe
 	if err = s.Authority.Call(
 		ctx,
 		"GET",
-		"/internal/v1/account-deletions/"+c.WorkflowID,
+		"/internal/v1/account-deletions/"+c.WorkflowID+"?owner="+c.OwnerID,
 		"",
 		nil,
 		&proof,

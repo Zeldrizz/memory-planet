@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"math/rand/v2"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	wire "memoryplanet/contracts/identity"
@@ -14,7 +16,10 @@ import (
 
 type RoutedRepository struct {
 	*RoutedLookup
-	registrations registration.Engine
+	registrations   registration.Engine
+	releaseKeys     security.Keyring
+	deletionWindows []shards.BucketWindow
+	deletionCursor  atomic.Uint64
 }
 
 func NewRoutedRepository(router *shards.Router, keys security.Keyring) (*RoutedRepository, error) {
@@ -26,7 +31,13 @@ func NewRoutedRepository(router *shards.Router, keys security.Keyring) (*RoutedR
 	if err != nil {
 		return nil, err
 	}
-	return &RoutedRepository{RoutedLookup: lookup, registrations: store.Engine()}, nil
+	windows, err := router.Catalog().Windows(64)
+	if err != nil {
+		return nil, err
+	}
+	out := &RoutedRepository{RoutedLookup: lookup, registrations: store.Engine(), releaseKeys: keys, deletionWindows: windows}
+	out.deletionCursor.Store(rand.Uint64N(uint64(len(windows))))
+	return out, nil
 }
 
 func (s *RoutedRepository) Register(ctx context.Context, input identity.Registration, passwordHash string, challenge identity.EmailChallenge) error {
