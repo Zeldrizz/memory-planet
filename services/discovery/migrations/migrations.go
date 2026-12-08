@@ -29,5 +29,6 @@ func Apply(ctx context.Context, dsn string) error {
 		migration.Migration{Name: "900000_shard_routes.sql", SQL: shards.Schema},
 		migration.Migration{Name: "900001_shard_global.sql", SQL: shards.GlobalSchema},
 	)
+	steps = append(steps, migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema})
 	return migration.Apply(ctx, dsn, "discovery", steps, runtimePolicy)
 }

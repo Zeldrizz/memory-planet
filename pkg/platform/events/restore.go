@@ -51,15 +51,15 @@ func VerifyRestoreCheckpoint(
 	}
 	rows, err := tx.Query(
 		ctx,
-		`SELECT event_id::text,producer,recovery_epoch::text,subject,envelope FROM runtime.outbox ORDER BY event_id`,
+		`SELECT event_id::text,owner_id::text,producer,recovery_epoch::text,subject,envelope FROM runtime.outbox ORDER BY event_id`,
 	)
 	if err != nil {
 		return in, err
 	}
 	for rows.Next() {
-		var id, producer, epoch, subject string
+		var id, owner, producer, epoch, subject string
 		var raw []byte
-		if err = rows.Scan(&id, &producer, &epoch, &subject, &raw); err != nil {
+		if err = rows.Scan(&id, &owner, &producer, &epoch, &subject, &raw); err != nil {
 			break
 		}
 		var e envelope.Envelope
@@ -70,7 +70,7 @@ func VerifyRestoreCheckpoint(
 			break
 		}
 		canonical, encodeErr := e.Encode()
-		if encodeErr != nil || !bytes.Equal(raw, canonical) || e.ID != id || e.Producer != producer ||
+		if encodeErr != nil || !bytes.Equal(raw, canonical) || e.ID != id || e.OwnerID != owner || e.Producer != producer ||
 			producer != in.Owner ||
 			e.RecoveryEpoch != epoch ||
 			epoch == stamp.Epoch ||

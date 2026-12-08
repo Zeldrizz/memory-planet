@@ -32,7 +32,9 @@ func TestAttributionUpgradePreservesOwnersAndUnknownHistory(t *testing.T) {
 		}
 		steps = append(steps, migration.Migration{Name: entry.Name(), SQL: string(source)})
 	}
-	if err = migration.Apply(ctx, cfg.MigrationDSN, "memories", steps, runtimePolicy); err != nil {
+	// The historic schema predates current transport functions. Full Apply
+	// below reconciles the complete current runtime privilege inventory.
+	if err = migration.Apply(ctx, cfg.MigrationDSN, "memories", steps); err != nil {
 		t.Fatal(err)
 	}
 	conn, err := pgx.Connect(ctx, cfg.MigrationDSN)

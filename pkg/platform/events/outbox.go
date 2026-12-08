@@ -2,13 +2,13 @@
 package events
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -22,6 +22,12 @@ import (
 //go:embed schema.sql
 var Schema string
 
+// OwnerSchema adds explicit placement metadata without changing previously
+// applied migration bytes. Apply after Schema and before using current writers.
+//
+//go:embed owner.sql
+var OwnerSchema string
+
 // Append must run in the same transaction as the corresponding domain change.
 func Append(ctx context.Context, tx pgx.Tx, event wire.Envelope) error {
 	encoded, err := event.Encode()
@@ -29,9 +35,9 @@ func Append(ctx context.Context, tx pgx.Tx, event wire.Envelope) error {
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO runtime.outbox(event_id, producer, recovery_epoch, subject, envelope)
-		VALUES($1, $2, $3, $4, $5)
-	`, event.ID, event.Producer, event.RecoveryEpoch, event.Subject(), encoded)
+		INSERT INTO runtime.outbox(event_id, producer, recovery_epoch, subject, envelope,owner_id)
+		VALUES($1, $2, $3, $4, $5,$6)
+	`, event.ID, event.Producer, event.RecoveryEpoch, event.Subject(), encoded, event.OwnerID)
 	return err
 }
 
@@ -39,7 +45,20 @@ type Publisher interface {
 	Publish(context.Context, string, string, []byte) error
 }
 
+type OutboxRepository interface {
+	Ready(context.Context) error
+	Claim(context.Context) (Delivery, error)
+	Admit(context.Context, Delivery) error
+	Retry(context.Context, Delivery) error
+	Acknowledge(context.Context, Delivery) error
+}
+
+var ErrNoEvent = errors.New("no outbox event ready")
+
 type Relay struct {
+	// Repository is mandatory for physical routing. Pool/Ready select the local
+	// adapter; supplying both modes is a configuration error.
+	Repository OutboxRepository
 	// Ready must verify the owning database barrier and configured runtime epoch.
 	Ready     func(context.Context) error
 	Pool      *pgxpool.Pool
@@ -49,62 +68,60 @@ type Relay struct {
 }
 
 type Delivery struct {
+	OwnerID string
 	EventID string
 	Subject string
 	Body    []byte
 	Lease   string
 }
 
-func (r Relay) claim(ctx context.Context) (Delivery, error) {
-	var delivery Delivery
-	delivery.Lease = uuid.NewString()
-	err := r.Pool.QueryRow(ctx, `
-		WITH candidate AS (
-			SELECT event_id FROM runtime.outbox
-			WHERE producer = $1 AND recovery_epoch = $2
-				AND dispatched_at IS NULL AND available_at <= clock_timestamp()
-				AND (lease_until IS NULL OR lease_until <= clock_timestamp())
-			ORDER BY available_at, created_at, event_id
-			FOR UPDATE SKIP LOCKED LIMIT 1
-		)
-		UPDATE runtime.outbox AS o
-		SET lease_token = $3, lease_until = clock_timestamp() + interval '15 seconds',
-			attempts = attempts + 1
-		FROM candidate WHERE o.event_id = candidate.event_id
-		RETURNING o.event_id::text, o.subject, o.envelope
-	`, r.Producer, r.Epoch, delivery.Lease).
-		Scan(&delivery.EventID, &delivery.Subject, &delivery.Body)
-	return delivery, err
+func (r Relay) repository() (OutboxRepository, error) {
+	if r.Repository != nil {
+		if r.Pool != nil || r.Ready != nil {
+			return nil, errors.New("ambiguous outbox repository")
+		}
+		return r.Repository, nil
+	}
+	if r.Ready == nil {
+		return nil, errors.New("outbox runtime guard required")
+	}
+	return LocalOutbox{Pool: r.Pool, Check: r.Ready, Producer: r.Producer, Epoch: r.Epoch}, nil
 }
 
-// Once claims one row without retaining a SQL transaction during network I/O.
-// A lost response or expired lease leaves a safe duplicate for the next relay.
+// Once retains no SQL transaction during network I/O. Only a confirmed broker
+// acknowledgement permits marking the exact current delivery lease complete.
 func (r Relay) Once(ctx context.Context) (bool, error) {
-	if r.Ready == nil {
-		return false, errors.New("outbox runtime guard required")
-	}
-	if err := r.Ready(ctx); err != nil {
+	repo, err := r.repository()
+	if err != nil {
 		return false, err
 	}
-	delivery, err := r.claim(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if err := repo.Ready(ctx); err != nil {
+		return false, err
+	}
+	if r.Publisher == nil {
+		return false, errors.New("outbox publisher required")
+	}
+	delivery, err := repo.Claim(ctx)
+	if errors.Is(err, ErrNoEvent) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
 	var event wire.Envelope
-	if err := json.Unmarshal(delivery.Body, &event); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(delivery.Body))
+	decoder.DisallowUnknownFields()
+	if len(delivery.Body) > wire.MaxBytes || decoder.Decode(&event) != nil {
 		return true, errors.New("invalid persisted outbox envelope")
 	}
 	body, err := event.Encode()
-	if err != nil || event.Producer != r.Producer || event.RecoveryEpoch != r.Epoch ||
-		event.ID != delivery.EventID || event.Subject() != delivery.Subject {
+	if err != nil || !bytes.Equal(body, delivery.Body) || event.Producer != r.Producer || event.RecoveryEpoch != r.Epoch ||
+		event.ID != delivery.EventID || event.OwnerID != delivery.OwnerID || event.Subject() != delivery.Subject {
 		return true, errors.New("outbox ownership or integrity mismatch")
 	}
-	// Recheck after claim. SQL is never held while publishing; the backup
-	// coordinator must still drain admitted external writers before freezing.
-	if err := r.Ready(ctx); err != nil {
+	// The recovery coordinator must drain admitted external writers before
+	// freezing; no SQL lock can be retained across the broker call.
+	if err := repo.Admit(ctx, delivery); err != nil {
 		return true, err
 	}
 	publish, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -118,28 +135,10 @@ func (r Relay) Once(ctx context.Context) (bool, error) {
 	if err != nil {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer stop()
-		_, releaseErr := r.Pool.Exec(cleanup, `
-			UPDATE runtime.outbox SET lease_token = NULL, lease_until = NULL,
-				available_at = clock_timestamp() +
-					(make_interval(secs => least(60, least(attempts, 8) * least(attempts, 8))) * (0.5 + random()))
-			WHERE event_id = $1 AND lease_token = $2 AND dispatched_at IS NULL
-		`, delivery.EventID, delivery.Lease)
-		if releaseErr != nil {
+		if releaseErr := repo.Retry(cleanup, delivery); releaseErr != nil {
 			return true, errors.New("event publish failed; retry lease retained")
 		}
 		return true, errors.New("event publish unavailable; retry scheduled")
 	}
-	result, err := r.Pool.Exec(ctx, `
-		UPDATE runtime.outbox SET dispatched_at = clock_timestamp(),
-			lease_token = NULL, lease_until = NULL
-		WHERE event_id = $1 AND lease_token = $2
-			AND lease_until > clock_timestamp() AND dispatched_at IS NULL
-	`, delivery.EventID, delivery.Lease)
-	if err != nil {
-		return true, err
-	}
-	if result.RowsAffected() != 1 {
-		return true, errors.New("outbox lease lost after publish")
-	}
-	return true, nil
+	return true, repo.Acknowledge(ctx, delivery)
 }

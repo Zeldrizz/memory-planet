@@ -79,12 +79,17 @@ func apply(ctx context.Context, epoch string, event wire.Envelope, effect Effect
 			return err
 		}
 		var previous []byte
+		var owner *string
 		err := tx.QueryRow(ctx, `
-			SELECT envelope_sha256 FROM runtime.inbox WHERE producer = $1 AND event_id = $2
-		`, event.Producer, event.ID).Scan(&previous)
+			SELECT envelope_sha256,owner_id::text FROM runtime.inbox WHERE producer = $1 AND event_id = $2
+		`, event.Producer, event.ID).Scan(&previous, &owner)
 		if err == nil {
-			if !bytes.Equal(previous, digest[:]) {
+			if !bytes.Equal(previous, digest[:]) || (owner != nil && *owner != event.OwnerID) {
 				return ErrConflictingDelivery
+			}
+			if owner == nil {
+				_, err = tx.Exec(ctx, `UPDATE runtime.inbox SET owner_id=$3 WHERE producer=$1 AND event_id=$2 AND owner_id IS NULL`, event.Producer, event.ID, event.OwnerID)
+				return err
 			}
 			return nil
 		}
@@ -92,14 +97,15 @@ func apply(ctx context.Context, epoch string, event wire.Envelope, effect Effect
 			return err
 		}
 		var replayable bool
+		var quarantinedOwner string
 		err = tx.QueryRow(ctx, `
-			SELECT envelope_sha256, replay_requested_at IS NOT NULL AND resolved_at IS NULL
+			SELECT envelope_sha256, replay_requested_at IS NOT NULL AND resolved_at IS NULL,owner_id::text
 			FROM runtime.quarantine WHERE producer = $1 AND event_id = $2
-		`, event.Producer, event.ID).Scan(&previous, &replayable)
+		`, event.Producer, event.ID).Scan(&previous, &replayable, &quarantinedOwner)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err == nil && !bytes.Equal(previous, digest[:]) {
+		if err == nil && (!bytes.Equal(previous, digest[:]) || quarantinedOwner != event.OwnerID) {
 			return ErrConflictingDelivery
 		}
 		if err == nil && !replayable {
@@ -109,9 +115,9 @@ func apply(ctx context.Context, epoch string, event wire.Envelope, effect Effect
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO runtime.inbox(producer, event_id, envelope_sha256)
-			VALUES($1, $2, $3)
-		`, event.Producer, event.ID, digest[:]); err != nil {
+			INSERT INTO runtime.inbox(producer, event_id, envelope_sha256,owner_id)
+			VALUES($1, $2, $3,$4)
+		`, event.Producer, event.ID, digest[:], event.OwnerID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
@@ -148,11 +154,16 @@ func quarantine(ctx context.Context, event wire.Envelope, attempts int, reason s
 			return err
 		}
 		var previous []byte
-		err := tx.QueryRow(ctx, `SELECT envelope_sha256 FROM runtime.inbox
-			WHERE producer = $1 AND event_id = $2`, event.Producer, event.ID).Scan(&previous)
+		var owner *string
+		err := tx.QueryRow(ctx, `SELECT envelope_sha256,owner_id::text FROM runtime.inbox
+			WHERE producer = $1 AND event_id = $2`, event.Producer, event.ID).Scan(&previous, &owner)
 		if err == nil {
-			if !bytes.Equal(previous, digest[:]) {
+			if !bytes.Equal(previous, digest[:]) || (owner != nil && *owner != event.OwnerID) {
 				return ErrConflictingDelivery
+			}
+			if owner == nil {
+				_, err = tx.Exec(ctx, `UPDATE runtime.inbox SET owner_id=$3 WHERE producer=$1 AND event_id=$2 AND owner_id IS NULL`, event.Producer, event.ID, event.OwnerID)
+				return err
 			}
 			return nil
 		}
@@ -160,12 +171,13 @@ func quarantine(ctx context.Context, event wire.Envelope, attempts int, reason s
 			return err
 		}
 		result, err := tx.Exec(ctx, `
-			INSERT INTO runtime.quarantine(producer, event_id, envelope, envelope_sha256, reason_code, attempts)
-			VALUES($1, $2, $3, $4, $5, $6)
+			INSERT INTO runtime.quarantine(producer, event_id, envelope, envelope_sha256, reason_code, attempts,owner_id)
+			VALUES($1, $2, $3, $4, $5, $6,$7)
 			ON CONFLICT (producer, event_id) DO UPDATE
 			SET attempts = greatest(runtime.quarantine.attempts, EXCLUDED.attempts)
 			WHERE runtime.quarantine.envelope_sha256 = EXCLUDED.envelope_sha256
-		`, event.Producer, event.ID, body, digest[:], reason, attempts)
+    AND runtime.quarantine.owner_id=EXCLUDED.owner_id
+		`, event.Producer, event.ID, body, digest[:], reason, attempts, event.OwnerID)
 		if err != nil {
 			return err
 		}

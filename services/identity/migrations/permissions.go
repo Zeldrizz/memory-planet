@@ -65,6 +65,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	Execute: []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature, shards.RequireBucketsSignature, "runtime.principal_bucket(principal_kind text, principal_login text)"},
 	DeniedFunctions: []string{
+		"runtime.bind_event_owner()",
+		"runtime.guard_inbox_identity()",
 		"runtime.enforce_recovery_barrier()",
 		"app.registration_workflow_guard()",
 		"app.registration_participant_guard()",

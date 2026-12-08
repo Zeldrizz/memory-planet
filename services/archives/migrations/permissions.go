@@ -57,6 +57,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	Sequences: []string{},
 	Execute:   []string{},
 	DeniedFunctions: []string{
+		"runtime.bind_event_owner()",
+		"runtime.guard_inbox_identity()",
 		"runtime.enforce_recovery_barrier()",
 		"runtime.install_recovery_guards()",
 	},

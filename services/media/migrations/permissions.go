@@ -95,6 +95,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.advance_usage_from_quota()",
 	},
 	DeniedFunctions: []string{
+		"runtime.bind_event_owner()",
+		"runtime.guard_inbox_identity()",
 		"runtime.acquire_recovery_pins(wanted_id uuid, wanted_epoch bigint)",
 		"runtime.enforce_recovery_barrier()",
 		"runtime.install_recovery_guards()",

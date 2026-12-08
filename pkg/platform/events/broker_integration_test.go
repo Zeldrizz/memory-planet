@@ -111,7 +111,7 @@ func TestBrokerScopedDeliveryAndDurableEffect(t *testing.T) {
 		t.Fatal("runtime cannot inspect its own consumer", err)
 	}
 	pool := testkit.Database(t)
-	if _, err := pool.Exec(ctx, Schema+`CREATE TABLE effects(id uuid PRIMARY KEY);`); err != nil {
+	if _, err := pool.Exec(ctx, Schema+OwnerSchema+`CREATE TABLE effects(id uuid PRIMARY KEY);`); err != nil {
 		t.Fatal(err)
 	}
 	process := Consumer{
