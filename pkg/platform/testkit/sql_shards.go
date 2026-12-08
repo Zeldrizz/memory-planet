@@ -32,7 +32,7 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 	if path == "" {
 		t.Skip("run tools/integration/shards.py for the isolated two-primary fixture")
 	}
-	if database != "routing_core" && database != "mp_discovery" && database != "mp_discovery_events" && database != "mp_discovery_api" && database != "mp_discovery_jobs" {
+	if database != "routing_core" && database != "mp_discovery" && database != "mp_discovery_events" && database != "mp_discovery_api" && database != "mp_discovery_jobs" && database != "mp_identity" {
 		t.Fatal("unknown fixture database")
 	}
 	raw, err := os.ReadFile(path)
@@ -60,7 +60,11 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 		}
 		node := SQLShardNode{ID: id}
 		for role, destination := range map[string]*string{"runtime": &node.RuntimeDSN, "migration": &node.MigrationDSN, "admin": &node.AdminDSN} {
-			name := []string{"node-0.", "node-1."}[index] + role + ".dsn"
+			prefix := []string{"node-0.", "node-1."}[index]
+			if database == "mp_identity" {
+				prefix += "identity."
+			}
+			name := prefix + role + ".dsn"
 			raw, err := os.ReadFile(filepath.Join(directory, name))
 			if err != nil || len(raw) > 32768 {
 				t.Fatal("SQL fixture credential unavailable")

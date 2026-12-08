@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	wire "memoryplanet/contracts/events"
 	"memoryplanet/platform/correlation"
@@ -18,8 +17,15 @@ import (
 	"memoryplanet/platform/fault"
 )
 
+type Database interface {
+	database.Beginner
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 type Store struct {
-	Pool  *pgxpool.Pool
+	Pool  Database
 	Epoch string
 }
 

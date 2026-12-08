@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
 	adminwire "memoryplanet/contracts/administration"
@@ -25,7 +26,7 @@ import (
 	"memoryplanet/platform/servicehttp"
 )
 
-func Run(ctx context.Context, cfg config.Config, store *postgres.Store, logger *slog.Logger) error {
+func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *postgres.Store, logger *slog.Logger) error {
 	clients := map[string]provisioning.Participant{}
 	var mediaRPC servicehttp.RPC
 	deleters := map[string]deletion.Participant{}
@@ -82,8 +83,8 @@ func Run(ctx context.Context, cfg config.Config, store *postgres.Store, logger *
 	}
 	defer connection.Close()
 	relay := events.Relay{
-		Ready:     func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, store.Pool, store.Epoch) },
-		Pool:      store.Pool,
+		Ready:     func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, pool, store.Epoch) },
+		Pool:      pool,
 		Producer:  "identity",
 		Epoch:     store.Epoch,
 		Publisher: events.JetStreamPublisher{Stream: stream},

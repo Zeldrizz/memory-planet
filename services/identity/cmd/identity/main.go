@@ -60,7 +60,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		func(ctx context.Context) error {
 			store := &postgres.Store{Pool: pool, Epoch: cfg.Epoch}
 			if len(os.Args) == 2 && os.Args[1] == "worker" {
-				return worker.Run(ctx, cfg, store, logger)
+				return worker.Run(ctx, cfg, pool, store, logger)
 			}
 			auth, err := identity.NewService(store, cfg.Keys.CSRF, cfg.Keys.Mail, cfg.Origin)
 			if err != nil {
