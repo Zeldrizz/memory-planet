@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -39,23 +40,9 @@ type routedScheduler struct {
 
 func newRoutedScheduler(catalog *shards.Catalog) *routedScheduler {
 	scheduler := &routedScheduler{}
-	for _, endpoint := range catalog.Endpoints() {
-		window := scanWindow{shard: endpoint.ID}
-		for bucket := range shards.BucketCount {
-			route, _ := catalog.Bucket(bucket)
-			if route.ShardID != endpoint.ID {
-				continue
-			}
-			window.buckets = append(window.buckets, int32(bucket))
-			window.generations = append(window.generations, route.Generation)
-			if len(window.buckets) == schedulingBuckets {
-				scheduler.windows = append(scheduler.windows, window)
-				window = scanWindow{shard: endpoint.ID}
-			}
-		}
-		if len(window.buckets) > 0 {
-			scheduler.windows = append(scheduler.windows, window)
-		}
+	windows, _ := catalog.Windows(schedulingBuckets)
+	for _, window := range windows {
+		scheduler.windows = append(scheduler.windows, scanWindow{shard: window.ShardID, buckets: window.Buckets, generations: window.Generations})
 	}
 	// Independent phases prevent replicas started together from choosing the
 	// same bucket head on every tick. This is fairness, not a security token.
@@ -138,7 +125,8 @@ func (s *RoutedRepository) InventoryPage(ctx context.Context, lease projector.In
 func (s *RoutedRepository) ClaimBuild(ctx context.Context) (projector.Build, error) {
 	window := s.scheduler.next(&s.scheduler.claims)
 	var owner string
-	err := s.router.WithShard(ctx, window.shard, func(ctx context.Context, tx pgx.Tx) error {
+	lead, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	err := s.router.WithShard(lead, window.shard, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT head.owner_id::text
   FROM runtime.current_buckets($1,$2,$3,$4,$5) AS active
   CROSS JOIN LATERAL (
@@ -149,6 +137,7 @@ func (s *RoutedRepository) ClaimBuild(ctx context.Context) (projector.Build, err
   ) AS head ORDER BY head.retry_after,head.owner_id LIMIT 1`,
 			s.router.Catalog().Service(), window.shard, s.router.Catalog().Epoch(), window.buckets, window.generations).Scan(&owner)
 	})
+	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return projector.Build{}, projector.ErrIdle
 	}
@@ -179,7 +168,8 @@ func (s *RoutedRepository) RetryBuild(ctx context.Context, build projector.Build
 func (s *RoutedRepository) CollectOldPoints(ctx context.Context) error {
 	window := s.scheduler.next(&s.scheduler.cleanup)
 	var owner, build string
-	err := s.router.WithShard(ctx, window.shard, func(ctx context.Context, tx pgx.Tx) error {
+	lead, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	err := s.router.WithShard(lead, window.shard, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT head.owner_id::text,head.build_id::text
   FROM runtime.current_buckets($1,$2,$3,$4,$5) AS active
   CROSS JOIN LATERAL (
@@ -188,6 +178,7 @@ func (s *RoutedRepository) CollectOldPoints(ctx context.Context) error {
   ) AS head ORDER BY head.queued_at,head.owner_id,head.build_id LIMIT 1`,
 			s.router.Catalog().Service(), window.shard, s.router.Catalog().Epoch(), window.buckets, window.generations).Scan(&owner, &build)
 	})
+	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
