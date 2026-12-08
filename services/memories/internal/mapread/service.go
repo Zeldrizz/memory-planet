@@ -4,6 +4,7 @@ package mapread
 
 import (
 	"context"
+	"math"
 	"time"
 
 	wire "memoryplanet/contracts/discovery"
@@ -26,15 +27,19 @@ type Repository interface {
 		*wire.Candidates,
 	) ([]memory.MapItem, error)
 }
-type Transaction func(context.Context, access.Snapshot, func(Repository) error) error
+
+// Scope supplies a repository bound to fresh facts. Its callback completes
+// before any index RPC; repositories own their physical SQL root lifetimes.
+type Scope func(context.Context, access.Snapshot, func(Repository) error) error
 type Access interface {
 	Prepare(context.Context, string, []string) (access.Snapshot, error)
+	PrepareOwners(context.Context, string, []string) (access.Snapshot, error)
 }
 type Index interface {
 	Candidates(context.Context, wire.CandidateQuery) (wire.Candidates, error)
 }
 type Service struct {
-	Within Transaction
+	Within Scope
 	Access Access
 	Index  Index
 	Keys   securetoken.Keyring
@@ -47,18 +52,31 @@ func (s Service) Read(
 	b memory.Bounds,
 	zoom float64,
 ) ([]memory.MapItem, error) {
-	snapshot, err := s.Access.Prepare(ctx, actor, nil)
+	if !b.Valid() || math.IsNaN(zoom) || math.IsInf(zoom, 0) {
+		return nil, fault.New("invalid_request")
+	}
+	owner := SingleOwner(actor, f)
+	prepare := func() (access.Snapshot, error) {
+		if owner != "" {
+			return s.Access.PrepareOwners(ctx, actor, []string{owner})
+		}
+		return s.Access.Prepare(ctx, actor, nil)
+	}
+	snapshot, err := prepare()
 	if err != nil {
 		return nil, err
 	}
-	owner := SingleOwner(actor, f)
 	var proof *wire.Candidates
 	if owner != "" && s.Index != nil {
 		var revision wire.Revision
 		err = s.Within(
 			ctx,
 			snapshot,
-			func(repo Repository) error { var e error; revision, e = repo.SpatialRevision(ctx, owner); return e },
+			func(repo Repository) error {
+				var err error
+				revision, err = repo.SpatialRevision(ctx, owner)
+				return err
+			},
 		)
 		if err != nil && fault.Code(err) != "resource_not_found" {
 			return nil, err
@@ -75,7 +93,7 @@ func (s Service) Read(
 				proof = &candidates
 			}
 			// Revocation during the optional RPC is observed before the final SQL read.
-			snapshot, err = s.Access.Prepare(ctx, actor, nil)
+			snapshot, err = prepare()
 			if err != nil {
 				return nil, err
 			}

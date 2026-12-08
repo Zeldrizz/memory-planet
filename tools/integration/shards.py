@@ -28,6 +28,8 @@ from redis_cluster import local_docker_only
 
 ROOT = Path(__file__).resolve().parents[2]
 LABEL = "memoryplanet.test.sql-shards"
+# Each fresh primary holds many isolated test databases. Recycle WAL within the
+# fixed tmpfs budget; PostgreSQL defaults allow more WAL than this fixture disk.
 START = """set -eu
 cp /run/input/cert.pem /run/pg/cert.pem
 cp /run/input/key.pem /run/pg/key.pem
@@ -43,6 +45,8 @@ exec runuser -u postgres -- postgres -D /var/lib/postgresql/data \
  -c ssl_ca_file=/run/pg/ca.pem -c ssl_min_protocol_version=TLSv1.3 \
  -c ssl_max_protocol_version=TLSv1.3 -c max_connections=30 \
  -c max_prepared_transactions=16 -c shared_buffers=32MB \
+ -c max_wal_size=64MB -c min_wal_size=32MB -c checkpoint_timeout=30s \
+ -c checkpoint_completion_target=0.5 \
  -c log_min_messages=error -c log_min_error_statement=panic
 """
 
@@ -231,6 +235,16 @@ CREATE DATABASE mp_memories_operations OWNER mp_memories_owner;
 REVOKE ALL ON DATABASE mp_memories_operations FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_memories_operations TO mp_memories_runtime,mp_memories_migration;
 \connect mp_memories_operations
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_memories_map_index OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_map_index FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_map_index TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_map_index
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
@@ -595,7 +609,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
-        verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands|TestRoutedPrivacyOperations|TestRoutedLibraryReads|TestRoutedRelations|TestRoutedSocialReads|TestRoutedMapReads|TestRoutedProjectionPages")
+        verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands|TestRoutedPrivacyOperations|TestRoutedLibraryReads|TestRoutedRelations|TestRoutedSocialReads|TestRoutedMapReads|TestRoutedProjectionPages|TestRoutedMapIndex")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
@@ -607,7 +621,7 @@ def run(image: str) -> None:
                 flush=True,
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
-            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary|TestPrivacyOperationWithUnrelatedPausedPrimary|TestLibraryReadsWithUnrelatedPausedPrimary|TestRelationsWithUnrelatedPausedPrimary|TestSocialReadsWithUnrelatedPausedPrimary|TestMapReadsWithUnrelatedPausedPrimary|TestProjectionPagesWithUnrelatedPausedPrimary")
+            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary|TestPrivacyOperationWithUnrelatedPausedPrimary|TestLibraryReadsWithUnrelatedPausedPrimary|TestRelationsWithUnrelatedPausedPrimary|TestSocialReadsWithUnrelatedPausedPrimary|TestMapReadsWithUnrelatedPausedPrimary|TestProjectionPagesWithUnrelatedPausedPrimary|TestMapIndexWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],

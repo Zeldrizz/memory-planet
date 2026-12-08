@@ -94,7 +94,9 @@ func (q CandidateQuery) Valid() bool {
 // ValidFor rejects incomplete, stale and malformed optional index proofs.
 // A valid proof still requires the final authority and ACL check in Memories.
 func (c Candidates) ValidFor(revision Revision) bool {
-	if !c.Complete || c.Revision != revision || revision.Tombstoned || len(c.IDs) > CandidateLimit {
+	if !c.Complete || c.Revision != revision || revision.Tombstoned ||
+		!ValidID(revision.OwnerID) || !ValidID(revision.RecoveryEpoch) || revision.Generation < 1 || revision.Revision < 1 ||
+		c.IDs == nil || len(c.IDs) > CandidateLimit {
 		return false
 	}
 	seen := make(map[string]bool, len(c.IDs))
