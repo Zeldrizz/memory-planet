@@ -36,6 +36,8 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 	switch database {
 	case "routing_core", "mp_discovery", "mp_discovery_events", "mp_discovery_api", "mp_discovery_jobs":
 		databaseOwner = "discovery"
+	case "mp_memories":
+		databaseOwner = "memories"
 	case "mp_identity", "mp_identity_registration", "mp_identity_background", "mp_identity_outbox",
 		"mp_identity_worker", "mp_identity_admin", "mp_identity_directory", "mp_identity_operator",
 		"mp_identity_genesis", "mp_identity_genesis_reject", "mp_identity_genesis_resume", "mp_identity_api":
@@ -69,8 +71,8 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 		node := SQLShardNode{ID: id}
 		for role, destination := range map[string]*string{"runtime": &node.RuntimeDSN, "migration": &node.MigrationDSN, "admin": &node.AdminDSN} {
 			prefix := []string{"node-0.", "node-1."}[index]
-			if databaseOwner == "identity" {
-				prefix += "identity."
+			if databaseOwner != "discovery" {
+				prefix += databaseOwner + "."
 			}
 			name := prefix + role + ".dsn"
 			raw, err := os.ReadFile(filepath.Join(directory, name))
