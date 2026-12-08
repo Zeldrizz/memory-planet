@@ -52,15 +52,24 @@ type Observer interface {
 }
 
 type Runner struct {
-	Observer    Observer
-	Repo        Repository
-	Handlers    map[string]Handler
-	Concurrency int
-	Role        string
-	Logger      *slog.Logger
+	// PollInterval and ErrorInterval bound scheduling latency when one scan
+	// covers only a window of a physical shard map. Zero uses local defaults.
+	PollInterval  time.Duration
+	ErrorInterval time.Duration
+	Observer      Observer
+	Repo          Repository
+	Handlers      map[string]Handler
+	Concurrency   int
+	Role          string
+	Logger        *slog.Logger
 }
 
 func (r *Runner) Run(ctx context.Context) error {
+	for _, interval := range []time.Duration{r.PollInterval, r.ErrorInterval} {
+		if interval != 0 && (interval < 10*time.Millisecond || interval > time.Minute) {
+			return errors.New("job polling interval outside allowed range")
+		}
+	}
 	if r.Observer == nil {
 		r.Observer = telemetry.Default()
 	}
@@ -87,6 +96,13 @@ func wait(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+func intervalOr(configured, fallback time.Duration) time.Duration {
+	if configured == 0 {
+		return fallback
+	}
+	return configured
+}
+
 func (r *Runner) loop(ctx context.Context, kinds []string) {
 	for ctx.Err() == nil {
 		job, err := r.Repo.Claim(ctx, kinds, r.Role)
@@ -95,13 +111,13 @@ func (r *Runner) loop(ctx context.Context, kinds []string) {
 			if r.Observer != nil {
 				r.Observer.ClaimFailed()
 			}
-			if !wait(ctx, 2*time.Second) {
+			if !wait(ctx, intervalOr(r.ErrorInterval, 2*time.Second)) {
 				return
 			}
 			continue
 		}
 		if job == nil {
-			if !wait(ctx, time.Second) {
+			if !wait(ctx, intervalOr(r.PollInterval, time.Second)) {
 				return
 			}
 			continue
