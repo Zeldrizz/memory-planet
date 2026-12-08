@@ -49,6 +49,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.privacy_replays",
 		"app.projection_changes",
 		"app.rate_limits",
+		"app.relationship_commands",
+		"app.relationship_attempts",
 		"app.runtime_control",
 		"app.subjects",
 		"app.tags",
@@ -111,6 +113,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	DeniedFunctions: []string{
 		"runtime.guard_prepared_receipt()",
 		"runtime.guard_prepared_gate()",
+		"app.guard_relationship_command()",
+		"app.guard_relationship_attempt()",
 		"app.guard_owner_command()",
 		"app.guard_owner_command_receipt()",
 		"runtime.bind_event_owner()",

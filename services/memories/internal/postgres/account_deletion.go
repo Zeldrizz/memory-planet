@@ -101,7 +101,8 @@ func (s *Store) DeleteAccount(
 			return nil
 		}
 		var acceptedCommands bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands WHERE actor_id=$1 AND state='ACCEPTED')`, command.OwnerID).Scan(&acceptedCommands); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands WHERE actor_id=$1 AND state='ACCEPTED')
+            OR EXISTS(SELECT 1 FROM app.relationship_commands WHERE actor_id=$1 AND state='ACCEPTED')`, command.OwnerID).Scan(&acceptedCommands); err != nil {
 			return err
 		}
 		if acceptedCommands {
