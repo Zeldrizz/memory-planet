@@ -54,50 +54,35 @@ func scanUser(row pgx.Row) (identity.User, error) {
 	return u, Translate(err)
 }
 
-func (s *Store) Register(
-	ctx context.Context,
-	r identity.Registration,
-	hash string,
-	c identity.EmailChallenge,
-) error {
-	return s.InTx(ctx, func(tx pgx.Tx) error {
-		id := r.ID
-		if id == "" {
-			id = uuid.NewString()
-		}
-		tag, err := tx.Exec(ctx, `
-		INSERT INTO
-		    app.users (id, email_normalized, handle, display_name, locale)
-		VALUES
-		    ($1, $2, $3, $4, $5)
-		ON CONFLICT DO NOTHING
-		`, id, r.Email, r.Handle, r.DisplayName, r.Locale)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return nil
-		} // identical public outcome; never replace existing credentials
-		if _, err = tx.Exec(
-			ctx,
-			`INSERT INTO app.user_credentials(user_id,password_hash) VALUES($1,$2)`,
-			id,
-			hash,
-		); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO app.account_provisioning(owner_id) VALUES($1)`,
-			id,
-		); err != nil {
-			return err
-		}
-		if err := s.accountEvent(ctx, tx, id, "provisioning", 1, 1); err != nil {
-			return err
-		}
-		return insertChallenge(ctx, tx, id, r.Email, 1, c)
-	})
+func (s *Store) Register(ctx context.Context, r identity.Registration, hash string, c identity.EmailChallenge) error {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	return s.InTx(ctx, func(tx pgx.Tx) error { _, err := s.registerAccount(ctx, tx, r, hash, c); return err })
+}
+
+func (s *Store) registerAccount(ctx context.Context, tx pgx.Tx, r identity.Registration, hash string, c identity.EmailChallenge) (bool, error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO app.users(id,email_normalized,handle,display_name,locale)
+  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, r.ID, r.Email, r.Handle, r.DisplayName, r.Locale)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO app.user_credentials(user_id,password_hash) VALUES($1,$2)`, r.ID, hash); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO app.account_provisioning(owner_id) VALUES($1)`, r.ID); err != nil {
+		return false, err
+	}
+	if err := s.accountEvent(ctx, tx, r.ID, "provisioning", 1, 1); err != nil {
+		return false, err
+	}
+	if err := insertChallenge(ctx, tx, r.ID, r.Email, 1, c); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func insertChallenge(

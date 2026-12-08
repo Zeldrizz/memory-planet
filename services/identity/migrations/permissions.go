@@ -22,6 +22,10 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.account_deletion_participants",
 		"app.account_deletions",
 		"app.account_provisioning",
+		"app.account_registration_receipts",
+		"app.login_directory",
+		"app.registration_workflows",
+		"app.registration_participants",
 		"app.admin_commands",
 		"app.audit_events",
 		"app.email_tokens",
@@ -58,9 +62,11 @@ var runtimePolicy = migration.RuntimePolicy{
 	Sequences: []string{
 		"app.account_admin_audit_id_seq",
 	},
-	Execute: []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature, shards.RequireBucketsSignature},
+	Execute: []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature, shards.RequireBucketsSignature, "runtime.principal_bucket(principal_kind text, principal_login text)"},
 	DeniedFunctions: []string{
 		"runtime.enforce_recovery_barrier()",
+		"app.registration_workflow_guard()",
+		"app.registration_participant_guard()",
 		"runtime.install_recovery_guards()",
 	},
 }
