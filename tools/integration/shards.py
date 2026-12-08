@@ -176,6 +176,10 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
     else:
         raise RuntimeError("isolated PostgreSQL did not become ready")
     runtime, migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    identity_runtime, identity_migration = (
+        secrets.token_urlsafe(32),
+        secrets.token_urlsafe(32),
+    )
     bootstrap_database(
         name,
         {
@@ -184,7 +188,11 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
                 "discovery": {
                     "runtime_password": runtime,
                     "migration_password": migration,
-                }
+                },
+                "identity": {
+                    "runtime_password": identity_runtime,
+                    "migration_password": identity_migration,
+                },
             },
         },
     )
@@ -251,6 +259,15 @@ CREATE EXTENSION postgis;
             state / f"node-{index}.{kind}.dsn",
             f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_discovery?{query}",
         )
+    for kind, user, secret in (
+        ("admin", "fixture_operator", password),
+        ("migration", "mp_identity_migration", identity_migration),
+        ("runtime", "mp_identity_runtime", identity_runtime),
+    ):
+        private_write(
+            state / f"node-{index}.identity.{kind}.dsn",
+            f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_identity?{query}",
+        )
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
@@ -266,6 +283,7 @@ def run(image: str) -> None:
         for package, filename in (
             ("./pkg/platform/shards", "routing.test"),
             ("./services/discovery/internal/postgres", "discovery.test"),
+            ("./services/identity/internal/postgres", "identity.test"),
         ):
             output = state / filename
             command(
@@ -368,6 +386,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
+        verify(binaries[2], "TestIdentityRoutedLookup")
         name = nodes[0]["container"]
         owned(name, token)
         command("docker", "pause", name)
@@ -378,6 +397,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
+            verify(binaries[2], "TestIdentityLookupWithUnrelatedPausedPrimary")
         finally:
             owned(name, token)
             command("docker", "unpause", name)
