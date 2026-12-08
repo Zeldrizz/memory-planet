@@ -31,6 +31,15 @@ func (s *Store) ApplyQuota(
 		idErr != nil || id == uuid.Nil || id.String() != in.ID {
 		return wire.Receipt{}, fault.New("invalid_request")
 	}
+	if command.Action == "quota.default" && command.TargetID != "" {
+		return wire.Receipt{}, fault.New("invalid_request")
+	}
+	if command.Action == "quota.override" {
+		targetID, err := uuid.Parse(command.TargetID)
+		if err != nil || targetID == uuid.Nil || targetID.String() != command.TargetID {
+			return wire.Receipt{}, fault.New("invalid_request")
+		}
+	}
 	if command.ExpectedVersion < 1 || command.Change.LimitBytes < 0 || command.Change.LimitBytes > 1<<50 ||
 		len(in.BindingHash) != 32 {
 		return wire.Receipt{}, fault.New("invalid_request")
@@ -90,10 +99,11 @@ func (s *Store) ApplyQuota(
 				out.LimitBytes = &command.Change.LimitBytes
 			}
 		} else if command.Action == "quota.override" {
-			if target == nil || target.ID != command.TargetID {
+			if target == nil {
+				out.ErrorCode = "resource_not_found"
+			} else if target.ID != command.TargetID {
 				return fault.New("invalid_request")
-			}
-			if target.State != "ACTIVE" && target.State != "PENDING_VERIFICATION" {
+			} else if target.State != "ACTIVE" && target.State != "PENDING_VERIFICATION" {
 				out.ErrorCode = "state_conflict"
 			} else {
 				if err = lockAccount(ctx, tx, *target); err != nil {

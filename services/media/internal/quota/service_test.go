@@ -18,20 +18,32 @@ import (
 	"memoryplanet/platform/testkit"
 )
 
-type quotaRepository struct{ calls int }
+type quotaRepository struct {
+	calls         int
+	missingTarget bool
+}
 
-func (s *quotaRepository) ApplyQuota(_ context.Context, in wire.Admission, _ *identity.AccountStatus) (wire.Receipt, error) {
+func (s *quotaRepository) ApplyQuota(_ context.Context, in wire.Admission, target *identity.AccountStatus) (wire.Receipt, error) {
 	s.calls++
-	return wire.Receipt{CommandID: in.ID, BindingHash: in.BindingHash}, nil
+	s.missingTarget = target == nil
+	out := wire.Receipt{CommandID: in.ID, BindingHash: in.BindingHash}
+	if in.Command.Action == "quota.override" && target == nil {
+		out.ErrorCode = "resource_not_found"
+	}
+	return out, nil
 }
 
 type identityStatus struct {
-	calls  int
-	target string
+	calls   int
+	target  string
+	missing bool
 }
 
 func (s *identityStatus) Status(context.Context, string) (identity.AccountStatus, error) {
 	s.calls++
+	if s.missing {
+		return identity.AccountStatus{}, fault.New("resource_not_found")
+	}
 	return identity.AccountStatus{ID: s.target, State: "ACTIVE"}, nil
 }
 
@@ -39,7 +51,7 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 	ca := testkit.CA(t)
 	actor, id, target := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	hash := bytes.Repeat([]byte{1}, 32)
-	for _, scenario := range []string{"valid", "completed replay", "missing author", "foreign author", "noncanonical author", "wrong hash", "wrong ID", "wrong action", "missing reference author", "wrong target"} {
+	for _, scenario := range []string{"valid", "missing target", "completed replay", "missing author", "foreign author", "noncanonical author", "wrong hash", "wrong ID", "wrong action", "missing reference author", "wrong target"} {
 		t.Run(scenario, func(t *testing.T) {
 			in := wire.Admission{ID: id, BindingHash: hash, State: "ACCEPTED", Command: wire.Command{ActorID: actor, Action: "quota.override", TargetID: target}}
 			ref := wire.CommandReference{ActorID: actor, ID: id, BindingHash: hash}
@@ -47,6 +59,8 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 			repo := &quotaRepository{}
 			expected := ""
 			switch scenario {
+			case "missing target":
+				status.missing = true
 			case "completed replay":
 				in.State = "SUCCEEDED"
 			case "missing author":
@@ -112,6 +126,9 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 			}
 			if repo.calls != wantCalls {
 				t.Fatalf("applications=%d expected=%d", repo.calls, wantCalls)
+			}
+			if scenario == "missing target" && (!repo.missingTarget || out.ErrorCode != "resource_not_found") {
+				t.Fatal("authoritative absence was not sent to durable quota application")
 			}
 			if expected != "" && (out.CommandID != "" || out.BindingHash != nil) {
 				t.Fatal("partial result on error")

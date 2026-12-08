@@ -53,12 +53,17 @@ func (s Service) Apply(ctx context.Context, ref wire.CommandReference) (wire.Rec
 	if admission.Command.Action == "quota.override" {
 		status, err := s.Identity.Status(ctx, admission.Command.TargetID)
 		if err != nil {
-			return out, err
+			if fault.Code(err) != "resource_not_found" {
+				return out, err
+			}
+			// Absence is an authoritative command outcome, not a transient
+			// dependency failure. Persist its receipt for the Identity ledger.
+		} else {
+			if status.ID != admission.Command.TargetID {
+				return out, fault.New("dependency_unavailable")
+			}
+			target = &status
 		}
-		if status.ID != admission.Command.TargetID {
-			return out, fault.New("dependency_unavailable")
-		}
-		target = &status
 	}
 	return s.Repository.ApplyQuota(ctx, admission, target)
 }

@@ -141,3 +141,23 @@ func TestLowerQuotaDoesNotInvalidateExistingReservation(t *testing.T) {
 		t.Fatal("stable retry rejected after limit reduction", err)
 	}
 }
+
+func TestQuotaMissingTargetHasOneStableFailureReceipt(t *testing.T) {
+	ctx := context.Background()
+	store := fixtureStore(t)
+	command := quotaAdmission(uuid.NewString(), 1, 2<<30, false)
+	for range 2 {
+		receipt, err := store.ApplyQuota(ctx, command, nil)
+		if err != nil || receipt.ErrorCode != "resource_not_found" {
+			t.Fatal("missing target did not complete as a stable command outcome", err)
+		}
+	}
+	ref, receipt, err := store.QuotaDelivery(ctx, command.ID)
+	if err != nil || ref.ActorID != command.Command.ActorID || receipt.ErrorCode != "resource_not_found" {
+		t.Fatal("negative receipt lost its Identity placement", err)
+	}
+	var accounts, jobs int
+	if err := store.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM app.storage_accounts),(SELECT count(*) FROM app.jobs WHERE kind='QUOTA_RECEIPT')`).Scan(&accounts, &jobs); err != nil || accounts != 0 || jobs != 1 {
+		t.Fatal("missing account invented storage or duplicate work", accounts, jobs, err)
+	}
+}

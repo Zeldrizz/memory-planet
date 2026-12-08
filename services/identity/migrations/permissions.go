@@ -28,6 +28,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.registration_workflows",
 		"app.registration_participants",
 		"app.admin_commands",
+		"app.admin_target_receipts",
 		"app.audit_events",
 		"app.email_tokens",
 		"app.idempotency_records",
@@ -65,6 +66,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	Execute: []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature, shards.RequireBucketsSignature, "runtime.principal_bucket(principal_kind text, principal_login text)"},
 	DeniedFunctions: []string{
+		"app.guard_admin_command_binding()",
+		"app.guard_admin_target_receipt()",
 		"runtime.bind_event_owner()",
 		"runtime.guard_inbox_identity()",
 		"runtime.enforce_recovery_barrier()",

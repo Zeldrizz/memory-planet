@@ -43,9 +43,10 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
 	}
 	var invalid bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.jobs WHERE state IN ('PENDING','RUNNING','RETRY_WAIT','FAILED')
- AND kind NOT IN ('MAIL','PRIVACY_JOURNAL','ADMIN_QUOTA'))
- OR EXISTS(SELECT 1 FROM app.admin_commands WHERE state='ACCEPTED' AND action NOT IN ('quota.default','quota.override'))
- OR EXISTS(SELECT 1 FROM app.privacy_intents WHERE state='PENDING')`).
+ AND kind NOT IN ('MAIL','PRIVACY_JOURNAL','ADMIN_QUOTA','ADMIN_ACCOUNT'))
+ OR EXISTS(SELECT 1 FROM app.admin_commands WHERE state='ACCEPTED' AND action NOT IN ('quota.default','quota.override','account.block','account.revoke_sessions'))
+ OR EXISTS(SELECT 1 FROM app.privacy_intents WHERE state='PENDING')
+ OR EXISTS(SELECT 1 FROM app.admin_target_receipts WHERE recovery_epoch<>$1)`, stamp.Epoch).
 		Scan(&invalid); err != nil {
 		return out, err
 	}
@@ -73,7 +74,9 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
  SELECT id,unnest(ARRAY['memories','media','archives','discovery']) FROM app.account_deletions WHERE state='PENDING' ON CONFLICT DO NOTHING`,
 
 		`INSERT INTO app.jobs(owner_id,kind,aggregate_type,aggregate_id,dedupe_key,max_attempts)
- SELECT actor_id,'ADMIN_QUOTA','admin_command',id,'restore:'||current_setting('memoryplanet.restore_id')||':quota:'||id::text,2147483647
+ SELECT actor_id,CASE WHEN action IN ('quota.default','quota.override') THEN 'ADMIN_QUOTA' ELSE 'ADMIN_ACCOUNT' END,
+ 'admin_command',id,'restore:'||current_setting('memoryplanet.restore_id')||
+ CASE WHEN action IN ('quota.default','quota.override') THEN ':quota:' ELSE ':account:' END||id::text,2147483647
  FROM app.admin_commands WHERE state='ACCEPTED'`,
 	}
 	for _, statement := range statements {

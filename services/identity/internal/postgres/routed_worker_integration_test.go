@@ -29,6 +29,7 @@ import (
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/postgres"
 	"memoryplanet/identity/internal/worker"
+	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
 	"memoryplanet/platform/shards"
@@ -253,7 +254,7 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	quota.Action = "quota.default"
 	quota.RouteScope = "PUT /api/v1/admin/storage-policy"
 	quota.AuthVersion = session.User.AuthVersion
-	admission, err := f.locals[f.node(bucket)].AdmitAdmin(f.ctx, quota)
+	admission, err := apiRepo.AdmitAdmin(f.ctx, quota)
 	if err != nil {
 		t.Fatal("could not admit quota job", err)
 	}
@@ -303,7 +304,59 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			t.Fatal("worker exited", runtimeErr)
 		}
 	}
-	t.Logf("Actual routed worker completed durable registration, mTLS provisioning/quota callbacks with durable author-bound receipts, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
+	// Leave an accepted account command behind an unavailable target, revoke
+	// the author's session, then let the actual runner resume durable work.
+	targetNode := 1 - f.node(bucket)
+	target, _ := accountAdminOwner(t, f, targetNode, false)
+	targetBucket, _ := shards.OwnerBucket(target)
+	targetDB := f.admins[targetNode]
+	if _, err := targetDB.Exec(f.ctx, `UPDATE runtime.bucket_routes SET state='FENCED' WHERE bucket=$1`, targetBucket); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = targetDB.Exec(context.Background(), `UPDATE runtime.bucket_routes SET state='ACTIVE' WHERE bucket=$1`, targetBucket)
+	})
+	account := accountAdminCommand(session.User.ID, session, target, 1)
+	account.AuthVersion = session.User.AuthVersion
+	if result, err := apiRepo.AdmitAdmin(f.ctx, account); fault.Code(err) != "dependency_unavailable" || result.ID != "" {
+		t.Fatal("target fence did not leave a durable admission", err)
+	}
+	accountID := nativeAdminAdmissionID(t, f, f.node(bucket), account)
+	if _, err := admin.Exec(f.ctx, `DELETE FROM app.account_administrators WHERE user_id=$1`, session.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(f.ctx, `UPDATE app.sessions SET revoked_at=now() WHERE user_id=$1`, session.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := targetDB.Exec(f.ctx, `UPDATE runtime.bucket_routes SET state='ACTIVE' WHERE bucket=$1`, targetBucket); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(scanBudget + 5*time.Second)
+	for {
+		var ready bool
+		if err := admin.QueryRow(f.ctx, `SELECT
+ EXISTS(SELECT 1 FROM app.admin_commands WHERE id=$1 AND actor_id=$2 AND state='SUCCEEDED')
+ AND EXISTS(SELECT 1 FROM app.jobs WHERE aggregate_id=$1 AND owner_id=$2 AND kind='ADMIN_ACCOUNT' AND state='SUCCEEDED')
+ AND (SELECT count(*)=1 FROM app.account_admin_audit WHERE actor_id=$2 AND target_id=$3 AND action='account.block')`, accountID, session.User.ID, target).Scan(&ready); err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			status, err := apiRepo.AccountStatus(f.ctx, target)
+			if err != nil || !status.Blocked || status.Version != 2 {
+				t.Fatal("actual worker lost or repeated target mutation", err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("actual worker did not resume accepted account command; classified warnings: %s", workerLog.Snapshot())
+		}
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-finished:
+			t.Fatal("worker stopped before account acknowledgement", runtimeErr)
+		}
+	}
+	t.Logf("Actual routed worker completed durable registration, mTLS provisioning/quota callbacks, account-command recovery after session revocation, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
 }
 
 // slog serializes writers, but the timeout diagnostic also reads concurrently.
