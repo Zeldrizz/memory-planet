@@ -65,7 +65,7 @@ func (w Worker) current(ctx context.Context, job jobs.Job) (processing.Upload, e
 		}
 		return item, nil
 	}
-	proof, err := w.Memories.Preparation(ctx, job.AggregateID)
+	proof, err := w.Memories.Preparation(ctx, job.AggregateID, job.OwnerID)
 	if err != nil {
 		return processing.Upload{}, err
 	}

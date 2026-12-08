@@ -47,23 +47,23 @@ type FileService struct {
 
 func (s FileService) Write(
 	ctx context.Context,
-	workflowID, uploadID, attempt string,
+	owner, workflowID, uploadID, attempt string,
 	generation, size int64,
 	input io.Reader,
 ) (FileReceipt, error) {
 	var out FileReceipt
-	if !upload.ValidID(workflowID) || !upload.ValidID(uploadID) || !upload.ValidID(attempt) ||
+	if !upload.ValidID(owner) || !upload.ValidID(workflowID) || !upload.ValidID(uploadID) || !upload.ValidID(attempt) ||
 		generation < 1 ||
 		size < 1 ||
 		size > MaxBytes {
 		return out, fault.New("invalid_request")
 	}
-	proof, err := s.Memories.Preparation(ctx, uploadID)
+	proof, err := s.Memories.Preparation(ctx, uploadID, owner)
 	if err != nil {
 		return out, err
 	}
 	ref := proof.Import
-	if ref == nil || ref.ID != workflowID || ref.Generation != generation {
+	if ref == nil || ref.OwnerID != owner || ref.ID != workflowID || ref.Generation != generation {
 		return out, fault.New("state_conflict")
 	}
 	status, err := s.Imports.admit(ctx, ref.Workflow, "apply")
@@ -112,7 +112,7 @@ func (s FileService) Write(
 	if info.Bytes != n || n != write.Output.Bytes || hex.EncodeToString(sum.Sum(nil)) != write.Output.SHA256 {
 		return out, fault.New("storage_integrity_error")
 	}
-	current, err := s.Memories.Preparation(ctx, uploadID)
+	current, err := s.Memories.Preparation(ctx, uploadID, owner)
 	if err != nil {
 		return out, err
 	}

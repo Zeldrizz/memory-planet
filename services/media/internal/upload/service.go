@@ -21,7 +21,7 @@ type Identity interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Memories interface {
-	Preparation(context.Context, string) (wire.Preparation, error)
+	Preparation(context.Context, string, string) (wire.Preparation, error)
 }
 type Repository interface {
 	PrepareUpload(context.Context, wire.Preparation, identity.AccountStatus) (wire.Prepared, error)
@@ -47,7 +47,7 @@ func (s Service) Prepare(ctx context.Context, input wire.Preparation) (wire.Prep
 	if !Active(status, input.Fence.OwnerID) || status.Generation != input.Fence.OwnerGeneration {
 		return wire.Prepared{}, fault.New("state_conflict")
 	}
-	proof, err := s.Memories.Preparation(ctx, input.Fence.UploadID)
+	proof, err := s.Memories.Preparation(ctx, input.Fence.UploadID, input.Fence.OwnerID)
 	if err != nil {
 		return wire.Prepared{}, err
 	}
@@ -141,8 +141,17 @@ func Reservation(in wire.Input) int64 {
 
 type HTTPMemories struct{ RPC servicehttp.RPC }
 
-func (m HTTPMemories) Preparation(ctx context.Context, id string) (wire.Preparation, error) {
+func (m HTTPMemories) Preparation(ctx context.Context, id, owner string) (wire.Preparation, error) {
+	if !ValidID(id) || !ValidID(owner) {
+		return wire.Preparation{}, fault.New("invalid_request")
+	}
 	var out wire.Preparation
-	err := m.RPC.Call(ctx, "GET", "/internal/v1/upload-sagas/"+id, "", nil, &out)
-	return out, err
+	err := m.RPC.Call(ctx, "GET", "/internal/v1/upload-sagas/"+id+"?owner_id="+owner, "", nil, &out)
+	if err != nil {
+		return wire.Preparation{}, err
+	}
+	if out.Fence.OwnerID != owner || out.Fence.UploadID != id {
+		return wire.Preparation{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }

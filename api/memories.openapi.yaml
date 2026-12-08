@@ -4638,6 +4638,51 @@ paths:
         '504':
           $ref: '#/components/responses/Problem'
       summary: Проверить право чтения вложения
+  /internal/v1/upload-sagas/{id}:
+    get:
+      operationId: proveUploadPreparation
+      summary: Получить подтверждение подготовки загрузки
+      description: Media передаёт известного владельца загрузки. Memories проверяет свежий статус владельца, состояние записи и точную привязку загрузки; поиск ID по другим шардам не выполняется.
+      security:
+      - Workload: []
+      x-caller: media
+      x-scenarios:
+      - S4
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Владелец данных из принятой подготовки или фонового задания. Параметр передаётся один раз; значение по умолчанию отсутствует.
+      responses:
+        '200':
+          description: Текущая подготовка совпадает с владельцем и ID загрузки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadPreparationProof'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     Workload:
@@ -4668,6 +4713,68 @@ components:
         Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
         хранится и после обычного срока 24 часа.
   schemas:
+    UploadPreparationProof:
+      type: object
+      additionalProperties: false
+      required:
+      - fence
+      - input
+      - kind
+      - request_hash
+      properties:
+        fence:
+          $ref: '#/components/schemas/AttachmentFence'
+        input:
+          $ref: '#/components/schemas/UploadInput'
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - VIDEO
+          - AUDIO
+          - ATTACHMENT
+        request_hash:
+          type: string
+          contentEncoding: base64
+          pattern: ^[A-Za-z0-9+/]{43}=$
+          description: SHA-256 принятой команды, 32 байта в Base64.
+        import:
+          type: object
+          additionalProperties: false
+          required:
+          - id
+          - owner_id
+          - kind
+          - generation
+          - owner_generation
+          - recovery_epoch
+          - item_key
+          - file_key
+          properties:
+            id:
+              type: string
+              format: uuid
+            owner_id:
+              type: string
+              format: uuid
+            kind:
+              type: string
+              const: IMPORT
+            generation:
+              type: integer
+              minimum: 1
+            owner_generation:
+              type: integer
+              minimum: 1
+            recovery_epoch:
+              type: string
+              format: uuid
+            item_key:
+              type: string
+              format: uuid
+            file_key:
+              type: string
+              format: uuid
     Problem:
       type: object
       properties:

@@ -1292,6 +1292,98 @@ paths:
           $ref: '#/components/responses/Problem'
         '504':
           $ref: '#/components/responses/Problem'
+  /internal/v1/archive-storage/{id}/files/{upload_id}/content:
+    put:
+      operationId: writeImportFileContent
+      summary: Сохранить файл импортируемого воспоминания
+      description: Archives передаёт владельца рабочего процесса и принятую загрузку. До записи файла Media получает у Memories подтверждение именно для этого владельца. После записи заново сверяет подготовку и состояние импорта.
+      security:
+      - Workload: []
+      x-caller: archives
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: owner-workflow-upload-attempt
+      x-retry-policy: Неизвестный исход и 503 допускают повтор с тем же файлом и ID загрузки в пределах срока импорта. Хеш и привязка файла сохраняются.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: upload_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: generation
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - name: X-Import-Attempt
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Content-Length
+        in: header
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 34359738368
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Содержимое проверено и передано обработчику файлов.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - upload_id
+                - asset_id
+                - stored
+                properties:
+                  upload_id:
+                    type: string
+                    format: uuid
+                  asset_id:
+                    type: string
+                    format: uuid
+                  stored:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     Workload:

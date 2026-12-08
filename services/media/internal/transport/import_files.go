@@ -8,14 +8,16 @@ import (
 	"time"
 
 	"memoryplanet/media/internal/archiveio"
+	"memoryplanet/media/internal/upload"
 	"memoryplanet/platform/correlation"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
+	"net/url"
 )
 
 type ImportFiles interface {
-	Write(context.Context, string, string, string, int64, int64, io.Reader) (archiveio.FileReceipt, error)
+	Write(context.Context, string, string, string, string, int64, int64, io.Reader) (archiveio.FileReceipt, error)
 }
 
 func (s Server) importFileRoutes(mux *http.ServeMux) {
@@ -32,7 +34,14 @@ func (s Server) importFile(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	w.Header().Set("X-Request-ID", correlation.From(ctx))
 	w.Header().Set("Cache-Control", "no-store")
-	generation, err := strconv.ParseInt(r.URL.Query().Get("generation"), 10, 64)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	owners := query["owner_id"]
+	if err != nil || len(owners) != 1 || !upload.ValidID(owners[0]) {
+		s.problem(w, fault.New("invalid_request"))
+		return
+	}
+	owner := owners[0]
+	generation, err := strconv.ParseInt(query.Get("generation"), 10, 64)
 	if err != nil || generation < 1 || r.ContentLength < 1 || r.ContentLength > archiveio.MaxBytes {
 		s.problem(w, fault.New("invalid_request"))
 		return
@@ -50,6 +59,7 @@ func (s Server) importFile(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := s.ImportFiles.Write(
 		ctx,
+		owner,
 		r.PathValue("id"),
 		r.PathValue("upload_id"),
 		r.Header.Get("X-Import-Attempt"),
