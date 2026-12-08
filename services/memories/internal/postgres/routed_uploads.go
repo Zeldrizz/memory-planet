@@ -35,40 +35,11 @@ func NewRoutedUploads(router *shards.Router, directory access.Directory) (*Route
 }
 
 func (r *RoutedUploads) owner(ctx context.Context, owner string, fn func(context.Context, *Store, pgx.Tx) error) error {
-	if !canonicalID(owner) {
-		return fault.New("invalid_request")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return routedError(r.reads.router.WithOwner(ctx, owner, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
-		return (&Store{Pool: tx, Epoch: r.reads.router.Catalog().Epoch()}).InTx(ctx, func(tx pgx.Tx) error {
-			return fn(ctx, &Store{Pool: tx, Epoch: r.reads.router.Catalog().Epoch()}, tx)
-		})
-	}))
+	return r.reads.ownedSQL(ctx, owner, fn)
 }
 
-// status runs before the owner transaction. Inactive facts are still useful:
-// a confirmed Media response then admits cancellation of the old reservation.
 func (r *RoutedUploads) status(ctx context.Context, owner string) (identity.AccountStatus, error) {
-	if !canonicalID(owner) {
-		return identity.AccountStatus{}, fault.New("invalid_request")
-	}
-	batch, err := r.directory.Statuses(ctx, []string{owner})
-	if err != nil {
-		return identity.AccountStatus{}, routedError(err)
-	}
-	if len(batch.Items) != 1 {
-		return identity.AccountStatus{}, fault.New("dependency_unavailable")
-	}
-	status := batch.Items[0]
-	if status.ID != owner || status.Generation < 1 || status.Version < 1 || status.AuthVersion < 1 {
-		return identity.AccountStatus{}, fault.New("dependency_unavailable")
-	}
-	switch status.State {
-	case "ACTIVE", "PENDING_VERIFICATION", "DELETING", "DELETED":
-		return status, nil
-	}
-	return identity.AccountStatus{}, fault.New("dependency_unavailable")
+	return freshOwnerStatus(ctx, r.directory, owner)
 }
 
 func (r *RoutedUploads) validPreparation(owner, id string, input wire.Preparation) bool {
