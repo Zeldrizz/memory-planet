@@ -44,8 +44,13 @@ func registrationDatabase(t *testing.T) registrationFixture {
 
 func registrationDatabaseFor(t *testing.T, databaseName string) registrationFixture {
 	t.Helper()
+	return registrationDatabaseWithPoolSize(t, databaseName, 1)
+}
+
+func registrationDatabaseWithPoolSize(t *testing.T, databaseName string, connections int32) registrationFixture {
+	t.Helper()
 	fixture := testkit.SQLShards(t, databaseName)
-	catalog, router := identityRouter(t, fixture)
+	catalog, router := identityRouterWithPoolSize(t, fixture, connections)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	t.Cleanup(cancel)
 	out := registrationFixture{ctx: ctx, catalog: catalog, router: router, epoch: fixture.Epoch}

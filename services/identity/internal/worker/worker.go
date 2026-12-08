@@ -131,7 +131,11 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 					"POST",
 					"/internal/v1/admin/quota-commands",
 					"",
-					adminwire.CommandReference{ID: admission.ID, BindingHash: admission.BindingHash},
+					adminwire.CommandReference{
+						ActorID:     admission.Command.ActorID,
+						ID:          admission.ID,
+						BindingHash: admission.BindingHash,
+					},
 					&receipt,
 				)
 				if err != nil {

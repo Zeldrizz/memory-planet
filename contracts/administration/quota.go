@@ -12,7 +12,11 @@ type Policy struct {
 	DefaultLimitBytes int64 `json:"default_limit_bytes"`
 	Version           int64 `json:"version"`
 }
+
+// CommandReference identifies the immutable admission on its author's shard.
+// ActorID is placement metadata; Identity still verifies the persisted author.
 type CommandReference struct {
+	ActorID     string `json:"actor_id"`
 	ID          string `json:"command_id"`
 	BindingHash []byte `json:"binding_hash"`
 }

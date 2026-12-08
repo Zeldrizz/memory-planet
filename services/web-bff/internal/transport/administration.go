@@ -257,7 +257,11 @@ func (s *Server) adminChange(w http.ResponseWriter, r *http.Request) error {
 			"POST",
 			"/internal/v1/admin/quota-commands",
 			"",
-			wire.CommandReference{ID: admission.ID, BindingHash: admission.BindingHash},
+			wire.CommandReference{
+				ActorID:     admission.Command.ActorID,
+				ID:          admission.ID,
+				BindingHash: admission.BindingHash,
+			},
 			&receipt,
 		); err != nil {
 			return err
