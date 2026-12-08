@@ -2431,7 +2431,6 @@ export interface components {
         };
         AdminAccounts: {
             items: components["schemas"]["AdminAccount"][];
-            /** Format: uuid */
             next_cursor?: string;
         };
         AdminStoragePolicy: {
@@ -2439,7 +2438,11 @@ export interface components {
             version: number;
         };
         AdminAuditEntry: {
-            id: number;
+            /**
+             * Format: uuid
+             * @description Постоянный ID записи аудита, сохраняемый при переносе корзины.
+             */
+            id: string;
             /** Format: uuid */
             actor_id: string;
             target_id: string;
@@ -2453,7 +2456,7 @@ export interface components {
         };
         AdminAudit: {
             items: components["schemas"]["AdminAuditEntry"][];
-            next_cursor?: number;
+            next_cursor?: string;
         };
         AdminMutation: {
             /** Format: uuid */
@@ -6751,7 +6754,7 @@ export interface operations {
     getAdminAudit: {
         parameters: {
             query?: {
-                cursor?: number;
+                cursor?: string;
             };
             header?: never;
             path?: never;

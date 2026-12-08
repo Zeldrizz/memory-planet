@@ -35,7 +35,7 @@ func (c Change) Validate() error {
 }
 
 type Audit struct {
-	ID                 int64     `json:"id"`
+	ID                 string    `json:"id"`
 	ActorID            string    `json:"actor_id"`
 	TargetID           string    `json:"target_id"`
 	Action             string    `json:"action"`
@@ -43,9 +43,4 @@ type Audit struct {
 	PreviousLimitBytes *int64    `json:"previous_limit_bytes"`
 	LimitBytes         *int64    `json:"limit_bytes"`
 	CreatedAt          time.Time `json:"created_at"`
-}
-
-type AuditPage struct {
-	Items      []Audit `json:"items"`
-	NextCursor int64   `json:"next_cursor,omitempty"`
 }

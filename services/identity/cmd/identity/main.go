@@ -77,6 +77,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				Directory:      store,
 				Deletions:      store,
 				JournalKeys:    cfg.Keys.Journal,
+				CursorKeys:     cfg.Keys.CSRF,
 				Auth:           auth,
 				Accounts:       store,
 				Administration: store,

@@ -2,25 +2,30 @@ package transport
 
 import (
 	"context"
-	"github.com/google/uuid"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
 	wire "memoryplanet/contracts/administration"
 	"memoryplanet/identity/internal/administration"
+	"memoryplanet/identity/internal/identity"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
+	"memoryplanet/platform/paging"
 	"memoryplanet/platform/servicehttp"
-	"net/http"
-	"strconv"
-	"strings"
-	"unicode/utf8"
 )
 
 type AdminQueries interface {
-	AdminAccounts(context.Context, string, string, string) (wire.AccountPage, error)
-	AdminAudit(context.Context, int64) (administration.AuditPage, error)
+	AdminCursorScope() string
+	AdminAccounts(context.Context, administration.AccountQuery) ([]wire.Account, error)
+	AdminAudit(context.Context, administration.AuditQuery) ([]administration.Audit, error)
 }
 
 func (s *Server) adminQueryRoutes(mux *http.ServeMux) {
-	route := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, identity.Session) error) {
 		mux.Handle(pattern, identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
 			session, _, err := s.authenticate(r)
 			if err != nil {
@@ -29,40 +34,51 @@ func (s *Server) adminQueryRoutes(mux *http.ServeMux) {
 			if !session.User.IsAdmin {
 				return fault.New("operation_not_allowed")
 			}
-			return fn(w, r)
+			return fn(w, r, session)
 		}), "web-bff"))
 	}
-	route("GET /internal/v1/admin/users", func(w http.ResponseWriter, r *http.Request) error {
-		q := r.URL.Query()
-		query, status, after := strings.TrimSpace(q.Get("q")), q.Get("status"), q.Get("cursor")
-		if len(query) > 200 || !utf8.ValidString(query) ||
-			(status != "" && status != "active" && status != "blocked" && status != "pending" && status != "deleted") {
-			return fault.New("invalid_request")
+	route("GET /internal/v1/admin/users", func(w http.ResponseWriter, r *http.Request, session identity.Session) error {
+		params := r.URL.Query()
+		query := administration.AccountQuery{Text: strings.TrimSpace(params.Get("q")), Status: params.Get("status"), Cutoff: time.Now().UTC()}
+		if err := query.Validate(); err != nil {
+			return err
 		}
-		if after != "" {
-			if _, err := uuid.Parse(after); err != nil {
-				return fault.New("invalid_request")
-			}
-		}
-		out, err := s.AdminQueries.AdminAccounts(r.Context(), query, status, after)
+		raw, _ := json.Marshal([]string{query.Text, query.Status})
+		digest := sha256.Sum256(raw)
+		scope := s.AdminQueries.AdminCursorScope() + "/accounts/" + hex.EncodeToString(digest[:])
+		q, err := paging.Decode(s.CursorKeys, session.User.ID, scope, params.Get("cursor"), administration.PageLimit, query.Cutoff)
 		if err != nil {
 			return err
 		}
-		return servicehttp.JSON(w, 200, out)
+		query.After, query.Cutoff = q.After, q.Cutoff
+		rows, err := s.AdminQueries.AdminAccounts(r.Context(), query)
+		if err != nil {
+			return err
+		}
+		page, err := paging.Complete(s.CursorKeys, q, rows, func(a wire.Account) string { return a.ID })
+		if err != nil {
+			return err
+		}
+		return servicehttp.JSON(w, 200, page)
 	})
-	route("GET /internal/v1/admin/audit", func(w http.ResponseWriter, r *http.Request) error {
-		var before int64
-		if value := r.URL.Query().Get("cursor"); value != "" {
-			var err error
-			before, err = strconv.ParseInt(value, 10, 64)
-			if err != nil || before < 1 {
-				return fault.New("invalid_request")
-			}
-		}
-		out, err := s.AdminQueries.AdminAudit(r.Context(), before)
+	route("GET /internal/v1/admin/audit", func(w http.ResponseWriter, r *http.Request, session identity.Session) error {
+		scope := s.AdminQueries.AdminCursorScope() + "/audit"
+		q, err := paging.Decode(s.CursorKeys, session.User.ID, scope, r.URL.Query().Get("cursor"), administration.PageLimit, time.Now().UTC())
 		if err != nil {
 			return err
 		}
-		return servicehttp.JSON(w, 200, out)
+		query, err := administration.AuditSeek(q.Cutoff, q.After)
+		if err != nil {
+			return err
+		}
+		rows, err := s.AdminQueries.AdminAudit(r.Context(), query)
+		if err != nil {
+			return err
+		}
+		page, err := paging.Complete(s.CursorKeys, q, rows, func(a administration.Audit) string { return a.SeekKey() })
+		if err != nil {
+			return err
+		}
+		return servicehttp.JSON(w, 200, page)
 	})
 }
