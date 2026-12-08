@@ -92,9 +92,13 @@ func (s *Store) StartUpload(
 	})
 }
 func (s *Store) UploadPreparation(ctx context.Context, id string) (uploads.Work, error) {
+	return s.uploadPreparation(ctx, "", id)
+}
+
+func (s *Store) uploadPreparation(ctx context.Context, owner, id string) (uploads.Work, error) {
 	var out uploads.Work
 	var raw []byte
-	err := s.Pool.QueryRow(ctx, `SELECT preparation,state,coalesce(error_code,'') FROM app.upload_sagas WHERE id=$1`, id).
+	err := s.Pool.QueryRow(ctx, `SELECT preparation,state,coalesce(error_code,'') FROM app.upload_sagas WHERE id=$1 AND ($2='' OR owner_id=nullif($2,'')::uuid)`, id, owner).
 		Scan(&raw, &out.State, &out.ErrorCode)
 	if err != nil {
 		return out, Translate(err)
@@ -260,7 +264,7 @@ func (s *Store) ProveUploadPreparation(
 		return wire.Preparation{}, err
 	}
 	in := work.Preparation
-	if in.Fence.RecoveryEpoch != s.Epoch || status.ID != in.Fence.OwnerID || status.State != "ACTIVE" ||
+	if in.Fence.RecoveryEpoch != s.Epoch || status.ID != in.Fence.OwnerID || status.State != "ACTIVE" || !status.Provisioned ||
 		status.Generation != in.Fence.OwnerGeneration {
 		return in, fault.New("state_conflict")
 	}
@@ -268,10 +272,15 @@ func (s *Store) ProveUploadPreparation(
 		return in, fault.New("state_conflict")
 	}
 	var valid bool
-	err = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.attachment_slots a JOIN app.memories m ON m.id=a.memory_id
-  WHERE a.id=$1 AND a.owner_id=$2 AND a.upload_session_id=$3 AND a.generation=$4 AND NOT a.terminal
-   AND a.memory_generation=$5 AND m.lifecycle_generation=$5 AND m.state IN('DRAFT','PUBLISHED'))`,
-		in.Fence.AssetID, in.Fence.OwnerID, in.Fence.UploadID, in.Fence.AssetGeneration, in.Fence.MemoryGeneration).
+	err = s.Pool.QueryRow(ctx, `SELECT EXISTS(
+    SELECT 1 FROM app.attachment_slots a
+    JOIN app.memories m ON m.id=a.memory_id AND m.owner_id=a.owner_id
+    JOIN app.subjects o ON o.id=a.owner_id
+    WHERE a.id=$1 AND a.owner_id=$2 AND a.upload_session_id=$3 AND a.generation=$4 AND NOT a.terminal
+        AND a.memory_generation=$5 AND m.lifecycle_generation=$5 AND m.state IN('DRAFT','PUBLISHED')
+        AND a.owner_generation=$6 AND o.generation=$6
+        AND o.state='ACTIVE' AND o.provisioned AND NOT o.tombstoned
+)`, in.Fence.AssetID, in.Fence.OwnerID, in.Fence.UploadID, in.Fence.AssetGeneration, in.Fence.MemoryGeneration, in.Fence.OwnerGeneration).
 		Scan(&valid)
 	if err != nil {
 		return in, Translate(err)

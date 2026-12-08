@@ -27,6 +27,7 @@ type ownerCommandData struct {
 	Patch   json.RawMessage   `json:"patch,omitempty"`
 	Media   []string          `json:"media,omitempty"`
 	Library *ownerLibraryData `json:"library,omitempty"`
+	Upload  *ownerUploadData  `json:"upload,omitempty"`
 }
 
 type ownedOutcome struct {
@@ -40,7 +41,7 @@ type ownedOutcome struct {
 func permanentOwnerError(err error) bool {
 	switch fault.Code(err) {
 	case "invalid_request", "validation_failed", "authentication_required", "operation_not_allowed",
-		"resource_not_found", "state_conflict", "version_conflict", "precondition_required", "category_not_empty":
+		"resource_not_found", "state_conflict", "version_conflict", "precondition_required", "category_not_empty", "media_limit_exceeded":
 		return true
 	}
 	return false
@@ -98,6 +99,9 @@ func encodeOwnerPatch(p memory.Patch) ([]byte, error) {
 }
 
 func (d ownerCommandData) validate(scope string) error {
+	if d.Upload != nil {
+		return d.validateUpload(scope)
+	}
 	if d.Library != nil {
 		return d.validateLibrary(scope)
 	}
@@ -159,6 +163,8 @@ func decodeOwnerJSON(raw []byte, out any) error {
 
 func (d ownerCommandData) apply(ctx context.Context, s *Store, c memory.Command, keys security.Keyring) (memory.Mutation, error) {
 	switch d.Kind {
+	case "START_UPLOAD":
+		return s.StartUpload(ctx, c, d.ID, d.Upload.Input, d.Upload.MaxBytes)
 	case "CREATE_MEMORY":
 		return s.CreateMemory(ctx, c, *d.Input)
 	case "PATCH_MEMORY":
@@ -209,6 +215,13 @@ func applyOwnerData(ctx context.Context, s *Store, w ownerCommandWorkflow, data 
 		result, err := data.apply(ctx, scoped, memory.Command{Actor: w.actor, Scope: w.scope, Key: "owner-command:" + w.id, Hash: w.binding}, keys)
 		if err != nil {
 			return err
+		}
+		if data.Kind == "START_UPLOAD" {
+			if err := data.checkUploadResult(ctx, tx, w, result); err != nil {
+				return err
+			}
+			outcome = successfulOwnerOutcome(result)
+			return nil
 		}
 		if data.ID != "" && result.ID != data.ID {
 			return fault.New("state_conflict")
