@@ -12,9 +12,12 @@ import (
 	wire "memoryplanet/contracts/uploads"
 	"memoryplanet/discovery/internal/candidatecache"
 	"memoryplanet/platform/identitytls"
+	"memoryplanet/platform/shards"
 )
 
 type Config struct {
+	ShardCatalogFile, CatalogSHA                                     string
+	ShardOptions                                                     shards.Options
 	Cache                                                            candidatecache.Config
 	Listen, DSN, Epoch, IdentityURL, MemoriesURL                     string
 	TLS                                                              identitytls.Files
@@ -30,11 +33,14 @@ func env(key, fallback string) string {
 }
 func Load() (Config, error) {
 	c := Config{
-		Listen:      os.Getenv("MP_LISTEN"),
-		DSN:         os.Getenv("MP_DATABASE_URL"),
-		Epoch:       os.Getenv("MP_RECOVERY_EPOCH"),
-		IdentityURL: os.Getenv("MP_IDENTITY_URL"),
-		MemoriesURL: os.Getenv("MP_MEMORIES_URL"),
+		ShardCatalogFile: os.Getenv("MP_SHARD_CATALOG_FILE"),
+		CatalogSHA:       os.Getenv("MP_GEONAMES_SHA256"),
+		ShardOptions:     shards.DefaultOptions(),
+		Listen:           os.Getenv("MP_LISTEN"),
+		DSN:              os.Getenv("MP_DATABASE_URL"),
+		Epoch:            os.Getenv("MP_RECOVERY_EPOCH"),
+		IdentityURL:      os.Getenv("MP_IDENTITY_URL"),
+		MemoriesURL:      os.Getenv("MP_MEMORIES_URL"),
 		TLS: identitytls.Files{
 			Certificate: os.Getenv("MP_TLS_CERT_FILE"),
 			Key:         os.Getenv("MP_TLS_KEY_FILE"),
@@ -53,8 +59,15 @@ func Load() (Config, error) {
 		MaxFileBytes:   0,
 	}
 	id, err := uuid.Parse(c.Epoch)
-	if err != nil || id == uuid.Nil || id.String() != c.Epoch || c.Listen == "" || c.DSN == "" {
+	if err != nil || id == uuid.Nil || id.String() != c.Epoch || c.Listen == "" || (c.DSN == "") == (c.ShardCatalogFile == "") {
 		return c, errors.New("discovery configuration incomplete")
+	}
+	if raw := os.Getenv("MP_DATABASE_MAX_CONNS_PER_SHARD"); raw != "" {
+		count, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || count < 1 || count > 200 {
+			return c, errors.New("invalid database shard connection limit")
+		}
+		c.ShardOptions.MaxConnsPerShard = int32(count)
 	}
 	for _, u := range []string{c.IdentityURL, c.MemoriesURL} {
 		if _, err = identitytls.ParseEndpoint(u); err != nil {

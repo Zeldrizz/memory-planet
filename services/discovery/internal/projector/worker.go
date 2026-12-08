@@ -19,10 +19,15 @@ type Build struct {
 	OwnerID, ID, LeaseID, After string
 	Generation, Revision        int64
 }
+type InventoryLease struct {
+	After string
+	ID    string
+}
+
 type Repository interface {
 	ApplyDelta(context.Context, Build, wire.DeltaPage) error
-	InventoryCursor(context.Context) (string, error)
-	InventoryPage(context.Context, string, wire.OwnersPage) error
+	InventoryCursor(context.Context) (InventoryLease, error)
+	InventoryPage(context.Context, InventoryLease, wire.OwnersPage) error
 	ClaimBuild(context.Context) (Build, error)
 	ApplyPage(context.Context, Build, wire.SnapshotPage) error
 	RetryBuild(context.Context, Build, bool) error
@@ -40,21 +45,28 @@ type Worker struct {
 }
 
 func (w Worker) Inventory(ctx context.Context) error {
-	after, err := w.Repository.InventoryCursor(ctx)
+	lease, err := w.Repository.InventoryCursor(ctx)
 	if err != nil {
 		return err
 	}
-	page, err := w.Source.Owners(ctx, after)
+	page, err := w.Source.Owners(ctx, lease.After)
 	if err != nil {
 		return err
 	}
+	if err := ValidateInventory(lease.After, page, w.Epoch); err != nil {
+		return err
+	}
+	return w.Repository.InventoryPage(ctx, lease, page)
+}
+
+func ValidateInventory(after string, page wire.OwnersPage, epoch string) error {
 	if len(page.Items) > wire.PageSize {
 		return fault.New("dependency_unavailable")
 	}
 	last := after
 	for _, item := range page.Items {
 		if !wire.ValidID(item.OwnerID) || item.OwnerID <= last || item.Generation < 1 || item.Revision < 1 ||
-			item.RecoveryEpoch != w.Epoch {
+			item.RecoveryEpoch != epoch {
 			return fault.New("dependency_unavailable")
 		}
 		last = item.OwnerID
@@ -62,7 +74,7 @@ func (w Worker) Inventory(ctx context.Context) error {
 	if page.Next != "" && (page.Next != last || len(page.Items) != wire.PageSize) {
 		return fault.New("dependency_unavailable")
 	}
-	return w.Repository.InventoryPage(ctx, after, page)
+	return nil
 }
 func (w Worker) Step(ctx context.Context) error {
 	build, err := w.Repository.ClaimBuild(ctx)

@@ -22,6 +22,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.candidate_points",
 		"app.inventory_cursor",
 		"app.owner_segments",
+		"app.projection_gc",
 		"app.privacy_replays",
 		"app.runtime_control",
 		"runtime.inbox",
@@ -50,8 +51,9 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.restore_history",
 	},
 	Sequences: []string{},
-	Execute:   []string{shards.OwnerBucketSignature, shards.RequireBucketSignature},
+	Execute:   []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature},
 	DeniedFunctions: []string{
+		"app.queue_retired_builds()",
 		"runtime.enforce_recovery_barrier()",
 		"runtime.install_recovery_guards()",
 	},

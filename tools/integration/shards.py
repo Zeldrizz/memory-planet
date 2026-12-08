@@ -16,7 +16,13 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlencode
 
-from check import NATS_IMAGE, bootstrap_database, broker_configuration, published_port
+from check import (
+    NATS_IMAGE,
+    bootstrap_database,
+    broker_configuration,
+    published_port,
+    start_redis,
+)
 from pki import certificates, private_write
 from redis_cluster import local_docker_only
 
@@ -52,7 +58,7 @@ def command(*args: str, **kwargs) -> str:
     )
     if result.returncode:
         # SQL, DSNs and private certificate paths never reach the test transcript.
-        if args[:3] == ("go", "test", "-c"):
+        if args[:3] == ("go", "test", "-c") or args[:2] == ("go", "build"):
             # Compilation precedes private fixture creation; retain useful source diagnostics.
             raise RuntimeError(
                 "integration test compilation failed:\n" + result.stderr[-4000:]
@@ -205,6 +211,26 @@ CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
 CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_discovery_api OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE mp_discovery_api FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_discovery_api TO mp_discovery_runtime,mp_discovery_migration;
+\connect mp_discovery_api
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_discovery_jobs OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE mp_discovery_jobs FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_discovery_jobs TO mp_discovery_runtime,mp_discovery_migration;
+\connect mp_discovery_jobs
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+CREATE EXTENSION postgis;
 """,
     )
     port = published_port(name, 5432)
@@ -255,6 +281,17 @@ def run(image: str) -> None:
                 timeout=180,
             )
             binaries.append(output)
+        application = state / "discovery"
+        command(
+            "go",
+            "build",
+            "-race",
+            "-o",
+            str(application),
+            "./services/discovery/cmd/discovery",
+            env=os.environ | {"GOMAXPROCS": "2"},
+            timeout=180,
+        )
         certificates(state, key_algorithm="ec-p256")
         token = secrets.token_hex(8)
         nodes = [start(stack, state, image, token, index) for index in range(2)]
@@ -309,6 +346,9 @@ def run(image: str) -> None:
             "MP_FIXTURE_DIR": str(state),
         }
 
+        start_redis(stack, state, env, token)
+        env["MP_TEST_DISCOVERY_BINARY"] = str(application)
+
         def verify(binary: Path, test: str) -> None:
             result = subprocess.run(
                 [str(binary), "-test.v", f"-test.run=^({test})$", "-test.timeout=90s"],
@@ -324,7 +364,8 @@ def run(image: str) -> None:
             flush=True,
         )
         verify(
-            binaries[1], "TestRoutedCandidateProjection|TestRoutedProjectionConsumer"
+            binaries[1],
+            "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
         name = nodes[0]["container"]

@@ -29,7 +29,7 @@ func StartRestoreProjection(ctx context.Context, tx pgx.Tx) (wire.ProjectionRepl
  dirty=NOT tombstoned,build_id=NULL,build_revision=0,build_after=NULL,lease_id=NULL,lease_until=NULL,retry_after=now()`); err != nil {
 		return out, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE app.inventory_cursor SET after_owner=NULL,next_at=now()`); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE app.inventory_cursor SET after_owner=NULL,next_at=now(),lease_id=NULL,lease_until=NULL`); err != nil {
 		return out, err
 	}
 	if _, err = tx.Exec(

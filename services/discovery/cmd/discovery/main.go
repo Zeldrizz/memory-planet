@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -13,21 +13,16 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"memoryplanet/discovery/internal/cacheadmin"
-	"memoryplanet/discovery/internal/candidatecache"
 	"memoryplanet/discovery/internal/config"
-	"memoryplanet/discovery/internal/deletion"
 	"memoryplanet/discovery/internal/postgres"
-	"memoryplanet/discovery/internal/transport"
 	"memoryplanet/discovery/internal/worker"
 	"memoryplanet/discovery/migrations"
 	"memoryplanet/platform/database"
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/events"
-	"memoryplanet/platform/identityclient"
-	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/runtimehealth"
-	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/shards"
 	"memoryplanet/platform/telemetry"
 )
 
@@ -50,6 +45,18 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		deadline, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		return migrations.Apply(deadline, os.Getenv("MP_DATABASE_URL"))
+	}
+	if len(os.Args) == 3 && os.Args[1] == "initialize-shard" {
+		deadline, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		catalog, _, err := shards.Load(os.Getenv("MP_SHARD_CATALOG_FILE"))
+		if err != nil {
+			return err
+		}
+		if catalog.Service() != "discovery" || catalog.Epoch() != os.Getenv("MP_RECOVERY_EPOCH") {
+			return errors.New("Discovery shard catalogue lineage mismatch")
+		}
+		return shards.Initialize(deadline, os.Getenv("MP_DATABASE_URL"), catalog, os.Args[2])
 	}
 	if len(os.Args) == 4 && os.Args[1] == "import-catalog" {
 		deadline, cancel := context.WithTimeout(ctx, 10*time.Minute)
@@ -74,6 +81,35 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if c.ShardCatalogFile != "" {
+		catalog, directory, err := shards.Load(c.ShardCatalogFile)
+		if err != nil {
+			return err
+		}
+		if catalog.Service() != "discovery" || catalog.Epoch() != c.Epoch {
+			return errors.New("Discovery shard catalogue lineage mismatch")
+		}
+		router, err := shards.Open(ctx, catalog, directory, c.ShardOptions)
+		if err != nil {
+			return err
+		}
+		defer router.Close()
+		telemetry.Default().Registry.MustRegister(router)
+		repository, err := postgres.NewRoutedRepository(router, c.CatalogSHA)
+		if err != nil {
+			return err
+		}
+		if len(os.Args) == 2 && os.Args[1] == "worker" {
+			deliveries, err := events.NewRoutedInbox(router)
+			if err != nil {
+				return err
+			}
+			return runtimehealth.Run(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), repository.Ready,
+				func(ctx context.Context) error { return worker.Run(ctx, c, repository, deliveries, logger) })
+		}
+		return runtimehealth.Run(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), repository.Ready,
+			func(ctx context.Context) error { return serveAPI(ctx, c, logger, repository, router, nil) })
+	}
 	pool, err := database.Open(ctx, c.DSN, "discovery", 8)
 	if err != nil {
 		return err
@@ -92,53 +128,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 					Check: func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, pool, c.Epoch) },
 				}, logger)
 			}
-			authTLS, err := identitytls.Client(c.TLS, "identity")
-			if err != nil {
-				return err
-			}
-			client := servicehttp.Client(authTLS)
-			defer client.CloseIdleConnections()
-			authority := &identityclient.Client{
-				Audience: "discovery",
-				RPC:      servicehttp.RPC{HTTP: client, Endpoint: c.IdentityURL},
-			}
-			tlsConfig, err := identitytls.Server(c.TLS)
-			if err != nil {
-				return err
-			}
-			var projection transport.Projection = store
-			if c.Cache.Mode != "off" {
-				cache, key, err := candidatecache.Open(c.Cache, c.TLS)
-				if err != nil {
-					return err
-				}
-				defer cache.Close()
-				cached, err := candidatecache.New(store, cache, key, telemetry.Default().Registry)
-				if err != nil {
-					return err
-				}
-				projection = cached
-			}
-			server := transport.Server{
-				Projection: projection,
-				Deleter:    deletion.Service{Identity: authority, Repository: store, Epoch: c.Epoch},
-				Catalog:    store,
-				Config:     c,
-				Ready:      store.Ready,
-				Logger:     logger,
-			}
-			listener, err := net.Listen("tcp", c.Listen)
-			if err != nil {
-				return errors.New("discovery listener unavailable")
-			}
-			defer listener.Close()
-			logger.Info("discovery service started", "transport", "mtls")
-			return servicehttp.Serve(
-				ctx,
-				listener,
-				recovery.ProtectEpoch(pool, c.Epoch, server.Handler()),
-				tlsConfig,
-			)
+			return serveAPI(ctx, c, logger, store, nil, func(handler http.Handler) http.Handler {
+				return recovery.ProtectEpoch(pool, c.Epoch, handler)
+			})
 		},
 	)
 }
