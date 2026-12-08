@@ -117,6 +117,9 @@ func (d ownerCommandData) participants(actor, owner string) []string {
 }
 
 func (d ownerCommandData) ownerTable() string {
+	if d.Material != nil && d.Kind != "APPLY_MEDIA_METADATA" {
+		return "app.attachment_slots"
+	}
 	if d.Library != nil {
 		return libraryTable(d.Library.Kind)
 	}
@@ -135,6 +138,9 @@ func checkOwnerRow(ctx context.Context, tx pgx.Tx, table, id, owner string) erro
 }
 
 func (d ownerCommandData) checkOwner(ctx context.Context, tx pgx.Tx, w ownerCommandWorkflow) error {
+	if d.Material != nil {
+		return d.checkMaterialOwner(ctx, tx, w)
+	}
 	if d.Library != nil && d.Kind != "SET_COLLECTION_MEMORY" && w.actor != w.target {
 		// Album editing permission never grants its owner's library settings.
 		return fault.New("operation_not_allowed")
@@ -145,7 +151,7 @@ func (d ownerCommandData) checkOwner(ctx context.Context, tx pgx.Tx, w ownerComm
 		}
 	}
 	if d.Kind == "START_UPLOAD" {
-		return requireOwnedUploadGraph(ctx, tx, w.target, d.ID)
+		return requireOwnedMemoryGraph(ctx, tx, w.target, d.ID)
 	}
 	if d.Kind == "SET_COLLECTION_MEMORY" {
 		// Linking changes neither the billing owner nor the resource's shard.

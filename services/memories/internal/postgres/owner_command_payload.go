@@ -19,15 +19,16 @@ import (
 // A closed durable representation, not a stored function name or arbitrary SQL.
 // Patch retains the public omitted/null/value distinction across process restarts.
 type ownerCommandData struct {
-	Kind    string            `json:"kind"`
-	ID      string            `json:"id,omitempty"`
-	Version int64             `json:"version,omitempty"`
-	Action  string            `json:"action,omitempty"`
-	Input   *memory.Input     `json:"input,omitempty"`
-	Patch   json.RawMessage   `json:"patch,omitempty"`
-	Media   []string          `json:"media,omitempty"`
-	Library *ownerLibraryData `json:"library,omitempty"`
-	Upload  *ownerUploadData  `json:"upload,omitempty"`
+	Kind     string             `json:"kind"`
+	ID       string             `json:"id,omitempty"`
+	Version  int64              `json:"version,omitempty"`
+	Action   string             `json:"action,omitempty"`
+	Input    *memory.Input      `json:"input,omitempty"`
+	Patch    json.RawMessage    `json:"patch,omitempty"`
+	Media    []string           `json:"media,omitempty"`
+	Library  *ownerLibraryData  `json:"library,omitempty"`
+	Upload   *ownerUploadData   `json:"upload,omitempty"`
+	Material *ownerMaterialData `json:"material,omitempty"`
 }
 
 type ownedOutcome struct {
@@ -41,7 +42,7 @@ type ownedOutcome struct {
 func permanentOwnerError(err error) bool {
 	switch fault.Code(err) {
 	case "invalid_request", "validation_failed", "authentication_required", "operation_not_allowed",
-		"resource_not_found", "state_conflict", "version_conflict", "precondition_required", "category_not_empty", "media_limit_exceeded":
+		"resource_not_found", "state_conflict", "version_conflict", "precondition_required", "category_not_empty", "media_limit_exceeded", "empty_published_memory":
 		return true
 	}
 	return false
@@ -99,6 +100,9 @@ func encodeOwnerPatch(p memory.Patch) ([]byte, error) {
 }
 
 func (d ownerCommandData) validate(scope string) error {
+	if d.Material != nil {
+		return d.validateMaterial(scope)
+	}
 	if d.Upload != nil {
 		return d.validateUpload(scope)
 	}
@@ -162,6 +166,9 @@ func decodeOwnerJSON(raw []byte, out any) error {
 }
 
 func (d ownerCommandData) apply(ctx context.Context, s *Store, c memory.Command, keys security.Keyring) (memory.Mutation, error) {
+	if d.Material != nil {
+		return d.applyMaterial(ctx, s, c, keys)
+	}
 	switch d.Kind {
 	case "START_UPLOAD":
 		return s.StartUpload(ctx, c, d.ID, d.Upload.Input, d.Upload.MaxBytes)
@@ -218,6 +225,13 @@ func applyOwnerData(ctx context.Context, s *Store, w ownerCommandWorkflow, data 
 		}
 		if data.Kind == "START_UPLOAD" {
 			if err := data.checkUploadResult(ctx, tx, w, result); err != nil {
+				return err
+			}
+			outcome = successfulOwnerOutcome(result)
+			return nil
+		}
+		if data.Kind == "ADMIT_ECONOMY" {
+			if err := data.checkEconomyResult(ctx, tx, w, result); err != nil {
 				return err
 			}
 			outcome = successfulOwnerOutcome(result)

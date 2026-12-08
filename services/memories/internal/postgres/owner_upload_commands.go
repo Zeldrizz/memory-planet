@@ -48,23 +48,6 @@ func (r *RoutedCommands) StartUpload(ctx context.Context, snapshot access.Snapsh
 		Upload: &ownerUploadData{Input: input, MaxBytes: maximum}})
 }
 
-// A historical album edge to a different owner is not a local editing grant.
-// Such data must be repaired before it can admit a routed upload.
-func requireOwnedUploadGraph(ctx context.Context, db Database, owner, memoryID string) error {
-	var valid bool
-	err := db.QueryRow(ctx, `SELECT NOT EXISTS (
-    SELECT 1 FROM app.collection_memories cm JOIN app.collections c ON c.id=cm.collection_id
-    WHERE cm.memory_id=$1 AND (cm.owner_id<>$2::uuid OR c.owner_id<>$2::uuid)
-)`, memoryID, owner).Scan(&valid)
-	if err != nil {
-		return err
-	}
-	if !valid {
-		return fault.New("dependency_unavailable")
-	}
-	return nil
-}
-
 func (d ownerCommandData) checkUploadResult(ctx context.Context, tx pgx.Tx, w ownerCommandWorkflow, result memory.Mutation) error {
 	if result.Status != 201 || !result.Pending || result.OperationID != "" {
 		return fault.New("state_conflict")

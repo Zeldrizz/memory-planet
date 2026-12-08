@@ -79,7 +79,7 @@ jsonb_build_object(
        'failure_code',CASE WHEN a.owner_id=$1 THEN a.failure_code ELSE NULL END,
        'variants',coalesce((SELECT jsonb_agg(jsonb_build_object(
         'id',v->'id','role',v->'role','mime',v->'mime','bytes',v->'bytes','width',v->'width','height',v->'height'
-       ) ORDER BY v->>'role') FROM jsonb_array_elements(coalesce(a.descriptor->'variants','[]'::jsonb)) v),'[]'::jsonb)
+       ) ORDER BY v->>'role') FROM jsonb_array_elements(coalesce(nullif(a.descriptor->'variants','null'::jsonb),'[]'::jsonb)) v),'[]'::jsonb)
       ) ORDER BY a.position,a.id)
       FROM app.attachment_slots a WHERE a.memory_id=m.id AND NOT a.terminal AND a.memory_generation=m.lifecycle_generation AND
        (a.state='READY' OR (app.can_edit_memory($1,m) AND a.state IN('AWAITING_UPLOAD','VERIFYING','PROCESSING','FAILED')))

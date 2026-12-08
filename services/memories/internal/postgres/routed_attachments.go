@@ -99,6 +99,27 @@ func (r *RoutedAttachments) AuthorizeMedia(ctx context.Context, snapshot access.
 	return permission, nil
 }
 
+// Physical diagnostics and original metadata belong only to the storage owner.
+// A collaborator's editing rights do not grant an original-file delegation.
+func (r *RoutedAttachments) InspectAttachment(ctx context.Context, snapshot access.Snapshot, owner, asset string) (wire.LogicalStatus, error) {
+	if !canonicalID(asset) {
+		return wire.LogicalStatus{}, fault.New("invalid_request")
+	}
+	if owner != snapshot.Actor {
+		return wire.LogicalStatus{}, fault.New("resource_not_found")
+	}
+	var result wire.LogicalStatus
+	err := r.withAttachmentOwner(ctx, snapshot, owner, func(ctx context.Context, store *Store) error {
+		var err error
+		result, err = store.inspectAttachment(ctx, snapshot.Actor, owner, asset)
+		return err
+	})
+	if err != nil {
+		return wire.LogicalStatus{}, err
+	}
+	return result, nil
+}
+
 // The caller obtains a fresh authoritative Identity status before this method.
 // A callback needs no user session: an account deletion or lifecycle change
 // turns the old result terminal. No SQL root remains open during that RPC.

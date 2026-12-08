@@ -5,7 +5,7 @@ package postgres
 const memoryCoverSelection = `
     SELECT a.id::text AS asset_id, v->>'id' AS variant_id
     FROM app.attachment_slots a
-    CROSS JOIN LATERAL jsonb_array_elements(coalesce(a.descriptor->'variants','[]'::jsonb)) v
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(nullif(a.descriptor->'variants','null'::jsonb),'[]'::jsonb)) v
     WHERE a.memory_id=m.id AND a.memory_generation=m.lifecycle_generation
         AND a.state='READY' AND NOT a.terminal
         AND ((a.kind='IMAGE' AND v->>'role' IN ('THUMBNAIL','DISPLAY'))

@@ -134,7 +134,7 @@ func (r *RoutedUploads) ProveUploadPreparation(ctx context.Context, owner, id st
 		if err = refreshSubject(ctx, tx, status); err != nil {
 			return err
 		}
-		if err = requireOwnedUploadGraph(ctx, store.Pool, owner, work.Preparation.Fence.MemoryID); err != nil {
+		if err = requireOwnedMemoryGraph(ctx, store.Pool, owner, work.Preparation.Fence.MemoryID); err != nil {
 			return err
 		}
 		proof, err = store.ProveUploadPreparation(ctx, id, status)
@@ -168,7 +168,7 @@ func (r *RoutedUploads) AuthorizeUpload(ctx context.Context, snapshot access.Sna
 		if !r.validPreparation(owner, id, work.Preparation) {
 			return fault.New("dependency_unavailable")
 		}
-		if err = requireOwnedUploadGraph(ctx, store.Pool, owner, work.Preparation.Fence.MemoryID); err != nil {
+		if err = requireOwnedMemoryGraph(ctx, store.Pool, owner, work.Preparation.Fence.MemoryID); err != nil {
 			return err
 		}
 		result, err = store.AuthorizeUpload(ctx, snapshot.Actor, id, write)
@@ -198,7 +198,7 @@ func (r *RoutedUploads) CompleteUploadBinding(ctx context.Context, receipt wire.
 		if err := refreshSubject(ctx, tx, status); err != nil {
 			return err
 		}
-		if err := requireOwnedUploadGraph(ctx, store.Pool, f.OwnerID, f.MemoryID); err != nil {
+		if err := requireOwnedMemoryGraph(ctx, store.Pool, f.OwnerID, f.MemoryID); err != nil {
 			return err
 		}
 		return store.CompleteUploadBinding(ctx, receipt)
