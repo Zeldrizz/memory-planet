@@ -7,7 +7,6 @@ import (
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/memories/internal/observability"
 	"memoryplanet/platform/fault"
-	"memoryplanet/platform/paging"
 )
 
 func (s *Server) libraryResult(
@@ -78,24 +77,16 @@ func (s *Server) libraryRoutes() {
 	} {
 		base := "/api/v1/" + path
 		s.route("GET "+base, s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
-			q, e := s.listQuery(r, p, nil)
+			limit, e := listLimit(r)
 			if e != nil {
 				return e
 			}
-			var nodes []library.Node
 			includeShared := r.URL.Query().Get("include_shared")
 			if includeShared != "" && includeShared != "true" && includeShared != "false" {
 				return fault.New("invalid_request")
 			}
-			if kind == library.Collection && includeShared == "true" {
-				nodes, e = p.Repository.AvailableCollections(r.Context(), p.Actor, q)
-			} else {
-				nodes, e = p.Repository.LibraryPage(r.Context(), p.Actor, kind, q)
-			}
-			if e != nil {
-				return e
-			}
-			page, e := paging.Complete(s.Keys.Cursor, q, nodes, func(n library.Node) string { return n.ID })
+			page, e := p.Repository.ListLibrary(r.Context(), p.Actor, kind,
+				kind == library.Collection && includeShared == "true", limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 			if e != nil {
 				return e
 			}

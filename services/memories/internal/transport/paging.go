@@ -14,13 +14,9 @@ import (
 
 func (s *Server) listQuery(r *http.Request, p Principal, body any) (paging.Query, error) {
 	params := r.URL.Query()
-	limit := 50
-	if value := params.Get("limit"); value != "" {
-		var err error
-		limit, err = strconv.Atoi(value)
-		if err != nil {
-			return paging.Query{}, fault.New("invalid_request")
-		}
+	limit, err := listLimit(r)
+	if err != nil {
+		return paging.Query{}, err
 	}
 	cursor := params.Get("cursor")
 	params.Del("cursor")
@@ -33,6 +29,21 @@ func (s *Server) listQuery(r *http.Request, p Principal, body any) (paging.Query
 		security.Hash(r.Method+" "+r.URL.Path+"?"+params.Encode()+":"+string(encoded)),
 	)
 	return paging.Decode(s.Keys.Cursor, p.Actor, scope, cursor, limit, time.Now())
+}
+
+func listLimit(r *http.Request) (int, error) {
+	limit := 50
+	if value := r.URL.Query().Get("limit"); value != "" {
+		var err error
+		limit, err = strconv.Atoi(value)
+		if err != nil {
+			return 0, fault.New("invalid_request")
+		}
+	}
+	if limit < 1 || limit > 100 {
+		return 0, fault.New("invalid_request")
+	}
+	return limit, nil
 }
 
 func (s *Server) writeList(
