@@ -68,7 +68,9 @@ func (s Service) streamFile(
 	preparation uploads.Preparation,
 ) error {
 	// A sandbox-validated UUID, never a ZIP path, selects the extracted input.
-	if !workflow.ValidID(file.Key) || !workflow.ValidID(j.Token) {
+	if !workflow.ValidID(file.Key) || !workflow.ValidID(j.Token) || !workflow.ValidID(j.OwnerID) ||
+		!workflow.ValidID(preparation.Fence.UploadID) ||
+		preparation.Fence.OwnerID != j.OwnerID {
 		return fault.New("invalid_archive")
 	}
 	source, err := os.Open(filepath.Join(dir, "files", file.Key))
@@ -79,7 +81,7 @@ func (s Service) streamFile(
 	endpoint := s.Media.Endpoint + "/internal/v1/archive-storage/" + j.ID + "/files/" + preparation.Fence.UploadID + "/content?generation=" + strconv.FormatInt(
 		j.Generation,
 		10,
-	)
+	) + "&owner_id=" + j.OwnerID
 	request, err := http.NewRequestWithContext(ctx, "PUT", endpoint, source)
 	if err != nil {
 		return err

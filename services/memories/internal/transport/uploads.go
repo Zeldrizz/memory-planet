@@ -8,7 +8,6 @@ import (
 	identity "memoryplanet/contracts/identity"
 	wire "memoryplanet/contracts/uploads"
 	"memoryplanet/memories/internal/memory"
-	"memoryplanet/memories/internal/uploads"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
@@ -19,7 +18,6 @@ type UploadCommands interface {
 	StartUpload(context.Context, memory.Command, string, wire.Input, int64) (memory.Mutation, error)
 }
 type UploadPreparer interface {
-	UploadPreparation(context.Context, string) (uploads.Work, error)
 	ProveUploadPreparation(context.Context, string, identity.AccountStatus) (wire.Preparation, error)
 }
 type UploadCoordinator interface {
@@ -61,17 +59,21 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			work, err := s.UploadProofs.UploadPreparation(r.Context(), id)
+			// Internal callers have no default actor: owner_id is mandatory.
+			owner, err := requestOwner(r, "")
 			if err != nil {
 				return err
 			}
-			status, err := s.ownerStatus(r.Context(), work.Preparation.Fence.OwnerID)
+			status, err := s.ownerStatus(r.Context(), owner)
 			if err != nil {
 				return err
 			}
 			proof, err := s.UploadProofs.ProveUploadPreparation(r.Context(), id, status)
 			if err != nil {
 				return err
+			}
+			if proof.Fence.OwnerID != owner || proof.Fence.UploadID != id {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, proof)
 		}), "media"),
