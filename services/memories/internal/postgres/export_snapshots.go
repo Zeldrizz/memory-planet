@@ -86,8 +86,11 @@ func (s *Store) CreateExportSnapshot(
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err = tx.QueryRow(ctx, `SELECT spatial_revision FROM app.owner_revisions WHERE owner_id=$1 FOR SHARE`, w.OwnerID).
-			Scan(&out.Revision); err != nil {
+		out.Revision, err = readRevision(ctx, &Store{Pool: tx, Epoch: s.Epoch}, w.OwnerID, -1)
+		if err != nil {
+			return err
+		}
+		if err = requireOwnedExportGraph(ctx, tx, w.OwnerID); err != nil {
 			return err
 		}
 		if err = tx.QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE owner_id=$1 AND state IN('DRAFT','PUBLISHED')`, w.OwnerID).
