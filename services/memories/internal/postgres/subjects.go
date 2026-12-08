@@ -78,28 +78,13 @@ func (s *Store) WithRequest(ctx context.Context, snapshot access.Snapshot, fn fu
 		if frozen {
 			return fault.New("dependency_unavailable")
 		}
+		if err := refreshRequestSubjects(ctx, tx, snapshot); err != nil {
+			return err
+		}
 		allowed := []string{}
 		for _, status := range snapshot.Statuses {
-			if err := refreshSubject(ctx, tx, status); err != nil {
-				return err
-			}
 			if status.State == "ACTIVE" && status.Provisioned {
 				allowed = append(allowed, status.ID)
-			}
-		}
-		for _, profile := range snapshot.Profiles {
-			// The predicate before UPDATE avoids locking unchanged rows on every read.
-			if _, err := tx.Exec(
-				ctx,
-				`UPDATE app.subjects SET handle=$2,display_name=$3,avatar=$4,profile_version=$5
-    WHERE id=$1 AND NOT tombstoned AND profile_version<$5`,
-				profile.ID,
-				profile.Handle,
-				profile.DisplayName,
-				profile.Avatar,
-				profile.Version,
-			); err != nil {
-				return err
 			}
 		}
 		raw, err := json.Marshal(allowed)

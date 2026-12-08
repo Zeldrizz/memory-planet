@@ -159,3 +159,32 @@ func TestPrepareOwnersDoesNotWalkUnrelatedPeople(t *testing.T) {
 		t.Fatal(calls, snapshot, err)
 	}
 }
+
+func TestPrepareOwnersBatchesAllExplicitParticipants(t *testing.T) {
+	actor := uuid.NewString()
+	owners := make([]string, 451)
+	for i := range owners {
+		owners[i] = uuid.NewString()
+	}
+	seen := map[string]bool{}
+	calls := 0
+	service := Service{Directory: directoryFunc(func(_ context.Context, ids []string) (wire.StatusBatch, error) {
+		calls++
+		if len(ids) == 0 || len(ids) > 200 {
+			t.Fatalf("invalid RPC batch size %d", len(ids))
+		}
+		out := wire.StatusBatch{}
+		for _, id := range ids {
+			if seen[id] {
+				t.Fatalf("participant requested twice: %s", id)
+			}
+			seen[id] = true
+			out.Items = append(out.Items, active(id))
+		}
+		return out, nil
+	})}
+	snapshot, err := service.PrepareOwners(context.Background(), actor, append(owners, owners[0], actor))
+	if err != nil || calls != 3 || len(snapshot.Statuses) != 452 || len(snapshot.Profiles) != 452 {
+		t.Fatal(calls, len(snapshot.Statuses), len(snapshot.Profiles), err)
+	}
+}

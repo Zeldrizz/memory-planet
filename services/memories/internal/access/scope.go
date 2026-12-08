@@ -47,7 +47,7 @@ func (s Service) PrepareOwners(ctx context.Context, actor string, owners []strin
 
 func (s Service) prepare(ctx context.Context, actor string, extra []string, relations bool) (Snapshot, error) {
 	out := Snapshot{Actor: actor, CheckedAt: time.Now()}
-	if !validID(actor) || len(extra) > 200 {
+	if !validID(actor) || (relations && len(extra) > 200) {
 		return out, fault.New("invalid_request")
 	}
 	ids := append([]string{actor}, extra...)
