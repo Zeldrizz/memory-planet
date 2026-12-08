@@ -26,7 +26,9 @@ func scheduleTx(ctx context.Context, tx pgx.Tx, r wire.Revision) error {
  dirty=app.owner_segments.dirty OR excluded.generation>app.owner_segments.generation OR excluded.desired_revision>app.owner_segments.revision,
  build_id=CASE WHEN excluded.generation>app.owner_segments.generation THEN NULL ELSE app.owner_segments.build_id END,
  build_revision=CASE WHEN excluded.generation>app.owner_segments.generation THEN 0 ELSE app.owner_segments.build_revision END,
- build_after=CASE WHEN excluded.generation>app.owner_segments.generation THEN NULL ELSE app.owner_segments.build_after END
+ build_after=CASE WHEN excluded.generation>app.owner_segments.generation THEN NULL ELSE app.owner_segments.build_after END,
+ lease_id=CASE WHEN excluded.generation>app.owner_segments.generation THEN NULL ELSE app.owner_segments.lease_id END,
+ lease_until=CASE WHEN excluded.generation>app.owner_segments.generation THEN NULL ELSE app.owner_segments.lease_until END
  WHERE NOT app.owner_segments.tombstoned AND excluded.generation>=app.owner_segments.generation`, r.OwnerID, r.Generation, r.Revision, r.Tombstoned)
 	return err
 }
@@ -58,45 +60,70 @@ func (s *Store) projectionBarrier(ctx context.Context, tx pgx.Tx) error {
 	}
 	return nil
 }
-func (s *Store) InventoryCursor(ctx context.Context) (string, error) {
-	var after string
+func (s *Store) InventoryCursor(ctx context.Context) (projector.InventoryLease, error) {
+	var lease projector.InventoryLease
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT coalesce(after_owner::text,'') FROM app.inventory_cursor WHERE singleton AND next_at<=now()`).
-			Scan(&after)
+		return tx.QueryRow(ctx, `UPDATE app.inventory_cursor
+  SET lease_id=gen_random_uuid(), lease_until=now()+interval '30 seconds'
+  WHERE singleton AND next_at<=now() AND (lease_until IS NULL OR lease_until<now())
+  RETURNING coalesce(after_owner::text,''), lease_id::text`).Scan(&lease.After, &lease.ID)
 	})
 	if fault.Code(err) == "resource_not_found" {
 		err = projector.ErrIdle
 	}
-	return after, err
+	return lease, err
 }
-func (s *Store) InventoryPage(ctx context.Context, after string, page wire.OwnersPage) error {
+
+func lockInventory(ctx context.Context, tx pgx.Tx, lease projector.InventoryLease) error {
+	var current string
+	err := tx.QueryRow(ctx, `SELECT coalesce(after_owner::text,'') FROM app.inventory_cursor
+  WHERE singleton AND lease_id=nullif($1,'')::uuid AND lease_until>now() FOR UPDATE`, lease.ID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && current != lease.After) {
+		return projector.ErrIdle
+	}
+	return err
+}
+
+func advanceInventory(ctx context.Context, tx pgx.Tx, lease projector.InventoryLease, next string) error {
+	if err := lockInventory(ctx, tx, lease); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE app.inventory_cursor SET after_owner=nullif($1,'')::uuid,
+  next_at=CASE WHEN $1='' THEN now()+interval '60 seconds' ELSE now() END,
+  lease_id=NULL, lease_until=NULL WHERE singleton`, next)
+	return err
+}
+
+func (s *Store) InventoryPage(ctx context.Context, lease projector.InventoryLease, page wire.OwnersPage) error {
+	if err := projector.ValidateInventory(lease.After, page, s.Epoch); err != nil {
+		return err
+	}
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		var current string
-		if err := tx.QueryRow(ctx, `SELECT coalesce(after_owner::text,'') FROM app.inventory_cursor WHERE singleton FOR UPDATE`).
-			Scan(&current); err != nil {
+		if err := lockInventory(ctx, tx, lease); err != nil {
 			return err
 		}
-		if current != after {
-			return nil
-		}
-		for _, r := range page.Items {
-			if err := scheduleTx(ctx, tx, r); err != nil {
+		for _, revision := range page.Items {
+			if err := scheduleTx(ctx, tx, revision); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE app.inventory_cursor SET after_owner=nullif($1,'')::uuid,
-   next_at=CASE WHEN $1='' THEN now()+interval '60 seconds' ELSE now() END WHERE singleton`, page.Next)
-		return err
+		return advanceInventory(ctx, tx, lease, page.Next)
 	})
 }
 func (s *Store) ClaimBuild(ctx context.Context) (projector.Build, error) {
 	var b projector.Build
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		ownerFilter := ""
+		var arguments []any
+		if s.TargetOwner != "" {
+			ownerFilter = " AND owner_id=$1::uuid"
+			arguments = []any{s.TargetOwner}
+		}
 		return tx.QueryRow(ctx, `WITH chosen AS (SELECT owner_id FROM app.owner_segments
    WHERE dirty AND NOT tombstoned AND retry_after<=now() AND (lease_until IS NULL OR lease_until<now())
-   ORDER BY retry_after,owner_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-   UPDATE app.owner_segments s SET build_id=coalesce(build_id,gen_random_uuid()),lease_id=gen_random_uuid(),lease_until=now()+interval '30 seconds'
-   FROM chosen c WHERE s.owner_id=c.owner_id RETURNING s.owner_id::text,s.generation,s.build_id::text,s.lease_id::text,s.build_revision,coalesce(s.build_after::text,''),coalesce(s.current_build::text,''),s.revision`).Scan(&b.OwnerID, &b.Generation, &b.ID, &b.LeaseID, &b.Revision, &b.After, &b.BaseID, &b.BaseRevision)
+    `+ownerFilter+` ORDER BY retry_after,owner_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+   UPDATE app.owner_segments s SET build_id=coalesce(build_id,gen_random_uuid()),lease_id=gen_random_uuid(),lease_until=now()+interval '30 seconds',retry_after=clock_timestamp()
+   FROM chosen c WHERE s.owner_id=c.owner_id RETURNING s.owner_id::text,s.generation,s.build_id::text,s.lease_id::text,s.build_revision,coalesce(s.build_after::text,''),coalesce(s.current_build::text,''),s.revision`, arguments...).Scan(&b.OwnerID, &b.Generation, &b.ID, &b.LeaseID, &b.Revision, &b.After, &b.BaseID, &b.BaseRevision)
 	})
 	if fault.Code(err) == "resource_not_found" {
 		err = projector.ErrIdle
@@ -164,16 +191,43 @@ func (s *Store) RetryBuild(ctx context.Context, b projector.Build, reset bool) e
 	})
 }
 
-// Old or abandoned builds cannot become visible; cleanup is bounded independently
-// from page processing and does not delay atomic publication of a complete build.
+// Each poll selects one retired build, then deletes at most 2048 indexed rows.
+// Publication and collection lock the same owner row, so a visible or in-flight
+// build is never removed even if a stale queue entry survives an operator replay.
+func collectBuild(ctx context.Context, tx pgx.Tx, owner, build string) error {
+	var protected bool
+	if err := tx.QueryRow(ctx, `SELECT NOT tombstoned AND coalesce($2::uuid=current_build OR $2::uuid=build_id,false)
+  FROM app.owner_segments WHERE owner_id=$1 FOR UPDATE`, owner, build).Scan(&protected); err != nil {
+		return err
+	}
+	if !protected {
+		if _, err := tx.Exec(ctx, `DELETE FROM app.candidate_points WHERE ctid IN (
+  SELECT ctid FROM app.candidate_points WHERE owner_id=$1 AND build_id=$2 LIMIT 2048)`, owner, build); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(ctx, `DELETE FROM app.projection_gc WHERE owner_id=$1 AND build_id=$2
+  AND ($3::boolean OR NOT EXISTS (SELECT FROM app.candidate_points WHERE owner_id=$1 AND build_id=$2))`, owner, build, protected)
+	if err != nil || result.RowsAffected() > 0 {
+		return err
+	}
+	// A large retired build yields after each chunk instead of monopolizing
+	// every following visit to its bucket.
+	_, err = tx.Exec(ctx, `UPDATE app.projection_gc SET queued_at=clock_timestamp() WHERE owner_id=$1 AND build_id=$2`, owner, build)
+	return err
+}
+
 func (s *Store) CollectOldPoints(ctx context.Context) error {
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(
-			ctx,
-			`WITH expired AS (SELECT p.ctid FROM app.candidate_points p JOIN app.owner_segments s USING(owner_id)
-   WHERE s.tombstoned OR (p.build_id IS DISTINCT FROM s.current_build AND p.build_id IS DISTINCT FROM s.build_id)
-   LIMIT 2048 FOR UPDATE OF p SKIP LOCKED) DELETE FROM app.candidate_points p USING expired e WHERE p.ctid=e.ctid`,
-		)
-		return err
+		var owner, build string
+		err := tx.QueryRow(ctx, `SELECT owner_id::text, build_id::text FROM app.projection_gc
+  ORDER BY queued_at, owner_id, build_id LIMIT 1`).Scan(&owner, &build)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return collectBuild(ctx, tx, owner, build)
 	})
 }

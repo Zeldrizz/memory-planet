@@ -32,7 +32,7 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 	if path == "" {
 		t.Skip("run tools/integration/shards.py for the isolated two-primary fixture")
 	}
-	if database != "routing_core" && database != "mp_discovery" && database != "mp_discovery_events" {
+	if database != "routing_core" && database != "mp_discovery" && database != "mp_discovery_events" && database != "mp_discovery_api" && database != "mp_discovery_jobs" {
 		t.Fatal("unknown fixture database")
 	}
 	raw, err := os.ReadFile(path)

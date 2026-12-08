@@ -22,7 +22,7 @@ import (
 	"memoryplanet/platform/testkit"
 )
 
-func routedProjectionFixture(t *testing.T, databaseName string) (testkit.SQLShardFixture, *shards.Router, []*postgres.Store, []*pgx.Conn) {
+func routedProjectionFixture(t *testing.T, databaseName string, options ...shards.Options) (testkit.SQLShardFixture, *shards.Router, []*postgres.Store, []*pgx.Conn) {
 	t.Helper()
 	fixture := testkit.SQLShards(t, databaseName)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -76,7 +76,11 @@ func routedProjectionFixture(t *testing.T, databaseName string) (testkit.SQLShar
 			t.Fatal("runtime policy failed", err)
 		}
 	}
-	router, err := shards.Open(ctx, catalog, directory, shards.DefaultOptions())
+	configuration := shards.DefaultOptions()
+	if len(options) > 0 {
+		configuration = options[0]
+	}
+	router, err := shards.Open(ctx, catalog, directory, configuration)
 	if err != nil {
 		t.Fatal(err)
 	}

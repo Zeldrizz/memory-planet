@@ -16,7 +16,7 @@ import (
 type RoutedCandidates struct{ router *shards.Router }
 
 func NewRoutedCandidates(router *shards.Router) (*RoutedCandidates, error) {
-	if router == nil || router.Catalog().Service() != "discovery" {
+	if router == nil || router.Catalog() == nil || router.Catalog().Service() != "discovery" {
 		return nil, errors.New("Discovery shard router required")
 	}
 	return &RoutedCandidates{router: router}, nil

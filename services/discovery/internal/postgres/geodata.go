@@ -165,11 +165,18 @@ func (s *Store) ImportCities(
 	return count, err
 }
 
-func (s *Store) SearchCities(ctx context.Context, query string) ([]geodata.Place, error) {
+func normalizedCityQuery(query string) (string, error) {
 	normalized := geodata.Normalize(query)
-	if !utf8.ValidString(query) || utf8.RuneCountInString(normalized) < 2 ||
-		utf8.RuneCountInString(normalized) > 200 {
-		return nil, fault.Invalid("q", "Use 2–200 characters.")
+	if !utf8.ValidString(query) || utf8.RuneCountInString(normalized) < 2 || utf8.RuneCountInString(normalized) > 200 {
+		return "", fault.Invalid("q", "Use 2–200 characters.")
+	}
+	return normalized, nil
+}
+
+func (s *Store) SearchCities(ctx context.Context, query string) ([]geodata.Place, error) {
+	normalized, err := normalizedCityQuery(query)
+	if err != nil {
+		return nil, err
 	}
 	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(normalized)
 	rows, err := s.Pool.Query(ctx, `

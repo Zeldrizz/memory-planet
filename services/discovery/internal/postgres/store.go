@@ -21,9 +21,10 @@ type Database interface {
 }
 
 type Store struct {
-	Pool  Database
-	Epoch string
-	Actor string
+	Pool        Database
+	Epoch       string
+	Actor       string
+	TargetOwner string
 }
 
 func (s *Store) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
