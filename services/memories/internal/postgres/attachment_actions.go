@@ -11,31 +11,46 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-func actionRow(ctx context.Context, db Database, id string) (wire.Action, error) {
+// A retained instruction may refer to an older generation, but its owner,
+// memory and upload IDs must still identify the same logical attachment.
+func attachmentActionRow(ctx context.Context, db Database, id, owner string, requireJournal bool) (wire.Action, error) {
 	var out wire.Action
 	var raw []byte
-	err := db.QueryRow(ctx, `SELECT a.id::text,a.kind,a.fence,coalesce(a.manifest_id::text,''),coalesce(a.next_generation,0),a.reason
-  FROM app.attachment_actions a LEFT JOIN app.privacy_intents p ON p.id=a.privacy_intent_id
-  WHERE a.id=$1 AND (a.privacy_intent_id IS NULL OR (p.state='DURABLE' AND p.envelope_hash=p.journal_reference))`, id).
-		Scan(&out.ID, &out.Kind, &raw, &out.ManifestID, &out.NextGeneration, &out.Reason)
+	var rowOwner, slotOwner, asset, memoryID, uploadID string
+	err := db.QueryRow(ctx, `SELECT a.id::text,a.owner_id::text,a.asset_id::text,a.kind,a.fence,
+        coalesce(a.manifest_id::text,''),coalesce(a.next_generation,0),a.reason,
+        s.owner_id::text,s.memory_id::text,coalesce(s.upload_session_id::text,'')
+        FROM app.attachment_actions a
+        JOIN app.attachment_slots s ON s.id=a.asset_id
+        LEFT JOIN app.privacy_intents p ON p.id=a.privacy_intent_id
+        WHERE a.id=$1 AND ($2='' OR a.owner_id=NULLIF($2,'')::uuid)
+            AND (NOT $3::boolean OR (a.privacy_intent_id IS NULL AND a.kind IN ('REPROCESS','CANCEL_UPLOAD'))
+                OR (p.owner_id=a.owner_id AND p.state='DURABLE'
+                    AND p.envelope_hash ~ '^[0-9a-f]{64}$' AND p.envelope_hash=p.journal_reference))`, id, owner, requireJournal).
+		Scan(&out.ID, &rowOwner, &asset, &out.Kind, &raw, &out.ManifestID, &out.NextGeneration, &out.Reason,
+			&slotOwner, &memoryID, &uploadID)
 	if err != nil {
-		return out, Translate(err)
+		return wire.Action{}, Translate(err)
 	}
-	err = json.Unmarshal(raw, &out.Fence)
-	return out, err
+	if decodeOwnerJSON(raw, &out.Fence) != nil || !out.Valid() || out.ID != id ||
+		out.Fence.AssetID != asset || out.Fence.OwnerID != rowOwner || rowOwner != slotOwner ||
+		owner != "" && rowOwner != owner || out.Fence.MemoryID != memoryID || out.Fence.UploadID != uploadID {
+		return wire.Action{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }
 
 // AttachmentAction is exposed only to the media workload. Pending journal
 // receipt means no irreversible deletion authorization can be obtained yet.
 func (s *Store) AttachmentAction(ctx context.Context, id string) (wire.Action, error) {
-	return actionRow(ctx, s.Pool, id)
+	return attachmentActionRow(ctx, s.Pool, id, "", true)
 }
 func (s *Store) AcknowledgeAttachmentAction(ctx context.Context, receipt wire.ActionReceipt) error {
-	if receipt.State != "ACCEPTED" && receipt.State != "COMPLETE" && receipt.State != "OBSOLETE" {
+	if !receipt.Valid() {
 		return fault.New("invalid_request")
 	}
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		action, err := actionRow(ctx, tx, receipt.ID)
+		action, err := attachmentActionRow(ctx, tx, receipt.ID, "", true)
 		if err != nil {
 			return err
 		}
@@ -75,14 +90,20 @@ func (s *Store) AcknowledgeAttachmentAction(ctx context.Context, receipt wire.Ac
 		}
 		if len(previous) > 0 {
 			var old wire.ActionReceipt
-			if err = json.Unmarshal(previous, &old); err != nil {
-				return err
+			if decodeOwnerJSON(previous, &old) != nil {
+				return fault.New("dependency_unavailable")
 			}
 			if old.ActionHash != receipt.ActionHash {
 				return fault.New("state_conflict")
 			}
-			if old.State == receipt.State || old.State != "ACCEPTED" {
+			if !old.Valid() || old.ID != receipt.ID {
+				return fault.New("dependency_unavailable")
+			}
+			if old.State == receipt.State || receipt.State == "ACCEPTED" {
 				return nil
+			}
+			if old.State != "ACCEPTED" {
+				return fault.New("state_conflict")
 			}
 		}
 		encoded, err := json.Marshal(receipt)

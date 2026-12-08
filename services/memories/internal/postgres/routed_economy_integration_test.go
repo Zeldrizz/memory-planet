@@ -93,7 +93,7 @@ func TestRoutedEconomy(t *testing.T) {
 
 	t.Run("temporary_physical_error_retries_one_admission_over_mTLS_without_SQL_roots", func(t *testing.T) {
 		a, result := admit(t, f.b, 0)
-		pools := candidateIndexPools(t, f.source.Nodes)
+		pools := routedObserverPools(t, f.source.Nodes)
 		var mu sync.Mutex
 		calls := 0
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -47,23 +47,7 @@ func Validate(action wire.Action, epoch string) error {
 	if f.RecoveryEpoch != epoch || f.AssetGeneration < 1 || f.MemoryGeneration < 1 || f.OwnerGeneration < 1 {
 		return fault.New("state_conflict")
 	}
-	if action.Reason != "" &&
-		(action.Kind != "CANCEL_UPLOAD" || (action.Reason != "EXPIRED" && action.Reason != "REJECTED")) {
-		return fault.New("invalid_request")
-	}
-	switch action.Kind {
-	case "CANCEL_UPLOAD", "DETACH":
-		if action.NextGeneration != 0 {
-			return fault.New("invalid_request")
-		}
-	case "REPROCESS":
-		if action.NextGeneration != f.AssetGeneration+1 {
-			return fault.New("invalid_request")
-		}
-	default:
-		return fault.New("invalid_request")
-	}
-	if action.ManifestID != "" && !upload.ValidID(action.ManifestID) {
+	if !action.Valid() {
 		return fault.New("invalid_request")
 	}
 	return nil
