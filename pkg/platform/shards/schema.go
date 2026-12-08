@@ -19,3 +19,10 @@ var GlobalSchema string
 const ShardSignature = "runtime.require_shard(requested_service text, requested_shard text, requested_epoch uuid)"
 
 const CurrentBucketsSignature = "runtime.current_buckets(requested_service text, requested_shard text, requested_epoch uuid, requested_buckets integer[], requested_generations bigint[])"
+
+// BatchSchema pins every owner bucket of a same-primary private read.
+//
+//go:embed batch.sql
+var BatchSchema string
+
+const RequireBucketsSignature = "runtime.require_buckets(requested_buckets integer[], requested_service text, requested_shard text, requested_generations bigint[], requested_epoch uuid)"
