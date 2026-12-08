@@ -134,28 +134,6 @@ func indexTLSFiles(workload string) identitytls.Files {
 	return identitytls.Files{Certificate: filepath.Join(folder, "cert.pem"), Key: filepath.Join(folder, "key.pem"), CA: filepath.Join(folder, "ca.pem")}
 }
 
-// HTTP handlers can outlive a canceled client request. Their administrative
-// observers use their own bounded pools, never the main test's pgx.Conn values.
-func candidateIndexPools(t *testing.T, nodes []testkit.SQLShardNode) []*pgxpool.Pool {
-	t.Helper()
-	pools := make([]*pgxpool.Pool, 0, len(nodes))
-	for _, node := range nodes {
-		configuration, err := pgxpool.ParseConfig(node.AdminDSN)
-		if err != nil {
-			t.Fatal(err)
-		}
-		configuration.MaxConns = 2
-		configuration.MinConns = 0
-		pool, err := pgxpool.NewWithConfig(t.Context(), configuration)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		pools = append(pools, pool)
-	}
-	return pools
-}
-
 func candidateHTTPClient(t *testing.T, workload string) *http.Client {
 	t.Helper()
 	transport, err := identitytls.Client(indexTLSFiles(workload), "discovery")
@@ -195,7 +173,7 @@ func TestRoutedMapIndex(t *testing.T) {
 	filter := memory.Filter{Owner: "friends", AuthorID: f.b}
 	directory := &socialDirectory{inner: commandAuthority(f), admins: f.admins, fail: f.a}
 	source := access.Service{Directory: directory, Relations: noCommandRelations{}}
-	index := &candidateIndexFixture{admins: candidateIndexPools(t, f.source.Nodes), owner: f.b}
+	index := &candidateIndexFixture{admins: routedObserverPools(t, f.source.Nodes), owner: f.b}
 	mutation, err := pgx.Connect(ctx, f.source.Nodes[1].AdminDSN)
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +409,7 @@ func TestMapIndexWithUnrelatedPausedPrimary(t *testing.T) {
 	owner := "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93"
 	inner := &commandDirectory{statuses: map[string]identity.AccountStatus{owner: {ID: owner, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true, Handle: "read_" + owner[:8], DisplayName: "Healthy owner", Avatar: "planet-sage"}}}
 	directory := &socialDirectory{inner: inner, admins: []*pgx.Conn{db}}
-	index := &candidateIndexFixture{admins: candidateIndexPools(t, fixture.Nodes[1:]), owner: owner}
+	index := &candidateIndexFixture{admins: routedObserverPools(t, fixture.Nodes[1:]), owner: owner}
 	server := candidateHTTPServer(t, index)
 	source := mapread.Service{Access: access.Service{Directory: directory, Relations: noCommandRelations{}}, Keys: memoryReadKeys(),
 		Index: mapread.HTTPIndex{RPC: servicehttp.RPC{HTTP: candidateHTTPClient(t, "memories"), Endpoint: server.URL}},

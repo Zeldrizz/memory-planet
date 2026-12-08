@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"memoryplanet/platform/shards"
+	"memoryplanet/platform/testkit"
 )
 
 // A cancelled pgx call returns before its discarded connection finishes
@@ -67,4 +69,26 @@ func waitRoutedCancellation(t *testing.T, router *shards.Router, admins []*pgx.C
 		case <-ticker.C:
 		}
 	}
+}
+
+// HTTP handlers can outlive a canceled client request. Their administrative
+// observers use their own bounded pools, never the main test's pgx.Conn values.
+func routedObserverPools(t *testing.T, nodes []testkit.SQLShardNode) []*pgxpool.Pool {
+	t.Helper()
+	pools := make([]*pgxpool.Pool, 0, len(nodes))
+	for _, node := range nodes {
+		configuration, err := pgxpool.ParseConfig(node.AdminDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		configuration.MaxConns = 2
+		configuration.MinConns = 0
+		pool, err := pgxpool.NewWithConfig(t.Context(), configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		pools = append(pools, pool)
+	}
+	return pools
 }

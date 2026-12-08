@@ -19,7 +19,7 @@ func (s *Store) CloseCancelledUpload(
 	action wire.Action,
 	keys securetoken.Keyring,
 ) (wire.Action, error) {
-	if action.Kind != "CANCEL_UPLOAD" || action.ManifestID != "" || action.NextGeneration != 0 ||
+	if !action.Valid() || action.Kind != "CANCEL_UPLOAD" || action.ManifestID != "" || action.NextGeneration != 0 ||
 		action.Fence.RecoveryEpoch != s.Epoch || (action.Reason != "" && action.Reason != "EXPIRED" && action.Reason != "REJECTED") {
 		return wire.Action{}, fault.New("invalid_request")
 	}
