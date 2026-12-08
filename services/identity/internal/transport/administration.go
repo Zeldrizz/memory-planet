@@ -13,8 +13,8 @@ import (
 
 type Administration interface {
 	AdmitAdmin(context.Context, wire.Command) (wire.Admission, error)
-	AdminAdmission(context.Context, string) (wire.Admission, error)
-	AdminReceipt(context.Context, wire.Receipt) error
+	AdminAdmissionFor(context.Context, string, string) (wire.Admission, error)
+	AdminReceiptFor(context.Context, string, wire.Receipt) error
 }
 
 func (s *Server) adminRoutes(mux *http.ServeMux) {
@@ -45,7 +45,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.Handle(
 		"GET /internal/v1/admin/commands/{id}",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
-			if _, err := uuid.Parse(r.PathValue("id")); err != nil {
+			if id, err := uuid.Parse(r.PathValue("id")); err != nil || id == uuid.Nil || id.String() != r.PathValue("id") {
 				return fault.New("invalid_request")
 			}
 			caller, err := identitytls.Identity(r.TLS)
@@ -62,12 +62,17 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 					return fault.New("operation_not_allowed")
 				}
 				actor = session.User.ID
+			} else {
+				actor, err = adminActor(r)
+				if err != nil {
+					return err
+				}
 			}
-			admission, err := s.Administration.AdminAdmission(r.Context(), r.PathValue("id"))
+			admission, err := s.Administration.AdminAdmissionFor(r.Context(), actor, r.PathValue("id"))
 			if err != nil {
 				return err
 			}
-			if caller == "web-bff" && admission.Command.ActorID != actor {
+			if admission.Command.ActorID != actor {
 				return fault.New("resource_not_found")
 			}
 			if caller == "media" && admission.Command.Action != "quota.override" &&
@@ -80,19 +85,38 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.Handle(
 		"PUT /internal/v1/admin/commands/{id}/receipt",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
+			actor, err := adminActor(r)
+			if err != nil {
+				return err
+			}
 			var input wire.Receipt
 			if err := decode(w, r, &input); err != nil {
 				return err
 			}
 			id, err := uuid.Parse(input.CommandID)
-			if err != nil || id == uuid.Nil || input.CommandID != r.PathValue("id") {
+			if err != nil || id == uuid.Nil || id.String() != input.CommandID ||
+				input.CommandID != r.PathValue("id") || len(input.BindingHash) != 32 {
 				return fault.New("invalid_request")
 			}
-			if err := s.Administration.AdminReceipt(r.Context(), input); err != nil {
+			if err := s.Administration.AdminReceiptFor(r.Context(), actor, input); err != nil {
 				return err
 			}
 			w.WriteHeader(204)
 			return nil
 		}), "media"),
 	)
+}
+
+// A trusted workload must supply exactly one canonical author. This hint never
+// grants authority: the repository checks it against the immutable admission.
+func adminActor(r *http.Request) (string, error) {
+	values := r.URL.Query()["actor"]
+	if len(values) != 1 {
+		return "", fault.New("invalid_request")
+	}
+	id, err := uuid.Parse(values[0])
+	if err != nil || id == uuid.Nil || id.String() != values[0] {
+		return "", fault.New("invalid_request")
+	}
+	return id.String(), nil
 }

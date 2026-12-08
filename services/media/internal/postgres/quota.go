@@ -25,9 +25,15 @@ func (s *Store) ApplyQuota(
 ) (wire.Receipt, error) {
 	out := wire.Receipt{CommandID: in.ID, BindingHash: in.BindingHash}
 	command := in.Command
+	actor, actorErr := uuid.Parse(command.ActorID)
+	id, idErr := uuid.Parse(in.ID)
+	if actorErr != nil || actor == uuid.Nil || actor.String() != command.ActorID ||
+		idErr != nil || id == uuid.Nil || id.String() != in.ID {
+		return wire.Receipt{}, fault.New("invalid_request")
+	}
 	if command.ExpectedVersion < 1 || command.Change.LimitBytes < 0 || command.Change.LimitBytes > 1<<50 ||
 		len(in.BindingHash) != 32 {
-		return out, fault.New("invalid_request")
+		return wire.Receipt{}, fault.New("invalid_request")
 	}
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		// All quota/provisioning commands take policy before account locks.
@@ -37,11 +43,20 @@ func (s *Store) ApplyQuota(
 			return err
 		}
 		var hash, receipt []byte
-		err := tx.QueryRow(ctx, `SELECT binding_hash,receipt FROM app.quota_commands WHERE id=$1 AND recovery_epoch=$2`, in.ID, s.Epoch).
-			Scan(&hash, &receipt)
+		var storedActor *string
+		err := tx.QueryRow(ctx, `SELECT binding_hash,receipt,actor_id::text FROM app.quota_commands
+            WHERE id=$1 AND recovery_epoch=$2 FOR UPDATE`, in.ID, s.Epoch).
+			Scan(&hash, &receipt, &storedActor)
 		if err == nil {
-			if !bytes.Equal(hash, in.BindingHash) {
+			if !bytes.Equal(hash, in.BindingHash) || storedActor != nil && *storedActor != command.ActorID {
 				return fault.New("idempotency_conflict")
+			}
+			if storedActor == nil {
+				// The caller loaded this admission from Identity, and its hash
+				// binds the author. Resolve historical placement only on proof.
+				if _, err := tx.Exec(ctx, `UPDATE app.quota_commands SET actor_id=$2 WHERE id=$1`, in.ID, command.ActorID); err != nil {
+					return err
+				}
 			}
 			return json.Unmarshal(receipt, &out)
 		}
@@ -125,11 +140,12 @@ func (s *Store) ApplyQuota(
 		}
 		if _, err = tx.Exec(
 			ctx,
-			`INSERT INTO app.quota_commands(id,binding_hash,receipt,recovery_epoch) VALUES($1,$2,$3,$4)`,
+			`INSERT INTO app.quota_commands(id,binding_hash,receipt,recovery_epoch,actor_id) VALUES($1,$2,$3,$4,$5)`,
 			in.ID,
 			in.BindingHash,
 			raw,
 			s.Epoch,
+			command.ActorID,
 		); err != nil {
 			return err
 		}
@@ -161,20 +177,41 @@ func (s *Store) ApplyQuota(
 			},
 		)
 	})
-	return out, err
+	if err != nil {
+		return wire.Receipt{}, err
+	}
+	return out, nil
 }
-func (s *Store) QuotaReceipt(ctx context.Context, id string) (wire.Receipt, error) {
+
+// QuotaDelivery loads the result and its Identity placement in one snapshot.
+// Missing historical authors remain pending until an authenticated replay or
+// a verified migration can resolve them; there is no all-shard lookup fallback.
+func (s *Store) QuotaDelivery(ctx context.Context, id string) (wire.CommandReference, wire.Receipt, error) {
+	var ref wire.CommandReference
 	var out wire.Receipt
-	var raw []byte
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT receipt FROM app.quota_commands WHERE id=$1 AND recovery_epoch=$2`, id, s.Epoch).
-			Scan(&raw)
+		var actor *string
+		var raw []byte
+		if err := tx.QueryRow(ctx, `SELECT actor_id::text,binding_hash,receipt FROM app.quota_commands
+            WHERE id=$1 AND recovery_epoch=$2`, id, s.Epoch).Scan(&actor, &ref.BindingHash, &raw); err != nil {
+			return err
+		}
+		if actor == nil {
+			return fault.New("state_conflict")
+		}
+		ref.ActorID, ref.ID = *actor, id
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return err
+		}
+		if out.CommandID != ref.ID || !bytes.Equal(out.BindingHash, ref.BindingHash) {
+			return fault.New("state_conflict")
+		}
+		return nil
 	})
 	if err != nil {
-		return out, err
+		return wire.CommandReference{}, wire.Receipt{}, err
 	}
-	err = json.Unmarshal(raw, &out)
-	return out, err
+	return ref, out, nil
 }
 func (s *Store) Quotas(ctx context.Context, ids []string) ([]wire.Quota, error) {
 	out := []wire.Quota{}

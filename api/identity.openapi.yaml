@@ -1360,8 +1360,125 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SessionCheck'
+  /internal/v1/admin/commands:
+    post:
+      operationId: admitAdministrativeCommand
+      summary: Принять административную команду
+      description: >-
+        Вызов доступен только BFF по mTLS с сеансом администратора.
+        Автор, ID сеанса и версия авторизации берутся из проверенного сеанса;
+        одноимённые поля тела не дают полномочий. Права проверяются под блокировкой
+        автора до записи команды и фонового задания. Результат хранится у автора.
+      security:
+      - Workload: []
+        SessionAuthorization: []
+      x-scenarios: [SUPPORT]
+      x-idempotency: actor-route-key-request-hash
+      x-retry-policy: >-
+        После 503, 504 или потери ответа допустим повтор той же команды с теми же
+        ключом и хешем в пределах дедлайна. Права проверяются и при повторе.
+        Не повторяются ошибки валидации, конфликт тела или версии и отказ в доступе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCommandInput'
+      responses:
+        '200':
+          description: Неизменяемое описание принятой команды и её текущее состояние.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAdmission'
+        default:
+          $ref: '#/components/responses/Problem'
+  /internal/v1/admin/commands/{id}:
+    get:
+      operationId: readAdministrativeCommand
+      summary: Прочитать принятую административную команду
+      description: >-
+        BFF читает собственную команду от имени действующего администратора:
+        автор определяется по сеансу, параметр actor не меняет его.
+        Media может читать только команды квот и передаёт автора в actor.
+        Identity выбирает шард по автору и сравнивает его с сохранённой командой.
+        Для Media это проверка размещения принятой команды, а не повторное
+        согласование прав: смена роли или завершение сеанса автора не теряет
+        уже принятую работу. Поиск по всем шардам не выполняется.
+      security:
+      - Workload: []
+        SessionAuthorization: []
+      - Workload: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+        description: Канонический UUID команды в нижнем регистре, не нулевой.
+      - name: actor
+        in: query
+        schema: {type: string, format: uuid}
+        description: >-
+          Обязателен для Media: ровно одно значение, канонический ненулевой UUID
+          автора из CommandReference. Для BFF автор берётся из сеанса.
+      x-scenarios: [SUPPORT]
+      x-idempotency: safe-read
+      x-retry-policy: >-
+        503, 504 или обрыв допускают повтор в пределах дедлайна. Ошибки 400, 403
+        и 404 не обходятся подбором автора или обращением к другим шардам.
+      responses:
+        '200':
+          description: Команда с совпавшим автором; для Media только изменение квоты.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAdmission'
+        default:
+          $ref: '#/components/responses/Problem'
+  /internal/v1/admin/commands/{id}/receipt:
+    put:
+      operationId: acknowledgeQuotaCommand
+      summary: Подтвердить результат изменения квоты
+      description: >-
+        Только Media по mTLS. Автор задаёт шард Identity и должен совпасть
+        с автором сохранённой команды. Хеш связывает подтверждение с неизменяемым
+        описанием команды. Повтор того же результата безопасен; другой результат
+        не заменяет уже сохранённое подтверждение. Сеанс автора не требуется.
+      security:
+      - Workload: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: actor
+        in: query
+        required: true
+        schema: {type: string, format: uuid}
+        description: Ровно один канонический ненулевой UUID автора принятой команды.
+      x-scenarios: [SUPPORT]
+      x-idempotency: command-id-binding-hash-receipt-hash
+      x-retry-policy: >-
+        После 503, 504 или потери ответа повторяется точно то же подтверждение
+        с тем же автором. Конфликт хеша или результата не повторяется автоматически.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminReceipt'
+      responses:
+        '204':
+          description: Результат подтверждён; повтор не создаёт вторую запись аудита.
+        default:
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
+    SessionAuthorization:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Внутренний заголовок BFF: Session <непрозрачный токен сеанса>.'
     SessionCookie:
       type: apiKey
       in: cookie
@@ -1388,6 +1505,95 @@ components:
         Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
         хранится и после обычного срока 24 часа.
   schemas:
+    AdminCommandInput:
+      type: object
+      additionalProperties: false
+      required: [route_scope, idempotency_key, request_hash, action, target_id, expected_version, change]
+      properties:
+        actor_id:
+          type: string
+          description: При приёме заменяется ID автора из сеанса.
+        session_id:
+          type: string
+          description: При приёме заменяется ID проверенного сеанса.
+        auth_version:
+          type: integer
+          minimum: 0
+          description: При приёме заменяется текущей версией авторизации.
+        route_scope: {type: string, minLength: 1}
+        idempotency_key: {type: string, minLength: 1, maxLength: 128}
+        request_hash:
+          type: string
+          contentEncoding: base64
+          minLength: 44
+          maxLength: 44
+          description: SHA-256 исходного запроса, 32 байта в стандартном Base64.
+        action:
+          enum: [quota.default, quota.override, account.block, account.revoke_sessions]
+        target_id:
+          type: string
+          description: Канонический UUID аккаунта; пустая строка только для quota.default.
+        expected_version: {type: integer, minimum: 1}
+        change:
+          type: object
+          additionalProperties: false
+          required: [reason]
+          properties:
+            reason:
+              type: string
+              minLength: 1
+              maxLength: 200
+              description: Непустая причина без управляющих символов.
+            blocked: {type: boolean}
+            use_default: {type: boolean}
+            limit_bytes: {type: integer, minimum: 0, maximum: 1125899906842624}
+            apply_to_all: {type: boolean}
+    AdminCommand:
+      allOf:
+      - $ref: '#/components/schemas/AdminCommandInput'
+      - type: object
+        required: [actor_id, session_id, auth_version]
+        properties:
+          actor_id: {type: string, format: uuid}
+          session_id: {type: string, format: uuid}
+          auth_version: {type: integer, minimum: 1}
+    AdminAdmission:
+      type: object
+      additionalProperties: false
+      required: [id, binding_hash, state, command]
+      properties:
+        id:
+          type: string
+          description: UUID команды; пустая строка допустима для сохранённого результата прежнего протокола без admission_id.
+        binding_hash: {type: string, contentEncoding: base64, minLength: 44, maxLength: 44}
+        state: {enum: [ACCEPTED, SUCCEEDED, FAILED]}
+        command:
+          $ref: '#/components/schemas/AdminCommand'
+        result:
+          type: object
+          description: При успехе ID изменённого ресурса, при отказе код ошибки; отсутствует до завершения.
+    AdminCommandReference:
+      type: object
+      additionalProperties: false
+      required: [actor_id, command_id, binding_hash]
+      properties:
+        actor_id:
+          type: string
+          format: uuid
+          description: Автор, у которого хранится команда Identity; не владелец квоты Media.
+        command_id: {type: string, format: uuid}
+        binding_hash: {type: string, contentEncoding: base64, minLength: 44, maxLength: 44}
+    AdminReceipt:
+      type: object
+      additionalProperties: false
+      required: [command_id, binding_hash]
+      properties:
+        command_id: {type: string, format: uuid}
+        binding_hash: {type: string, contentEncoding: base64, minLength: 44, maxLength: 44}
+        error_code: {enum: [version_conflict, resource_not_found, state_conflict]}
+        previous_limit_bytes: {type: integer, minimum: 0, maximum: 1125899906842624}
+        limit_bytes: {type: integer, minimum: 0, maximum: 1125899906842624}
+      description: При успехе обязательны оба размера; при отказе указывается error_code.
     Problem:
       type: object
       properties:

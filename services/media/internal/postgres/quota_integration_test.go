@@ -52,6 +52,18 @@ func TestQuotaAdmissionReceiptAndPolicyInheritance(t *testing.T) {
 			t.Fatal("quota receipt", receipt, err)
 		}
 	}
+	reference, receipt, err := store.QuotaDelivery(ctx, command.ID)
+	if err != nil || reference.ActorID != command.Command.ActorID || reference.ID != command.ID || receipt.CommandID != command.ID {
+		t.Fatal("result lost its Identity placement", err)
+	}
+	forged := command
+	forged.Command.ActorID = uuid.NewString()
+	if out, err := store.ApplyQuota(ctx, forged, &a); fault.Code(err) != "idempotency_conflict" || out.CommandID != "" {
+		t.Fatal("replay reassigned admission author", err)
+	}
+	if _, err := store.Pool.Exec(ctx, `UPDATE app.quota_commands SET actor_id=$2 WHERE id=$1`, command.ID, uuid.NewString()); err == nil {
+		t.Fatal("runtime reassigned immutable command author")
+	}
 	changed := command
 	changed.BindingHash = make([]byte, 32)
 	if _, err := store.ApplyQuota(ctx, changed, &a); fault.Code(err) != "idempotency_conflict" {

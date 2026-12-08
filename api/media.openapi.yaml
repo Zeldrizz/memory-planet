@@ -1168,6 +1168,39 @@ paths:
         '504':
           $ref: '#/components/responses/Problem'
       summary: Получить подтверждённое описание готового файла
+  /internal/v1/admin/quota-commands:
+    post:
+      operationId: applyAdmittedQuotaCommand
+      summary: Выполнить принятое изменение квоты
+      description: >-
+        BFF или Identity по mTLS передаёт ссылку на принятую команду.
+        Media запрашивает описание команды у Identity с actor и сверяет автора,
+        ID и хеш. Значения новой квоты из тела этого запроса не принимаются.
+        Результат и автор сохраняются вместе с изменением квоты и заданием
+        доставки подтверждения. Повтор возвращает прежний результат.
+      security:
+      - Workload: []
+      x-scenarios: [SUPPORT]
+      x-idempotency: command-id-binding-hash
+      x-retry-policy: >-
+        После 503, 504 или обрыва допустим повтор той же ссылки в пределах дедлайна.
+        Конфликт хеша или автора не повторяется автоматически. Сохранённый отказ
+        возвращается как тот же результат, а не применяется заново.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: 'identity.openapi.yaml#/components/schemas/AdminCommandReference'
+      responses:
+        '200':
+          description: Сохранённое подтверждение успеха или отказа изменения квоты.
+          content:
+            application/json:
+              schema:
+                $ref: 'identity.openapi.yaml#/components/schemas/AdminReceipt'
+        default:
+          $ref: '#/components/responses/Problem'
   /internal/v1/admin/quota-snapshots:
     post:
       operationId: readAdminQuotas

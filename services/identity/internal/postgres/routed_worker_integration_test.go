@@ -4,10 +4,14 @@ package postgres_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"log/slog"
+	adminwire "memoryplanet/contracts/administration"
 	"mime/quotedprintable"
 	"net"
 	"net/http"
@@ -16,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +30,7 @@ import (
 	"memoryplanet/identity/internal/postgres"
 	"memoryplanet/identity/internal/worker"
 	"memoryplanet/platform/identitytls"
+	"memoryplanet/platform/servicehttp"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
@@ -34,12 +40,33 @@ func fixtureTLS(role string) identitytls.Files {
 	return identitytls.Files{Certificate: filepath.Join(directory, "cert.pem"), Key: filepath.Join(directory, "key.pem"), CA: filepath.Join(directory, "ca.pem")}
 }
 
-func workerPeer(t *testing.T, role string) string {
+func workerPeer(t *testing.T, role string, quotas chan<- adminwire.CommandReference) string {
 	t.Helper()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller, err := identitytls.Identity(r.TLS)
 		if err != nil || caller != "identity" {
 			w.WriteHeader(403)
+			return
+		}
+		if role == "media" && r.Method == "POST" && r.URL.Path == "/internal/v1/admin/quota-commands" {
+			var ref adminwire.CommandReference
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&ref); err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			actor, actorErr := uuid.Parse(ref.ActorID)
+			command, commandErr := uuid.Parse(ref.ID)
+			if actorErr != nil || actor == uuid.Nil || actor.String() != ref.ActorID ||
+				commandErr != nil || command == uuid.Nil || command.String() != ref.ID || len(ref.BindingHash) != 32 {
+				w.WriteHeader(400)
+				return
+			}
+			select {
+			case quotas <- ref:
+			default:
+			}
+			previous, current := int64(1<<30), int64(2<<30)
+			_ = servicehttp.JSON(w, 200, adminwire.Receipt{CommandID: ref.ID, BindingHash: ref.BindingHash, PreviousLimitBytes: &previous, LimitBytes: &current})
 			return
 		}
 		if (role == "memories" || role == "media") && r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/provision") {
@@ -128,9 +155,18 @@ func smtpFixture(t *testing.T) (string, <-chan string) {
 }
 
 func TestIdentityRoutedWorkerRuntime(t *testing.T) {
-	f := registrationDatabaseFor(t, "mp_identity_worker")
+	f := registrationDatabaseWithPoolSize(t, "mp_identity_worker", shards.DefaultOptions().MaxConnsPerShard)
+	windows, err := f.catalog.Windows(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One scheduling cycle can visit every window with a 200 ms lead
+	// deadline and a 200 ms error delay. This is a functional test wait,
+	// not an HTTP latency/SLO assertion or a change to worker timeouts.
+	scanBudget := time.Duration(len(windows)) * 400 * time.Millisecond
+	quotaReferences := make(chan adminwire.CommandReference, 1)
 	for role, variable := range map[string]string{"memories": "MP_MEMORIES_URL", "media": "MP_MEDIA_URL", "archives": "MP_ARCHIVES_URL", "discovery": "MP_DISCOVERY_URL", "privacy-journal": "MP_JOURNAL_URL"} {
-		t.Setenv(variable, workerPeer(t, role))
+		t.Setenv(variable, workerPeer(t, role, quotaReferences))
 	}
 	address, messages := smtpFixture(t)
 	t.Setenv("MP_SMTP_ADDR", address)
@@ -144,8 +180,9 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	ctx, cancel := context.WithCancel(f.ctx)
 	finished := make(chan struct{})
 	var runtimeErr error
+	var workerLog workerLogBuffer
 	go func() {
-		runtimeErr = worker.RunRouted(ctx, cfg, f.repo, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		runtimeErr = worker.RunRouted(ctx, cfg, f.repo, slog.New(slog.NewJSONHandler(&workerLog, &slog.HandlerOptions{Level: slog.LevelWarn})))
 		close(finished)
 	}()
 	t.Cleanup(func() {
@@ -159,10 +196,10 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			t.Error("worker runtime did not stop")
 		}
 	})
-	// API and worker run in different pods with independent bounded pools.
-	// Keep both pools at one connection per shard instead of hiding contention
-	// by increasing the test pool or retrying failed user requests.
-	_, apiRouter := identityRouter(t, testkit.SQLShards(t, "mp_identity_worker"))
+	// API and worker have separate pools with the production default. Dedicated
+	// routing/outbox tests retain a one-connection limit for transaction reuse,
+	// admission overflow and publication-without-an-open-SQL-transaction checks.
+	_, apiRouter := identityRouterWithPoolSize(t, testkit.SQLShards(t, "mp_identity_worker"), shards.DefaultOptions().MaxConnsPerShard)
 	apiRepo, err := postgres.NewRoutedRepository(apiRouter, routingKeys())
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +218,7 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	case <-finished:
 		t.Fatal("worker stopped before mail delivery", runtimeErr)
 	case <-time.After(35 * time.Second):
-		t.Fatal("asynchronous registration/provisioning/mail timed out")
+		t.Fatalf("asynchronous registration/provisioning/mail timed out; router: %s; classified warnings: %s", workerRouterState(f.router), workerLog.Snapshot())
 	}
 	mail, err := email.ReadMessage(strings.NewReader(raw))
 	if err != nil {
@@ -209,13 +246,40 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	}
 	bucket, _ := shards.OwnerBucket(session.User.ID)
 	admin := f.admins[f.node(bucket)]
-	deadline := time.Now().Add(10 * time.Second)
+	if _, err := admin.Exec(f.ctx, `INSERT INTO app.account_administrators(user_id,principal) VALUES($1,'fixture')`, session.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	quota := quotaCommand(session.User.ID, session.ID, "")
+	quota.Action = "quota.default"
+	quota.RouteScope = "PUT /api/v1/admin/storage-policy"
+	quota.AuthVersion = session.User.AuthVersion
+	admission, err := f.locals[f.node(bucket)].AdmitAdmin(f.ctx, quota)
+	if err != nil {
+		t.Fatal("could not admit quota job", err)
+	}
+	select {
+	case ref := <-quotaReferences:
+		if ref.ActorID != session.User.ID || ref.ID != admission.ID || !bytes.Equal(ref.BindingHash, admission.BindingHash) {
+			t.Fatal("worker lost immutable quota placement")
+		}
+	case <-finished:
+		t.Fatal("worker stopped before quota delivery", runtimeErr)
+	case <-time.After(scanBudget + 4*time.Second):
+		var state []byte
+		_ = admin.QueryRow(f.ctx, `SELECT jsonb_build_object('state',state,'attempts',attempt_count,'error',last_error_code,'ready',available_at<=clock_timestamp(),'owner_bucket',owner_bucket)
+ FROM app.jobs WHERE owner_id=$1 AND aggregate_id=$2 AND kind='ADMIN_QUOTA'`, session.User.ID, admission.ID).Scan(&state)
+		t.Fatalf("quota job never reached mTLS peer: %s; router: %s; classified warnings: %s", state, workerRouterState(f.router), workerLog.Snapshot())
+	}
+	deadline := time.Now().Add(scanBudget + 5*time.Second)
 	for {
 		var ready bool
 		err := admin.QueryRow(f.ctx, `SELECT
    EXISTS(SELECT 1 FROM app.users WHERE id=$1 AND provisioned_at IS NOT NULL AND state='ACTIVE')
    AND EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND kind='MAIL' AND state='SUCCEEDED' AND sensitive_payload_encrypted IS NULL)
-   AND (SELECT count(*)>=2 AND bool_and(dispatched_at IS NOT NULL) FROM runtime.outbox WHERE owner_id=$1)`, session.User.ID).Scan(&ready)
+   AND EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND kind='ADMIN_QUOTA' AND aggregate_id=$2 AND state='SUCCEEDED')
+   AND EXISTS(SELECT 1 FROM app.admin_commands WHERE actor_id=$1 AND id=$2 AND state='SUCCEEDED')
+   AND (SELECT count(*)=1 FROM app.account_admin_audit WHERE actor_id=$1 AND action='quota.default')
+   AND (SELECT count(*)>=2 AND bool_and(dispatched_at IS NOT NULL) FROM runtime.outbox WHERE owner_id=$1)`, session.User.ID, admission.ID).Scan(&ready)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +287,15 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("worker receipts or broker acknowledgements not persisted")
+			var state []byte
+			_ = admin.QueryRow(f.ctx, `SELECT jsonb_build_object(
+ 'mail_done',EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND kind='MAIL' AND state='SUCCEEDED'),
+ 'quota_state',(SELECT state FROM app.jobs WHERE owner_id=$1 AND kind='ADMIN_QUOTA' AND aggregate_id=$2),
+ 'quota_error',(SELECT last_error_code FROM app.jobs WHERE owner_id=$1 AND kind='ADMIN_QUOTA' AND aggregate_id=$2),
+ 'admission_state',(SELECT state FROM app.admin_commands WHERE actor_id=$1 AND id=$2),
+ 'audit_actions',(SELECT jsonb_agg(action) FROM app.account_admin_audit WHERE actor_id=$1),
+ 'pending_events',(SELECT jsonb_agg(jsonb_build_object('type',convert_from(envelope,'UTF8')::jsonb->>'type','attempts',attempts,'lease_live',lease_until>clock_timestamp(),'available',available_at<=clock_timestamp())) FROM runtime.outbox WHERE owner_id=$1 AND dispatched_at IS NULL))`, session.User.ID, admission.ID).Scan(&state)
+			t.Fatalf("worker receipts or broker acknowledgements not persisted: %s; router: %s; classified warnings: %s", state, workerRouterState(f.router), workerLog.Snapshot())
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):
@@ -231,5 +303,52 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			t.Fatal("worker exited", runtimeErr)
 		}
 	}
-	t.Logf("Actual routed worker completed durable registration, mTLS provisioning callbacks, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
+	t.Logf("Actual routed worker completed durable registration, mTLS provisioning/quota callbacks with durable author-bound receipts, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
+}
+
+// slog serializes writers, but the timeout diagnostic also reads concurrently.
+type workerLogBuffer struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (b *workerLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(p)
+}
+func (b *workerLogBuffer) Snapshot() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.String()
+}
+
+func workerRouterState(router *shards.Router) string {
+	registry := prometheus.NewRegistry()
+	if err := registry.Register(router); err != nil {
+		return "metrics unavailable"
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		return "metrics unavailable"
+	}
+	state := map[string]float64{}
+	for _, family := range families {
+		if family.GetType().String() != "COUNTER" && family.GetType().String() != "GAUGE" {
+			continue
+		}
+		for _, metric := range family.Metric {
+			key := family.GetName()
+			for _, label := range metric.Label {
+				key += "/" + label.GetName() + "=" + label.GetValue()
+			}
+			if metric.Counter != nil {
+				state[key] = metric.Counter.GetValue()
+			} else if metric.Gauge != nil {
+				state[key] = metric.Gauge.GetValue()
+			}
+		}
+	}
+	raw, _ := json.Marshal(state)
+	return string(raw)
 }

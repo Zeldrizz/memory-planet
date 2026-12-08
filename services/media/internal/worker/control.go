@@ -70,14 +70,14 @@ func Control(
 	handlers["UPLOAD_CANCEL"] = func(ctx context.Context, job jobs.Job) error { return cancellations.Once(ctx, job.AggregateID) }
 	handlers["ASSET_RESULT"] = results.Send
 	handlers["QUOTA_RECEIPT"] = func(ctx context.Context, job jobs.Job) error {
-		receipt, err := store.QuotaReceipt(ctx, job.AggregateID)
+		reference, receipt, err := store.QuotaDelivery(ctx, job.AggregateID)
 		if err != nil {
 			return err
 		}
 		return identity.Call(
 			ctx,
 			"PUT",
-			"/internal/v1/admin/commands/"+receipt.CommandID+"/receipt",
+			"/internal/v1/admin/commands/"+receipt.CommandID+"/receipt?actor="+reference.ActorID,
 			"",
 			receipt,
 			nil,

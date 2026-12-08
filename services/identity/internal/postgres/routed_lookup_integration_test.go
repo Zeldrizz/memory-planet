@@ -49,6 +49,11 @@ func (r routedSessionRepository) FindSession(ctx context.Context, key identity.T
 
 func identityRouter(t *testing.T, fixture testkit.SQLShardFixture) (*shards.Catalog, *shards.Router) {
 	t.Helper()
+	return identityRouterWithPoolSize(t, fixture, 1)
+}
+
+func identityRouterWithPoolSize(t *testing.T, fixture testkit.SQLShardFixture, connections int32) (*shards.Catalog, *shards.Router) {
+	t.Helper()
 	spec := shards.Spec{Format: 1, MapVersion: 1, Service: "identity", RecoveryEpoch: fixture.Epoch,
 		Shards:     []shards.Endpoint{{ID: "shard-a", DSNFile: "a.dsn"}, {ID: "shard-b", DSNFile: "b.dsn"}},
 		Placements: []shards.Placement{{First: 0, Last: 2047, ShardID: "shard-a", Generation: 1}, {First: 2048, Last: 4095, ShardID: "shard-b", Generation: 1}}}
@@ -63,7 +68,7 @@ func identityRouter(t *testing.T, fixture testkit.SQLShardFixture) (*shards.Cata
 		}
 	}
 	options := shards.DefaultOptions()
-	options.MaxConnsPerShard = 1
+	options.MaxConnsPerShard = connections
 	router, err := shards.Open(t.Context(), catalog, directory, options)
 	if err != nil {
 		t.Fatal(err)
