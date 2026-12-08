@@ -8,7 +8,6 @@ import (
 	"errors"
 	"slices"
 	"sync/atomic"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,12 +20,8 @@ import (
 )
 
 type RoutedCommands struct {
-	router  *shards.Router
-	reads   *RoutedReads
-	access  access.Service
-	keys    security.Keyring
-	windows []shards.BucketWindow
-	cursor  atomic.Uint64
+	*commandRuntime
+	cursor atomic.Uint64
 }
 
 type ownerCommandWorkflow struct {
@@ -38,29 +33,11 @@ type ownerCommandWorkflow struct {
 }
 
 func NewRoutedCommands(router *shards.Router, source access.Service, keys security.Keyring) (*RoutedCommands, error) {
-	reads, err := NewRoutedReads(router)
+	runtime, err := newCommandRuntime(router, source, keys)
 	if err != nil {
 		return nil, err
 	}
-	if source.Directory == nil {
-		return nil, errors.New("fresh Identity authority required")
-	}
-	if _, err = keys.Key(keys.Current); err != nil {
-		return nil, err
-	}
-	windows, err := router.Catalog().Windows(64)
-	if err != nil {
-		return nil, err
-	}
-	return &RoutedCommands{router: router, reads: reads, access: source, keys: keys, windows: windows}, nil
-}
-
-func (r *RoutedCommands) owner(ctx context.Context, owner string, fn func(context.Context, *Store) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return routedError(r.router.WithOwner(ctx, owner, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
-		return fn(ctx, &Store{Pool: tx, Epoch: r.router.Catalog().Epoch()})
-	}))
+	return &RoutedCommands{commandRuntime: runtime}, nil
 }
 
 func ownerBinding(w ownerCommandWorkflow) [32]byte {

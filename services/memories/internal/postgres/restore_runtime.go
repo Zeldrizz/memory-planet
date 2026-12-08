@@ -24,6 +24,8 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
 	var unreconciled bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands)
         OR EXISTS(SELECT 1 FROM app.owner_command_receipts)
+        OR EXISTS(SELECT 1 FROM app.relationship_commands)
+        OR EXISTS(SELECT 1 FROM app.relationship_attempts)
         OR EXISTS(SELECT 1 FROM runtime.prepared_receipts)
         OR EXISTS(SELECT 1 FROM runtime.prepared_gates)
         OR EXISTS(SELECT 1 FROM pg_prepared_xacts WHERE database=current_database())`).Scan(&unreconciled); err != nil {

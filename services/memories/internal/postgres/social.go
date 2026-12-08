@@ -111,39 +111,12 @@ func (s *Store) FriendRequest(ctx context.Context, c memory.Command, target stri
 	}
 	c.LockUsers = []string{target}
 	return s.command(ctx, c, func(tx pgx.Tx) (memory.Mutation, error) {
-		if e := unblocked(ctx, tx, c.Actor, target); e != nil {
-			return memory.Mutation{}, e
-		}
-		var count int
-		if e := tx.QueryRow(ctx, `SELECT count(*) FROM app.friendships WHERE $1 IN(user_low_id,user_high_id)`, c.Actor).
-			Scan(&count); e != nil {
-			return memory.Mutation{}, e
-		}
-		if count >= 1000 {
-			return memory.Mutation{}, fault.New("rate_limited")
-		}
 		id := uuid.NewString()
-		_, e := tx.Exec(ctx, `
-		INSERT INTO
-		    app.friendships (id, user_low_id, user_high_id, requested_by, state)
-		VALUES
-		    ($1, least($2::uuid, $3::uuid), greatest($2::uuid, $3::uuid), $2, 'PENDING')
-		`, id, c.Actor, target)
-		if e != nil {
-			return memory.Mutation{}, e
+		if err := insertRelationship(ctx, tx, c.Actor, target, id, []string{c.Actor}, nil); err != nil {
+			return memory.Mutation{}, err
 		}
-		return memory.Mutation{
-			ID:     id,
-			Status: 201,
-		}, audit(
-			ctx,
-			tx,
-			c.Actor,
-			"friendship.requested",
-			"friendship",
-			id,
-			1,
-		)
+		out := memory.Mutation{ID: id, Status: 201}
+		return out, audit(ctx, tx, c.Actor, "friendship.requested", "friendship", id, 1)
 	})
 }
 
@@ -201,43 +174,11 @@ func (s *Store) RequestAction(
 	c.LockUsers = []string{peer}
 	return s.command(ctx, c, func(tx pgx.Tx) (memory.Mutation, error) {
 		out := memory.Mutation{ID: id, Status: 204}
-		var state, requested string
-		var actual int64
-		if e := tx.QueryRow(ctx, `
-		SELECT state,
-		    requested_by::text,
-		    version
-		FROM app.friendships
-		WHERE id = $1
-		    AND $2 IN (user_low_id, user_high_id)
-		FOR UPDATE
-		`, id, c.Actor).Scan(&state, &requested, &actual); e != nil {
-			return out, e
-		}
-		if actual != v {
-			return out, fault.New("version_conflict")
-		}
-		if state != "PENDING" {
-			return out, fault.New("state_conflict")
+		if err := changeRelationship(ctx, tx, c.Actor, peer, id, v, accept, nil); err != nil {
+			return out, err
 		}
 		if accept {
-			if requested == c.Actor {
-				return out, fault.New("operation_not_allowed")
-			}
-			if e := unblocked(ctx, tx, c.Actor, peer); e != nil {
-				return out, e
-			}
-			_, e = tx.Exec(
-				ctx,
-				`UPDATE app.friendships SET state='ACCEPTED',accepted_at=now(),version=version+1 WHERE id=$1`,
-				id,
-			)
 			out.Status = 200
-		} else {
-			_, e = tx.Exec(ctx, `DELETE FROM app.friendships WHERE id=$1`, id)
-		}
-		if e != nil {
-			return out, e
 		}
 		return out, audit(ctx, tx, c.Actor, "friendship.responded", "friendship", id, v+1)
 	})
@@ -275,55 +216,11 @@ func (s *Store) RestrictPerson(
 	c.LockUsers = []string{peer}
 	return s.command(ctx, c, func(tx pgx.Tx) (memory.Mutation, error) {
 		out := memory.Mutation{ID: peer, Status: 204}
+		if err := restrictRelationship(ctx, tx, c.Actor, peer, action, []string{c.Actor, peer}); err != nil {
+			return out, err
+		}
 		if action == "unblock" {
-			_, e := tx.Exec(
-				ctx,
-				`DELETE FROM app.user_blocks WHERE blocker_id=$1 AND blocked_id=$2`,
-				c.Actor,
-				peer,
-			)
-			return out, e
-		}
-		if action == "block" {
-			if _, e := tx.Exec(
-				ctx,
-				`INSERT INTO app.user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-				c.Actor,
-				peer,
-			); e != nil {
-				return out, e
-			}
-		}
-		if _, e := tx.Exec(ctx, `
-		DELETE FROM app.friendships
-		WHERE user_low_id = least($1::uuid, $2::uuid)
-		    AND user_high_id = greatest($1::uuid, $2::uuid)
-		`, c.Actor, peer); e != nil {
-			return out, e
-		}
-		if _, e := tx.Exec(ctx, `
-		WITH
-		    removed AS (
-		        DELETE FROM app.audience_group_members
-		        WHERE (
-		                owner_id = $1
-		                AND member_user_id = $2
-		            )
-		            OR (
-		                owner_id = $2
-		                AND member_user_id = $1
-		            )
-		        RETURNING group_id
-		    )
-		UPDATE app.audience_groups
-		SET version = version + 1,
-		    updated_at = now()
-		WHERE id IN (
-		        SELECT group_id
-		        FROM removed
-		    )
-		`, c.Actor, peer); e != nil {
-			return out, e
+			return out, nil
 		}
 		var e error
 		out.OperationID, e = privacyIntent(
