@@ -481,11 +481,16 @@ func TestRoutedSocialReads(t *testing.T) {
 			return err
 		}
 		defer func() { directory.hook = nil }()
-		short, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
-		defer cancel()
-		page, err := reads.ListGroupMembers(short, f.actor, group, 20, "", memoryReadKeys())
-		if fault.Code(err) != "dependency_unavailable" || len(page.Items) != 0 {
-			t.Fatal("unstable page exceeded deadline or escaped", page, err)
+		t.Cleanup(func() { waitRoutedCancellation(t, router, f.admins) })
+		for range 3 {
+			short, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+			started := time.Now()
+			page, err := reads.ListGroupMembers(short, f.actor, group, 20, "", memoryReadKeys())
+			cancel()
+			if fault.Code(err) != "dependency_unavailable" || len(page.Items) != 0 || time.Since(started) > 500*time.Millisecond {
+				t.Fatal("unstable page exceeded deadline or escaped", page, err)
+			}
+			waitRoutedCancellation(t, router, f.admins)
 		}
 	})
 	t.Run("mandatory owner fence and cancellation cannot produce partial success", func(t *testing.T) {
