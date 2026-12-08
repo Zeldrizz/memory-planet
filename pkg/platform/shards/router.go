@@ -38,8 +38,9 @@ func DefaultOptions() Options {
 }
 
 type shard struct {
-	pool   *pgxpool.Pool
-	active chan struct{}
+	pool    *pgxpool.Pool
+	active  chan struct{}
+	pending chan struct{}
 }
 
 type Router struct {
@@ -110,7 +111,11 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		if err != nil {
 			return nil, errors.New("database shard pool initialization failed")
 		}
-		r.shards[endpoint.ID] = &shard{pool: pool, active: make(chan struct{}, int(options.MaxConnsPerShard))}
+		r.shards[endpoint.ID] = &shard{
+			pool:    pool,
+			active:  make(chan struct{}, int(options.MaxConnsPerShard)),
+			pending: make(chan struct{}, min(int(options.MaxConnsPerShard), options.MaxPending)),
+		}
 	}
 	complete = true
 	return r, nil
@@ -156,12 +161,19 @@ func (r *Router) acquire(ctx context.Context, target *shard) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// Per-shard admission happens first. One stalled primary cannot occupy the
-	// entire service-wide budget while every request waits for the same pool.
+	deadline := time.Now().Add(r.wait)
+	// Wait for this primary before consuming process-wide active capacity.
+	// Local waiters also count against the global pending limit. At most one
+	// waiter per configured connection can queue behind a stalled primary.
 	select {
 	case target.active <- struct{}{}:
 	default:
-		return nil, ErrBusy
+		if target.pending == nil {
+			return nil, ErrBusy
+		}
+		if err := r.waitSlot(ctx, target.active, target.pending, deadline); err != nil {
+			return nil, err
+		}
 	}
 	acquired := false
 	defer func() {
@@ -171,26 +183,50 @@ func (r *Router) acquire(ctx context.Context, target *shard) (func(), error) {
 	}()
 	select {
 	case r.active <- struct{}{}:
-		acquired = true
-		return func() { <-r.active; <-target.active }, nil
 	default:
+		if err := r.waitSlot(ctx, r.active, nil, deadline); err != nil {
+			return nil, err
+		}
+	}
+	acquired = true
+	return func() { <-r.active; <-target.active }, nil
+}
+
+// Both admission stages share one deadline; waiting for a primary and then
+// global capacity cannot double the configured queue budget. No transaction
+// has started yet, so this is connection admission, not a SQL write retry.
+func (r *Router) waitSlot(ctx context.Context, slots, localWaiters chan struct{}, deadline time.Time) error {
+	if localWaiters != nil {
+		select {
+		case localWaiters <- struct{}{}:
+			defer func() { <-localWaiters }()
+		default:
+			return ErrBusy
+		}
 	}
 	select {
 	case r.pending <- struct{}{}:
+		defer func() { <-r.pending }()
 	default:
-		return nil, ErrBusy
+		return ErrBusy
 	}
-	defer func() { <-r.pending }()
-	timer := time.NewTimer(r.wait)
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return ErrBusy
+	}
+	timer := time.NewTimer(remaining)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	case <-timer.C:
-		return nil, ErrBusy
-	case r.active <- struct{}{}:
-		acquired = true
-		return func() { <-r.active; <-target.active }, nil
+		return ErrBusy
+	case slots <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-slots
+			return err
+		}
+		return nil
 	}
 }
 
