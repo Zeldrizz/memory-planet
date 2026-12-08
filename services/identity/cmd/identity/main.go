@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,12 +24,16 @@ import (
 	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/runtimehealth"
 	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/shards"
 	"memoryplanet/platform/telemetry"
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) == 3 && os.Args[1] == "probe" {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
+	}
+	if len(os.Args) == 2 && os.Args[1] == "bootstrap-genesis" {
+		return initializeGenesis(ctx, logger)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate" {
 		deadline, cancel := context.WithTimeout(ctx, time.Minute)
@@ -39,13 +44,37 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		logger.Info("identity migrations applied")
 		return nil
 	}
+	if len(os.Args) != 1 && !(len(os.Args) == 2 && os.Args[1] == "worker") {
+		return errors.New("unknown identity command")
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	tlsConfig, err := identitytls.Server(cfg.TLS)
-	if err != nil {
-		return err
+	if cfg.ShardCatalogFile != "" {
+		catalog, directory, err := shards.Load(cfg.ShardCatalogFile)
+		if err != nil {
+			return err
+		}
+		if catalog.Service() != "identity" || catalog.Epoch() != cfg.Epoch {
+			return errors.New("identity shard catalogue lineage mismatch")
+		}
+		router, err := shards.Open(ctx, catalog, directory, cfg.ShardOptions)
+		if err != nil {
+			return err
+		}
+		defer router.Close()
+		telemetry.Default().Registry.MustRegister(router)
+		repository, err := postgres.NewRoutedRepository(router, cfg.Keys.Mail)
+		if err != nil {
+			return err
+		}
+		return runtimehealth.Run(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), router.CheckOpen, func(ctx context.Context) error {
+			if len(os.Args) == 2 && os.Args[1] == "worker" {
+				return worker.RunRouted(ctx, cfg, repository, logger)
+			}
+			return serveAPI(ctx, cfg, logger, repository, nil)
+		})
 	}
 	pool, err := database.Open(ctx, cfg.DSN, "identity", 12)
 	if err != nil {
@@ -62,43 +91,51 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			if len(os.Args) == 2 && os.Args[1] == "worker" {
 				return worker.Run(ctx, cfg, pool, store, logger)
 			}
-			var repository apiRepository = store
-			auth, err := identity.NewService(repository, cfg.Keys.CSRF, cfg.Keys.Mail, cfg.Origin)
-			if err != nil {
-				return errors.New("identity authentication initialization failed")
-			}
-			signer, err := signing.Load(cfg.SigningKey, cfg.SigningKeyID)
-			if err != nil {
-				return err
-			}
-			server := transport.Server{
-				Profiles:       repository,
-				AdminQueries:   repository,
-				Operator:       repository,
-				Directory:      repository,
-				Deletions:      repository,
-				JournalKeys:    cfg.Keys.Journal,
-				CursorKeys:     cfg.Keys.CSRF,
-				Auth:           auth,
-				Accounts:       repository,
-				Administration: repository,
-				Signer:         signer,
-				Logger:         logger,
-			}
-			listener, err := net.Listen("tcp", cfg.Listen)
-			if err != nil {
-				return errors.New("identity listener unavailable")
-			}
-			defer listener.Close()
-			logger.Info("identity service started", "transport", "mtls")
-			return servicehttp.Serve(
-				ctx,
-				listener,
-				recovery.ProtectEpoch(pool, cfg.Epoch, server.Handler()),
-				tlsConfig,
-			)
+			return serveAPI(ctx, cfg, logger, store, func(handler http.Handler) http.Handler {
+				return recovery.ProtectEpoch(pool, cfg.Epoch, handler)
+			})
 		},
 	)
+}
+
+func serveAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, repository apiRepository, protect func(http.Handler) http.Handler) error {
+	tlsConfig, err := identitytls.Server(cfg.TLS)
+	if err != nil {
+		return err
+	}
+	auth, err := identity.NewService(repository, cfg.Keys.CSRF, cfg.Keys.Mail, cfg.Origin)
+	if err != nil {
+		return errors.New("identity authentication initialization failed")
+	}
+	signer, err := signing.Load(cfg.SigningKey, cfg.SigningKeyID)
+	if err != nil {
+		return err
+	}
+	server := transport.Server{
+		Profiles:       repository,
+		AdminQueries:   repository,
+		Operator:       repository,
+		Directory:      repository,
+		Deletions:      repository,
+		JournalKeys:    cfg.Keys.Journal,
+		CursorKeys:     cfg.Keys.CSRF,
+		Auth:           auth,
+		Accounts:       repository,
+		Administration: repository,
+		Signer:         signer,
+		Logger:         logger,
+	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return errors.New("identity listener unavailable")
+	}
+	defer listener.Close()
+	var handler http.Handler = server.Handler()
+	if protect != nil {
+		handler = protect(handler)
+	}
+	logger.Info("identity service started", "transport", "mtls")
+	return servicehttp.Serve(ctx, listener, handler, tlsConfig)
 }
 
 func main() {

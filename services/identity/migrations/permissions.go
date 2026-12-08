@@ -62,6 +62,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.restore_history",
 		"runtime.shard_identity",
 		"runtime.bucket_routes",
+		"runtime.identity_bootstrap",
 	},
 	Sequences: []string{
 		"app.account_admin_audit_id_seq",
@@ -71,6 +72,10 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.guard_admin_command_binding()",
 		"app.guard_admin_audit_entry()",
 		"app.guard_operator_role_workflow()",
+		"runtime.guard_identity_bootstrap()",
+		"runtime.require_identity_bootstrap()",
+		"runtime.require_unbootstrapped_bucket(requested_bucket integer, requested_service text, requested_shard text, requested_generation bigint, requested_epoch uuid)",
+		"runtime.require_unbootstrapped_shard(requested_service text, requested_shard text, requested_epoch uuid)",
 		"app.guard_operator_role_receipt()",
 		"app.guard_admin_target_receipt()",
 		"runtime.bind_event_owner()",

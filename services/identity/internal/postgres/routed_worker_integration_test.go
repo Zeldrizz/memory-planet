@@ -384,21 +384,21 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	t.Logf("Actual routed worker completed operator-role recovery, durable registration, mTLS provisioning/quota callbacks, account-command recovery after session revocation, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
 }
 
-// slog serializes writers, but the timeout diagnostic also reads concurrently.
+// Both process output and timeout diagnostics may access this buffer concurrently.
 type workerLogBuffer struct {
-	mu sync.Mutex
-	bytes.Buffer
+	mu     sync.Mutex
+	buffer bytes.Buffer
 }
 
 func (b *workerLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 func (b *workerLogBuffer) Snapshot() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.Buffer.String()
+	return b.buffer.String()
 }
 
 func workerRouterState(router *shards.Router) string {
