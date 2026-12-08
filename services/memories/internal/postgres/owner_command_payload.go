@@ -19,13 +19,14 @@ import (
 // A closed durable representation, not a stored function name or arbitrary SQL.
 // Patch retains the public omitted/null/value distinction across process restarts.
 type ownerCommandData struct {
-	Kind    string          `json:"kind"`
-	ID      string          `json:"id,omitempty"`
-	Version int64           `json:"version,omitempty"`
-	Action  string          `json:"action,omitempty"`
-	Input   *memory.Input   `json:"input,omitempty"`
-	Patch   json.RawMessage `json:"patch,omitempty"`
-	Media   []string        `json:"media,omitempty"`
+	Kind    string            `json:"kind"`
+	ID      string            `json:"id,omitempty"`
+	Version int64             `json:"version,omitempty"`
+	Action  string            `json:"action,omitempty"`
+	Input   *memory.Input     `json:"input,omitempty"`
+	Patch   json.RawMessage   `json:"patch,omitempty"`
+	Media   []string          `json:"media,omitempty"`
+	Library *ownerLibraryData `json:"library,omitempty"`
 }
 
 type ownedOutcome struct {
@@ -39,7 +40,7 @@ type ownedOutcome struct {
 func permanentOwnerError(err error) bool {
 	switch fault.Code(err) {
 	case "invalid_request", "validation_failed", "authentication_required", "operation_not_allowed",
-		"resource_not_found", "state_conflict", "version_conflict", "precondition_required":
+		"resource_not_found", "state_conflict", "version_conflict", "precondition_required", "category_not_empty":
 		return true
 	}
 	return false
@@ -97,6 +98,9 @@ func encodeOwnerPatch(p memory.Patch) ([]byte, error) {
 }
 
 func (d ownerCommandData) validate(scope string) error {
+	if d.Library != nil {
+		return d.validateLibrary(scope)
+	}
 	switch d.Kind {
 	case "CREATE_MEMORY":
 		if d.Input == nil || d.ID != "" || d.Version != 0 || len(d.Patch) != 0 || d.Action != "" || len(d.Media) != 0 || scope != "POST /api/v1/memories" {
@@ -168,7 +172,7 @@ func (d ownerCommandData) apply(ctx context.Context, s *Store, c memory.Command,
 	case "ORDER_MEDIA":
 		return s.OrderMedia(ctx, c, d.ID, d.Version, d.Media)
 	}
-	return memory.Mutation{}, fault.New("state_conflict")
+	return d.applyLibrary(ctx, s, c, keys)
 }
 
 func (r *RoutedCommands) CreateMemory(ctx context.Context, snapshot access.Snapshot, owner string, c memory.Command, in memory.Input) (memory.Mutation, error) {
@@ -199,25 +203,22 @@ func applyOwnerData(ctx context.Context, s *Store, w ownerCommandWorkflow, data 
 	var outcome ownedOutcome
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		scoped := &Store{Pool: tx, Epoch: s.Epoch, Actor: w.actor}
-		if data.ID != "" {
-			var actual string
-			if err := tx.QueryRow(ctx, `SELECT owner_id::text FROM app.memories WHERE id=$1`, data.ID).Scan(&actual); err != nil {
-				return err
-			}
-			if actual != w.target {
-				return fault.New("resource_not_found")
-			}
+		if err := data.checkOwner(ctx, tx, w); err != nil {
+			return err
 		}
 		result, err := data.apply(ctx, scoped, memory.Command{Actor: w.actor, Scope: w.scope, Key: "owner-command:" + w.id, Hash: w.binding}, keys)
 		if err != nil {
 			return err
 		}
-		var actual string
-		if err = tx.QueryRow(ctx, `SELECT owner_id::text FROM app.memories WHERE id=$1`, result.ID).Scan(&actual); err != nil {
-			return err
+		if data.ID != "" && result.ID != data.ID {
+			return fault.New("state_conflict")
 		}
-		if actual != w.target {
-			return fault.New("operation_not_allowed")
+		// Library deletion removes the row. Its ownership was checked before
+		// the effect in this savepoint; the receipt retains the deleted ID.
+		if data.Kind != "DELETE_LIBRARY" {
+			if err = checkOwnerRow(ctx, tx, data.ownerTable(), result.ID, w.target); err != nil {
+				return err
+			}
 		}
 		outcome = successfulOwnerOutcome(result)
 		return nil

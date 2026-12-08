@@ -24,22 +24,28 @@ func saveAlbumMembers(ctx context.Context, tx pgx.Tx, owner, album string, membe
 	if members == nil {
 		return nil
 	}
-	for _, member := range members {
-		var allowed bool
-		if err := tx.QueryRow(ctx, `SELECT app.active_friends($1,$2)`, owner, member.UserID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return fault.Invalid("members", "Выберите человека из списка друзей.")
-		}
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM app.collection_members WHERE collection_id=$1`, album); err != nil {
+	raw, err := json.Marshal(members)
+	if err != nil {
 		return err
 	}
-	for _, member := range members {
-		if _, err := tx.Exec(ctx, `INSERT INTO app.collection_members(collection_id,user_id,role) VALUES($1,$2,$3)`, album, member.UserID, member.Role); err != nil {
-			return err
-		}
+	var allowed bool
+	if err = tx.QueryRow(ctx, `SELECT NOT EXISTS (
+        SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS member(user_id uuid,role text)
+        WHERE NOT app.active_friends($1,member.user_id)
+    )`, owner, raw).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return fault.Invalid("members", "Выберите человека из списка друзей.")
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM app.collection_members WHERE collection_id=$1`, album); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO app.collection_members(collection_id,user_id,role)
+        SELECT $1,member.user_id,member.role
+        FROM jsonb_to_recordset($2::jsonb) AS member(user_id uuid,role text)
+        ORDER BY member.user_id`, album, raw); err != nil {
+		return err
 	}
 	return nil
 }

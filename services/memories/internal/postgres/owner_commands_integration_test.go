@@ -99,6 +99,24 @@ func rejectOwnerReceipt(t *testing.T, db *pgx.Conn, enable bool) {
 	}
 }
 
+func prepareCommandOwners(t *testing.T, f memoryReadFixture) {
+	t.Helper()
+	ctx := t.Context()
+	for index, db := range f.admins {
+		for _, owner := range []string{f.actor, f.a, f.b, f.hidden} {
+			route, _ := f.catalog.Owner(owner)
+			if route.ShardID == f.source.Nodes[index].ID {
+				if _, err := db.Exec(ctx, `INSERT INTO app.owner_revisions(owner_id) VALUES($1)`, owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := db.Exec(ctx, `INSERT INTO app.access_categories(owner_id,name,normalized_name,is_private_system) VALUES($1,'Private','private',true)`, owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestRoutedMemoryCommands(t *testing.T) {
 	f := memoryReadsFixtureFor(t, "mp_memories_commands")
 	authority := commandAuthority(f)
@@ -108,19 +126,7 @@ func TestRoutedMemoryCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	for index, db := range f.admins {
-		for _, owner := range []string{f.actor, f.a, f.b, f.hidden} {
-			route, _ := f.catalog.Owner(owner)
-			if route.ShardID == f.source.Nodes[index].ID {
-				if _, err = db.Exec(ctx, `INSERT INTO app.owner_revisions(owner_id) VALUES($1)`, owner); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err = db.Exec(ctx, `INSERT INTO app.access_categories(owner_id,name,normalized_name,is_private_system) VALUES($1,'Private','private',true)`, owner); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	prepareCommandOwners(t, f)
 	album := uuid.NewString()
 	if _, err = f.admins[1].Exec(ctx, `INSERT INTO app.collections(id,owner_id,title,share_with_friends,collaborative) VALUES($1,$2,'Joint album',true,true)`, album, f.b); err != nil {
 		t.Fatal(err)

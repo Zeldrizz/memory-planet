@@ -80,15 +80,15 @@ func (r *RoutedCommands) mutate(ctx context.Context, snapshot access.Snapshot, o
 	if !validPublicOwnerCommand(c) || c.Actor != snapshot.Actor || !canonicalID(owner) {
 		return memory.Mutation{}, fault.New("invalid_request")
 	}
-	owners, err := requestOwners(snapshot, []string{c.Actor, owner})
+	if err := data.validate(c.Scope); err != nil {
+		return memory.Mutation{}, err
+	}
+	owners, err := requestOwners(snapshot, data.participants(c.Actor, owner))
 	if err != nil {
 		return memory.Mutation{}, err
 	}
 	if !slices.Contains(owners, owner) {
 		return memory.Mutation{}, fault.New("resource_not_found")
-	}
-	if err = data.validate(c.Scope); err != nil {
-		return memory.Mutation{}, err
 	}
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -221,7 +221,7 @@ func (r *RoutedCommands) executeWorkflow(ctx context.Context, w ownerCommandWork
 		if snapshot != nil {
 			prepared = *snapshot
 		} else {
-			prepared, accessErr = r.access.PrepareOwners(ctx, w.actor, []string{w.target})
+			prepared, accessErr = r.access.PrepareOwners(ctx, w.actor, data.participants(w.actor, w.target))
 		}
 		if accessErr != nil && !permanentOwnerError(accessErr) {
 			return ownedOutcome{}, accessErr
@@ -238,12 +238,12 @@ func (r *RoutedCommands) executeWorkflow(ctx context.Context, w ownerCommandWork
 			if accessErr != nil {
 				outcome = failedOwnerOutcome(accessErr)
 			} else {
-				owners, permissionErr := requestOwners(prepared, []string{w.actor, w.target})
+				owners, permissionErr := requestOwners(prepared, data.participants(w.actor, w.target))
 				if permissionErr == nil && !slices.Contains(owners, w.target) {
 					permissionErr = fault.New("resource_not_found")
 				}
 				if permissionErr == nil {
-					permissionErr = s.WithRequest(ctx, selectedOwnerSnapshot(prepared, []string{w.target}), func(scoped *Store) error {
+					permissionErr = s.WithRequest(ctx, selectedOwnerSnapshot(prepared, data.participants(w.actor, w.target)), func(scoped *Store) error {
 						var err error
 						outcome, err = applyOwnerData(ctx, scoped, w, data, r.keys)
 						return err
