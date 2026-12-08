@@ -21,6 +21,14 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
 		return out, err
 	}
 	out.Stamp = stamp
+	var unreconciled bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands)
+        OR EXISTS(SELECT 1 FROM app.owner_command_receipts)`).Scan(&unreconciled); err != nil {
+		return out, err
+	}
+	if unreconciled {
+		return out, errors.New("owner command authority must be reconciled before runtime recovery")
+	}
 	if err = verifyRuntimeDependencies(ctx, tx, stamp); err != nil {
 		return out, err
 	}

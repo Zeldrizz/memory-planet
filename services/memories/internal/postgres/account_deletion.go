@@ -100,6 +100,14 @@ func (s *Store) DeleteAccount(
 		if pending {
 			return nil
 		}
+		var acceptedCommands bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.owner_commands WHERE actor_id=$1 AND state='ACCEPTED')`, command.OwnerID).Scan(&acceptedCommands); err != nil {
+			return err
+		}
+		if acceptedCommands {
+			// The worker must first resolve unknown target effects and erase private input.
+			return nil
+		}
 		var durable bool
 		if err = tx.QueryRow(ctx, `SELECT state='DURABLE' AND envelope_hash=journal_reference FROM app.privacy_intents WHERE id=$1`, intent).
 			Scan(&durable); err != nil {

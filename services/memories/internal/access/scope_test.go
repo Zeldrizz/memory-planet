@@ -136,3 +136,26 @@ func TestPrepareDistinguishesLoginBlockFromFriendsVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareOwnersDoesNotWalkUnrelatedPeople(t *testing.T) {
+	actor, owner := uuid.NewString(), uuid.NewString()
+	calls := 0
+	service := Service{Directory: directoryFunc(func(_ context.Context, ids []string) (wire.StatusBatch, error) {
+		calls++
+		if len(ids) != 2 {
+			t.Fatal("unexpected command participant set", len(ids))
+		}
+		out := wire.StatusBatch{}
+		for _, id := range ids {
+			if id != actor && id != owner {
+				t.Fatal("unrelated account gated command")
+			}
+			out.Items = append(out.Items, active(id))
+		}
+		return out, nil
+	})}
+	snapshot, err := service.PrepareOwners(context.Background(), actor, []string{owner, actor, owner})
+	if err != nil || calls != 1 || len(snapshot.Statuses) != 2 || len(snapshot.Profiles) != 2 {
+		t.Fatal(calls, snapshot, err)
+	}
+}

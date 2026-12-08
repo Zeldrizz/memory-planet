@@ -36,6 +36,16 @@ type Service struct {
 // Prepare walks related owners in bounded batches. Failure at any point fails
 // the whole read; a partially refreshed audience must not produce map counts.
 func (s Service) Prepare(ctx context.Context, actor string, extra []string) (Snapshot, error) {
+	return s.prepare(ctx, actor, extra, true)
+}
+
+// PrepareOwners checks only an explicit command's participants. An unrelated
+// friend's Identity shard must not gate a write to the actor's own data.
+func (s Service) PrepareOwners(ctx context.Context, actor string, owners []string) (Snapshot, error) {
+	return s.prepare(ctx, actor, owners, false)
+}
+
+func (s Service) prepare(ctx context.Context, actor string, extra []string, relations bool) (Snapshot, error) {
 	out := Snapshot{Actor: actor, CheckedAt: time.Now()}
 	if !validID(actor) || len(extra) > 200 {
 		return out, fault.New("invalid_request")
@@ -91,30 +101,32 @@ func (s Service) Prepare(ctx context.Context, actor string, extra []string) (Sna
 		}
 		return nil
 	}
-	after := ""
-	for {
-		batch, err := s.Relations.RelatedSubjects(ctx, actor, after, 200)
-		if err != nil {
-			return out, err
-		}
-		if len(batch) > 200 {
-			return out, fault.New("dependency_unavailable")
-		}
-		for _, id := range batch {
-			if !validID(id) || id <= after {
-				return out, fault.New("dependency_unavailable")
-			}
-			after = id
-		}
-		ids = append(ids, batch...)
-		for len(ids) >= 200 {
-			if err = fetch(ids[:200]); err != nil {
+	if relations {
+		after := ""
+		for {
+			batch, err := s.Relations.RelatedSubjects(ctx, actor, after, 200)
+			if err != nil {
 				return out, err
 			}
-			ids = ids[200:]
-		}
-		if len(batch) < 200 {
-			break
+			if len(batch) > 200 {
+				return out, fault.New("dependency_unavailable")
+			}
+			for _, id := range batch {
+				if !validID(id) || id <= after {
+					return out, fault.New("dependency_unavailable")
+				}
+				after = id
+			}
+			ids = append(ids, batch...)
+			for len(ids) >= 200 {
+				if err = fetch(ids[:200]); err != nil {
+					return out, err
+				}
+				ids = ids[200:]
+			}
+			if len(batch) < 200 {
+				break
+			}
 		}
 	}
 	for len(ids) > 0 {

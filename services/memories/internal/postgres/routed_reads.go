@@ -96,6 +96,14 @@ func requestOwners(snapshot access.Snapshot, owners []string) ([]string, error) 
 // actor and requested owners are refreshed here; cached foreign subject rows
 // cannot enlarge this request's readable audience.
 func (r *RoutedReads) withOwners(ctx context.Context, snapshot access.Snapshot, owners []string, fn func(*Store) error) error {
+	local := selectedOwnerSnapshot(snapshot, owners)
+	return routedError(r.router.WithOwners(ctx, owners, func(ctx context.Context, tx pgx.Tx) error {
+		store := &Store{Pool: tx, Epoch: r.router.Catalog().Epoch()}
+		return store.WithRequest(ctx, local, fn)
+	}))
+}
+
+func selectedOwnerSnapshot(snapshot access.Snapshot, owners []string) access.Snapshot {
 	selected := map[string]bool{snapshot.Actor: true}
 	for _, owner := range owners {
 		selected[owner] = true
@@ -111,10 +119,7 @@ func (r *RoutedReads) withOwners(ctx context.Context, snapshot access.Snapshot, 
 			local.Profiles = append(local.Profiles, profile)
 		}
 	}
-	return routedError(r.router.WithOwners(ctx, owners, func(ctx context.Context, tx pgx.Tx) error {
-		store := &Store{Pool: tx, Epoch: r.router.Catalog().Epoch()}
-		return store.WithRequest(ctx, local, fn)
-	}))
+	return local
 }
 
 func (r *RoutedReads) Memory(ctx context.Context, snapshot access.Snapshot, owner, id string) (memory.Record, error) {
