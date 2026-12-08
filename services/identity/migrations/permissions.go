@@ -35,6 +35,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.job_attempts",
 		"app.jobs",
 		"app.operator_commands",
+		"app.operator_role_workflows",
+		"app.operator_role_receipts",
 		"app.privacy_intents",
 		"app.privacy_replays",
 		"app.rate_limits",
@@ -68,6 +70,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	DeniedFunctions: []string{
 		"app.guard_admin_command_binding()",
 		"app.guard_admin_audit_entry()",
+		"app.guard_operator_role_workflow()",
+		"app.guard_operator_role_receipt()",
 		"app.guard_admin_target_receipt()",
 		"runtime.bind_event_owner()",
 		"runtime.guard_inbox_identity()",

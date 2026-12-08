@@ -1481,6 +1481,39 @@ paths:
           description: Результат подтверждён; повтор не создаёт вторую запись аудита.
         default:
           $ref: '#/components/responses/Problem'
+  /internal/v1/operator/admin-role:
+    post:
+      operationId: changeOperatorAdminRole
+      summary: Назначить или отозвать административную роль
+      description: >-
+        Операция доступна только отдельной служебной идентичности operator по mTLS.
+        Браузерный сеанс и сертификат BFF не дают этих полномочий. Для одной команды
+        сохраняются ID, адресат, действие и причина. Повтор с другим телом запрещён.
+        В шардированном режиме журнал команды размещается по её ID, изменение роли
+        и квитанция — по ID пользователя. Ожидаемая версия берётся из GET /internal/v1/accounts/{id}/status; конфликт версии не повторяется автоматически.
+        Принятое задание завершается фоновым обработчиком,
+        даже если ответ потерялся. Ответ 200 выдаётся после сохранения результата.
+      security:
+      - Workload: []
+      x-scenarios: [SUPPORT]
+      x-idempotency: command-id-and-body-hash
+      x-retry-policy: После 503 или обрыва повторяется та же команда с прежними ID и телом; 400, 403, 404, 409 и 412 не повторяются автоматически.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OperatorRoleCommand'
+      responses:
+        '200':
+          description: Назначение или отзыв роли подтверждены.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorRoleResult'
+        default:
+          $ref: '#/components/responses/Problem'
+
 components:
   securitySchemes:
     SessionAuthorization:
@@ -1842,6 +1875,38 @@ components:
       - sessions_revoked
       - backup_retention_days
       additionalProperties: false
+    OperatorRoleCommand:
+      type: object
+      additionalProperties: false
+      required: [command_id, owner_id, expected_version, action, reason]
+      properties:
+        command_id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        expected_version:
+          type: integer
+          minimum: 1
+        action:
+          type: string
+          enum: [grant-admin, revoke-admin]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+    OperatorRoleResult:
+      type: object
+      additionalProperties: false
+      required: [user_id, is_admin]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        is_admin:
+          type: boolean
+
     AdminAccount:
       type: object
       additionalProperties: false

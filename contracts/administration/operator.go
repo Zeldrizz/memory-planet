@@ -3,10 +3,11 @@ package administration
 // RoleCommand is available only to the separately authenticated operator.
 // An administrator session cannot grant itself or somebody else this role.
 type RoleCommand struct {
-	CommandID string `json:"command_id"`
-	OwnerID   string `json:"owner_id"`
-	Action    string `json:"action"`
-	Reason    string `json:"reason"`
+	ExpectedVersion int64  `json:"expected_version,omitempty"`
+	CommandID       string `json:"command_id"`
+	OwnerID         string `json:"owner_id"`
+	Action          string `json:"action"`
+	Reason          string `json:"reason"`
 }
 
 type RoleResult struct {

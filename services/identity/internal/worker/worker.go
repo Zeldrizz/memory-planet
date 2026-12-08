@@ -117,6 +117,12 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 		ErrorInterval: rt.errorInterval,
 		Logger:        logger,
 		Handlers: map[string]jobs.Handler{
+			"OPERATOR_ROLE": func(ctx context.Context, job jobs.Job) error {
+				if job.AggregateType != "operator_command" || job.Generation != 1 || job.OwnerID != job.AggregateID {
+					return jobs.PermanentError{Code: "state_conflict"}
+				}
+				return store.ExecuteOperatorRole(ctx, job.AggregateID)
+			},
 			"ADMIN_ACCOUNT": func(ctx context.Context, job jobs.Job) error {
 				if job.AggregateType != "admin_command" || job.Generation != 1 {
 					return jobs.PermanentError{Code: "state_conflict"}
