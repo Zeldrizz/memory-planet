@@ -180,6 +180,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         secrets.token_urlsafe(32),
         secrets.token_urlsafe(32),
     )
+    memories_runtime, memories_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     bootstrap_database(
         name,
         {
@@ -193,12 +194,19 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
                     "runtime_password": identity_runtime,
                     "migration_password": identity_migration,
                 },
+                "memories": {
+                    "runtime_password": memories_runtime,
+                    "migration_password": memories_migration,
+                },
             },
         },
     )
     sql(
         name,
         r"""
+\connect mp_memories
+CREATE EXTENSION postgis;
+\connect postgres
 CREATE DATABASE mp_identity_registration OWNER mp_identity_owner;
 REVOKE ALL ON DATABASE mp_identity_registration FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_identity_registration TO mp_identity_runtime,mp_identity_migration;
@@ -367,6 +375,15 @@ CREATE EXTENSION postgis;
             state / f"node-{index}.identity.{kind}.dsn",
             f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_identity?{query}",
         )
+    for kind, user, secret in (
+        ("admin", "fixture_operator", password),
+        ("migration", "mp_memories_migration", memories_migration),
+        ("runtime", "mp_memories_runtime", memories_runtime),
+    ):
+        private_write(
+            state / f"node-{index}.memories.{kind}.dsn",
+            f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_memories?{query}",
+        )
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
@@ -383,6 +400,7 @@ def run(image: str) -> None:
             ("./pkg/platform/shards", "routing.test"),
             ("./services/discovery/internal/postgres", "discovery.test"),
             ("./services/identity/internal/postgres", "identity.test"),
+            ("./services/memories/internal/postgres", "memories.test"),
         ):
             output = state / filename
             command(
@@ -488,6 +506,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
+        verify(binaries[3], "TestRoutedMemoryReads")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
@@ -499,6 +518,7 @@ def run(image: str) -> None:
                 flush=True,
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary")
+            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],

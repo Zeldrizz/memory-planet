@@ -64,6 +64,9 @@ func (s *Store) WithRequest(ctx context.Context, snapshot access.Snapshot, fn fu
 	if !authorized {
 		return fault.New("authentication_required")
 	}
+	// Each primary may prepare its own request concurrently from the same facts.
+	snapshot.Statuses = slices.Clone(snapshot.Statuses)
+	snapshot.Profiles = slices.Clone(snapshot.Profiles)
 	slices.SortFunc(snapshot.Statuses, func(a, b wire.AccountStatus) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortFunc(snapshot.Profiles, func(a, b wire.ProfileCard) int { return cmp.Compare(a.ID, b.ID) })
 	return s.InTx(ctx, func(tx pgx.Tx) error {
