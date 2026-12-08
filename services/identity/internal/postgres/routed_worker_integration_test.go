@@ -178,6 +178,20 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	t.Setenv("MP_SMTP_PASSWORD", "")
 	t.Setenv("MP_NATS_URL", testkit.Endpoint(t, "MP_TEST_NATS_URL", "tls").String())
 	cfg := config.Config{Epoch: f.epoch, TLS: fixtureTLS("identity"), Keys: config.Keys{CSRF: routingKeys(), Mail: routingKeys(), Journal: routingKeys()}}
+	// Persist an operator command before starting the actual worker. The API
+	// sees a target fence; the durable job must finish without a client retry.
+	operatorTarget, _ := accountAdminOwner(t, f, 1, false)
+	operatorCommand := roleCommand(t, f, 0, operatorTarget)
+	operatorBucket, _ := shards.OwnerBucket(operatorTarget)
+	if _, err := f.admins[1].Exec(f.ctx, `UPDATE runtime.bucket_routes SET state='FENCED' WHERE bucket=$1`, operatorBucket); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.repo.OperatorRole(f.ctx, operatorCommand); fault.Code(err) != "dependency_unavailable" || out.UserID != "" {
+		t.Fatal("operator admission did not remain durable", out, err)
+	}
+	if _, err := f.admins[1].Exec(f.ctx, `UPDATE runtime.bucket_routes SET state='ACTIVE' WHERE bucket=$1`, operatorBucket); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(f.ctx)
 	finished := make(chan struct{})
 	var runtimeErr error
@@ -285,6 +299,13 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		if ready {
+			if err := f.admins[0].QueryRow(f.ctx, `SELECT
+                EXISTS(SELECT 1 FROM app.operator_role_workflows WHERE id=$1 AND state='SUCCEEDED')
+                AND EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND aggregate_id=$1 AND kind='OPERATOR_ROLE' AND state='SUCCEEDED')`, operatorCommand.CommandID).Scan(&ready); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ready {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -356,7 +377,11 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 			t.Fatal("worker stopped before account acknowledgement", runtimeErr)
 		}
 	}
-	t.Logf("Actual routed worker completed durable registration, mTLS provisioning/quota callbacks, account-command recovery after session revocation, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
+	status, err := apiRepo.Profile(f.ctx, operatorTarget)
+	if err != nil || !status.IsAdmin || status.Version != 2 {
+		t.Fatal("actual worker did not apply exactly one operator role effect", err)
+	}
+	t.Logf("Actual routed worker completed operator-role recovery, durable registration, mTLS provisioning/quota callbacks, account-command recovery after session revocation, SMTP delivery, verification/login and NATS outbox in %s", time.Since(started))
 }
 
 // slog serializes writers, but the timeout diagnostic also reads concurrently.

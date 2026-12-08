@@ -20,6 +20,7 @@ import (
 type Repository interface {
 	jobs.Repository
 	ExecuteAccountAdmin(context.Context, string, string) error
+	ExecuteOperatorRole(context.Context, string) error
 	provisioning.Repository
 	deletion.Repository
 	privacyRepository

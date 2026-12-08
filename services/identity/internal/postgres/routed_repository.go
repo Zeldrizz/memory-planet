@@ -22,7 +22,7 @@ type RoutedRepository struct {
 	queueWindows       []shards.BucketWindow
 	deletionCursor     atomic.Uint64
 	provisioningCursor atomic.Uint64
-	jobCursors         [16]atomic.Uint64
+	jobCursors         [32]atomic.Uint64
 }
 
 func NewRoutedRepository(router *shards.Router, keys security.Keyring) (*RoutedRepository, error) {

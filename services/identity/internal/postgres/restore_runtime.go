@@ -46,7 +46,9 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
  AND kind NOT IN ('MAIL','PRIVACY_JOURNAL','ADMIN_QUOTA','ADMIN_ACCOUNT'))
  OR EXISTS(SELECT 1 FROM app.admin_commands WHERE state='ACCEPTED' AND action NOT IN ('quota.default','quota.override','account.block','account.revoke_sessions'))
  OR EXISTS(SELECT 1 FROM app.privacy_intents WHERE state='PENDING')
- OR EXISTS(SELECT 1 FROM app.admin_target_receipts WHERE recovery_epoch<>$1)`, stamp.Epoch).
+ OR EXISTS(SELECT 1 FROM app.admin_target_receipts WHERE recovery_epoch<>$1)
+ OR EXISTS(SELECT 1 FROM app.operator_role_workflows)
+ OR EXISTS(SELECT 1 FROM app.operator_role_receipts)`, stamp.Epoch).
 		Scan(&invalid); err != nil {
 		return out, err
 	}

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	wire "memoryplanet/contracts/administration"
+	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
 	"net/http"
@@ -19,6 +20,9 @@ func (s *Server) operatorRoutes(mux *http.ServeMux) {
 			var input wire.RoleCommand
 			if err := decode(w, r, &input); err != nil {
 				return err
+			}
+			if input.ExpectedVersion < 1 {
+				return fault.New("invalid_request")
 			}
 			result, err := s.Operator.OperatorRole(r.Context(), input)
 			if err != nil {

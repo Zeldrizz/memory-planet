@@ -20,6 +20,8 @@ func verifyRestoredIdentityRuntime(ctx context.Context, tx pgx.Tx, stamp wire.St
  AND NOT EXISTS(SELECT 1 FROM app.privacy_intents WHERE state='PENDING')
  AND NOT EXISTS(SELECT 1 FROM app.job_attempts WHERE finished_at IS NULL)
  AND NOT EXISTS(SELECT 1 FROM app.admin_target_receipts WHERE recovery_epoch<>$2)
+ AND NOT EXISTS(SELECT 1 FROM app.operator_role_workflows)
+ AND NOT EXISTS(SELECT 1 FROM app.operator_role_receipts)
  AND NOT EXISTS(SELECT 1 FROM app.jobs j WHERE state IN ('PENDING','RUNNING','RETRY_WAIT','FAILED') AND
  (state<>'PENDING' OR kind NOT IN ('ADMIN_QUOTA','ADMIN_ACCOUNT') OR aggregate_type<>'admin_command' OR attempt_count<>0
  OR lease_token IS NOT NULL OR lease_until IS NOT NULL OR heartbeat_at IS NOT NULL

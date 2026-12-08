@@ -62,7 +62,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			if len(os.Args) == 2 && os.Args[1] == "worker" {
 				return worker.Run(ctx, cfg, pool, store, logger)
 			}
-			auth, err := identity.NewService(store, cfg.Keys.CSRF, cfg.Keys.Mail, cfg.Origin)
+			var repository apiRepository = store
+			auth, err := identity.NewService(repository, cfg.Keys.CSRF, cfg.Keys.Mail, cfg.Origin)
 			if err != nil {
 				return errors.New("identity authentication initialization failed")
 			}
@@ -71,16 +72,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				return err
 			}
 			server := transport.Server{
-				Profiles:       store,
-				AdminQueries:   store,
-				Operator:       store,
-				Directory:      store,
-				Deletions:      store,
+				Profiles:       repository,
+				AdminQueries:   repository,
+				Operator:       repository,
+				Directory:      repository,
+				Deletions:      repository,
 				JournalKeys:    cfg.Keys.Journal,
 				CursorKeys:     cfg.Keys.CSRF,
 				Auth:           auth,
-				Accounts:       store,
-				Administration: store,
+				Accounts:       repository,
+				Administration: repository,
 				Signer:         signer,
 				Logger:         logger,
 			}

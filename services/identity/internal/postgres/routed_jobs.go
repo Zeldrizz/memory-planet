@@ -18,7 +18,7 @@ var jobErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // A fixed slot per kind combination keeps independent mail/privacy/quota
 // workers from repeatedly skipping the same part of the virtual bucket map.
 func jobKindSlot(kinds []string) (int, error) {
-	if len(kinds) < 1 || len(kinds) > 4 {
+	if len(kinds) < 1 || len(kinds) > 5 {
 		return 0, fault.New("invalid_request")
 	}
 	slot := 0
@@ -32,6 +32,8 @@ func jobKindSlot(kinds []string) (int, error) {
 			slot |= 4
 		case "ADMIN_ACCOUNT":
 			slot |= 8
+		case "OPERATOR_ROLE":
+			slot |= 16
 		default:
 			return 0, fault.New("invalid_request")
 		}
