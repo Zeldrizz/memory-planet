@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"memoryplanet/platform/fault"
 	security "memoryplanet/platform/securetoken"
 )
@@ -37,11 +39,11 @@ type Repository interface {
 	CredentialByEmail(context.Context, string) (Credential, error)
 	CredentialByID(context.Context, string) (Credential, error)
 	VerifyEmail(context.Context, []byte, string, int64) error
-	ChallengeCredential(context.Context, []byte, string) (Credential, error)
+	ChallengeCredential(context.Context, TokenLookup, string) (Credential, error)
 	AddChallenge(context.Context, string, int64, EmailChallenge) error
-	ResetPassword(context.Context, []byte, string) error
+	ResetPassword(context.Context, TokenLookup, string) error
 	CreateSession(context.Context, string, int64, []byte, string) (Session, error)
-	FindSession(context.Context, []byte) (Session, error)
+	FindSession(context.Context, TokenLookup) (Session, error)
 	RevokeSession(context.Context, string, string) error
 	RevokeAllSessions(context.Context, string) error
 	Sessions(context.Context, string, string) ([]SessionInfo, error)
@@ -52,6 +54,7 @@ type Repository interface {
 type Service struct {
 	repo         Repository
 	csrf, outbox security.Keyring
+	tokens       routingTokens
 	origin       string
 	hashing      chan struct{}
 	dummyHash    string
@@ -65,6 +68,7 @@ func NewService(repo Repository, csrf, outbox security.Keyring, origin string) (
 	return &Service{
 		repo:      repo,
 		csrf:      csrf,
+		tokens:    routingTokens{keys: csrf},
 		outbox:    outbox,
 		origin:    origin,
 		hashing:   make(chan struct{}, 2),
@@ -104,7 +108,8 @@ func (s *Service) Register(ctx context.Context, r Registration) error {
 	); err != nil {
 		return err
 	}
-	challenge, err := s.mailChallenge(r.Email, "VERIFY_EMAIL")
+	r.ID = uuid.NewString()
+	challenge, err := s.mailChallenge(r.ID, r.Email, VerifyPurpose)
 	if err != nil {
 		return err
 	}
@@ -113,12 +118,16 @@ func (s *Service) Register(ctx context.Context, r Registration) error {
 }
 
 func (s *Service) Verify(ctx context.Context, token, password string) error {
-	if len(token) > 256 {
-		return fault.New("invalid_token")
-	}
-	c, err := s.repo.ChallengeCredential(ctx, security.Hash(token), "VERIFY_EMAIL")
+	key, err := s.tokens.lookup(token, VerifyPurpose)
 	if err != nil {
 		return fault.New("invalid_token")
+	}
+	c, err := s.repo.ChallengeCredential(ctx, key, VerifyPurpose)
+	if err != nil {
+		if fault.Code(err) == "resource_not_found" {
+			return fault.New("invalid_token")
+		}
+		return err
 	}
 	valid := false
 	if err = s.withHash(
@@ -151,7 +160,7 @@ func (s *Service) RequestChallenge(ctx context.Context, email, purpose string) e
 	if purpose == "VERIFY_EMAIL" && c.User.State != "PENDING_VERIFICATION" {
 		return nil
 	}
-	challenge, err := s.mailChallenge(value, purpose)
+	challenge, err := s.mailChallenge(c.User.ID, value, purpose)
 	if err != nil {
 		return err
 	}
@@ -159,8 +168,15 @@ func (s *Service) RequestChallenge(ctx context.Context, email, purpose string) e
 }
 
 func (s *Service) Reset(ctx context.Context, token, password string) error {
-	if len(token) > 256 {
+	key, err := s.tokens.lookup(token, ResetPurpose)
+	if err != nil {
 		return fault.New("invalid_token")
+	}
+	if _, err := s.repo.ChallengeCredential(ctx, key, ResetPurpose); err != nil {
+		if fault.Code(err) == "resource_not_found" {
+			return fault.New("invalid_token")
+		}
+		return err
 	}
 	var hash string
 	if err := s.withHash(
@@ -169,7 +185,7 @@ func (s *Service) Reset(ctx context.Context, token, password string) error {
 	); err != nil {
 		return err
 	}
-	return s.repo.ResetPassword(ctx, security.Hash(token), hash)
+	return s.repo.ResetPassword(ctx, key, hash)
 }
 
 type LoginResult struct {
@@ -208,7 +224,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 	if c.User.State != "ACTIVE" {
 		return result, fault.New("invalid_credentials")
 	}
-	token, digest, err := security.Token()
+	token, digest, err := s.tokens.issue(c.User.ID, SessionPurpose)
 	if err != nil {
 		return result, err
 	}
@@ -229,10 +245,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 }
 
 func (s *Service) Authenticate(ctx context.Context, token string) (Session, string, error) {
-	if len(token) != 43 {
+	key, err := s.tokens.lookup(token, SessionPurpose)
+	if err != nil {
 		return Session{}, "", fault.New("authentication_required")
 	}
-	session, err := s.repo.FindSession(ctx, security.Hash(token))
+	session, err := s.repo.FindSession(ctx, key)
 	if err != nil {
 		if fault.Code(err) == "resource_not_found" {
 			return Session{}, "", fault.New("authentication_required")
@@ -294,8 +311,8 @@ func (s *Service) ChangePassword(ctx context.Context, user, current, next string
 	return s.repo.ChangePassword(ctx, user, c.User.AuthVersion, hash)
 }
 
-func (s *Service) mailChallenge(email, purpose string) (EmailChallenge, error) {
-	token, digest, err := security.Token()
+func (s *Service) mailChallenge(owner, email, purpose string) (EmailChallenge, error) {
+	token, digest, err := s.tokens.issue(owner, purpose)
 	if err != nil {
 		return EmailChallenge{}, err
 	}

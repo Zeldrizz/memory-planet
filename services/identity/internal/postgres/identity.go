@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,7 +61,10 @@ func (s *Store) Register(
 	c identity.EmailChallenge,
 ) error {
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		id := uuid.NewString()
+		id := r.ID
+		if id == "" {
+			id = uuid.NewString()
+		}
 		tag, err := tx.Exec(ctx, `
 		INSERT INTO
 		    app.users (id, email_normalized, handle, display_name, locale)
@@ -202,9 +206,12 @@ func (s *Store) credential(ctx context.Context, predicate string, value string) 
 
 func (s *Store) ChallengeCredential(
 	ctx context.Context,
-	hash []byte,
+	key identity.TokenLookup,
 	purpose string,
 ) (identity.Credential, error) {
+	if !key.Valid(purpose) {
+		return identity.Credential{}, fault.New("invalid_token")
+	}
 	var id string
 	err := s.Pool.QueryRow(ctx, `
 	SELECT t.user_id::text
@@ -218,9 +225,12 @@ func (s *Store) ChallengeCredential(
 	    AND u.auth_version = t.auth_version_at_issue
 	    AND u.state IN ('ACTIVE', 'PENDING_VERIFICATION')
 	    AND u.blocked_at IS NULL
-	`, hash, purpose).Scan(&id)
-	if err != nil {
+	`, key.Hash, purpose).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return identity.Credential{}, fault.New("invalid_token")
+	}
+	if err != nil {
+		return identity.Credential{}, Translate(err)
 	}
 	return s.CredentialByID(ctx, id)
 }
@@ -300,11 +310,25 @@ func (s *Store) AddChallenge(
 	})
 }
 
-func (s *Store) ResetPassword(ctx context.Context, hash []byte, passwordHash string) error {
+func (s *Store) ResetPassword(ctx context.Context, key identity.TokenLookup, passwordHash string) error {
+	return s.resetPassword(ctx, key, passwordHash, "")
+}
+
+func (s *Store) resetPassword(ctx context.Context, key identity.TokenLookup, passwordHash, expectedOwner string) error {
+	if !key.Valid(identity.ResetPurpose) {
+		return fault.New("invalid_token")
+	}
+	hash := key.Hash
 	return s.InTx(ctx, func(tx pgx.Tx) error {
 		var user string
 		if err := tx.QueryRow(ctx, `SELECT user_id::text FROM app.email_tokens WHERE token_hash=$1 AND purpose='RESET_PASSWORD'`, hash).
 			Scan(&user); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fault.New("invalid_token")
+			}
+			return Translate(err)
+		}
+		if expectedOwner != "" && user != expectedOwner {
 			return fault.New("invalid_token")
 		}
 		var authVersion int64
@@ -420,7 +444,13 @@ func (s *Store) CreateSession(
 	return session, err
 }
 
-func (s *Store) FindSession(ctx context.Context, hash []byte) (identity.Session, error) {
+// readSession performs only the authoritative read. Advisory activity writes
+// run in a separate transaction, so their timeout cannot abort this snapshot.
+func (s *Store) readSession(ctx context.Context, key identity.TokenLookup) (identity.Session, time.Time, error) {
+	if !key.Valid(identity.SessionPurpose) {
+		return identity.Session{}, time.Time{}, fault.New("authentication_required")
+	}
+	hash := key.Hash
 	var result identity.Session
 	var lastSeen time.Time
 	u := &result.User
@@ -480,24 +510,28 @@ func (s *Store) FindSession(ctx context.Context, hash []byte) (identity.Session,
 		&lastSeen,
 	)
 	if err != nil {
-		return result, Translate(err)
+		return result, lastSeen, Translate(err)
+	}
+	return result, lastSeen, nil
+}
+
+func (s *Store) touchSession(ctx context.Context, id string) error {
+	return s.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE app.sessions SET last_seen_at=now(),
+  idle_expires_at=least(absolute_expires_at,now()+interval '7 days')
+  WHERE id=$1 AND last_seen_at<now()-interval '5 minutes' AND revoked_at IS NULL`, id)
+		return err
+	})
+}
+
+func (s *Store) FindSession(ctx context.Context, key identity.TokenLookup) (identity.Session, error) {
+	result, lastSeen, err := s.readSession(ctx, key)
+	if err != nil {
+		return result, err
 	}
 	if time.Since(lastSeen) > 5*time.Minute {
-		// This advisory activity refresh must not turn a read into a blocking
-		// write during the short backup metadata barrier. Authentication above
-		// still checks the authoritative expiry/revocation on every request.
 		touch, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_ = s.InTx(touch, func(tx pgx.Tx) error {
-			_, err := tx.Exec(touch, `
-		UPDATE app.sessions
-		SET last_seen_at = now(),
-		    idle_expires_at = least(absolute_expires_at, now() + interval '7 days')
-		WHERE id = $1
-		    AND last_seen_at < now() - interval '5 minutes'
-		    AND revoked_at IS NULL
-		`, result.ID)
-			return err
-		})
+		_ = s.touchSession(touch, result.ID)
 		cancel()
 	}
 	return result, nil
@@ -629,7 +663,10 @@ func (s *Store) HitRateLimit(ctx context.Context, key []byte, window time.Durati
 	RETURNING
 	    hits
 	`, key, window.Seconds(), max).Scan(&hits)
-	return hits <= max, Translate(err)
+	if err != nil {
+		return false, Translate(err)
+	}
+	return hits <= max, nil
 }
 
 var _ identity.Repository = (*Store)(nil)

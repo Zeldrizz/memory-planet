@@ -37,6 +37,8 @@ type User struct {
 }
 
 type Registration struct {
+	// ID is assigned by the service before creating its owner-bound mail token.
+	ID          string `json:"-"`
 	Locale      string `json:"locale"`
 	Email       string `json:"email"`
 	Handle      string `json:"handle"`

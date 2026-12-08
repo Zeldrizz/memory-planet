@@ -33,7 +33,7 @@ type sessionRepository struct {
 	calls   atomic.Int32
 }
 
-func (r *sessionRepository) FindSession(context.Context, []byte) (identity.Session, error) {
+func (r *sessionRepository) FindSession(context.Context, identity.TokenLookup) (identity.Session, error) {
 	r.calls.Add(1)
 	if r.revoked {
 		return identity.Session{}, fault.New("resource_not_found")
@@ -56,7 +56,7 @@ func TestDelegationChecksSessionAndMutationCSRFinOneLookup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			token := strings.Repeat("a", 43)
+			token := strings.Repeat("A", 43)
 			csrf, err := keys.MAC("test", "memory-planet/csrf/v1", token)
 			if err != nil {
 				t.Fatal(err)
