@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"memoryplanet/identity/internal/postgres/queries"
+	"memoryplanet/platform/fault"
 	"memoryplanet/platform/jobs"
 )
 
@@ -80,7 +81,7 @@ func (s *Store) Heartbeat(ctx context.Context, job jobs.Job) (bool, error) {
 			HeartbeatJob(ctx, queries.HeartbeatJobParams{ID: job.ID, Token: job.LeaseToken, Generation: job.Generation})
 		return err
 	})
-	return n == 1, err
+	return n == 1 && err == nil, err
 }
 
 func (s *Store) Finish(ctx context.Context, job jobs.Job, state string) error {
@@ -99,7 +100,7 @@ func (s *Store) Finish(ctx context.Context, job jobs.Job, state string) error {
 			return err
 		}
 		if n != 1 {
-			return nil
+			return fault.New("state_conflict")
 		}
 		return q.FinishJobAttempt(
 			ctx,
@@ -137,7 +138,7 @@ func (s *Store) Fail(
 			return err
 		}
 		if n != 1 {
-			return nil
+			return fault.New("state_conflict")
 		}
 		return q.FailJobAttempt(
 			ctx,

@@ -27,7 +27,7 @@ func (s *RoutedRepository) DeleteAccount(ctx context.Context, session identity.S
 }
 
 func (s *RoutedRepository) ClaimDeletion(ctx context.Context) (deletion.Work, error) {
-	window := s.deletionWindows[(s.deletionCursor.Add(1)-1)%uint64(len(s.deletionWindows))]
+	window := s.queueWindows[(s.deletionCursor.Add(1)-1)%uint64(len(s.queueWindows))]
 	var workflow, owner string
 	lead, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	err := s.router.WithShard(lead, window.ShardID, func(ctx context.Context, tx pgx.Tx) error {

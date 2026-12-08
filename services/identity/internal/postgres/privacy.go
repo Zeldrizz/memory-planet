@@ -55,7 +55,9 @@ func privacyIntent(
 func (s *Store) JournalEnvelope(ctx context.Context, job jobs.Job) ([]byte, error) {
 	var raw []byte
 	err := s.Pool.QueryRow(ctx, `SELECT p.envelope FROM app.privacy_intents p JOIN app.jobs j ON j.aggregate_id=p.id
-  WHERE j.id=$1 AND j.owner_id=$2 AND j.aggregate_generation=$3 AND j.lease_token=$4
+  WHERE j.id=$1 AND j.owner_id=$2 AND p.owner_id=j.owner_id
+  AND j.kind='PRIVACY_JOURNAL' AND j.aggregate_type='privacy_intent'
+  AND j.aggregate_generation=$3 AND j.lease_token=$4
   AND j.state='RUNNING' AND j.lease_until>clock_timestamp()`,
 		job.ID, job.OwnerID, job.Generation, job.LeaseToken).
 		Scan(&raw)

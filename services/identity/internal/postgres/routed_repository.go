@@ -16,10 +16,12 @@ import (
 
 type RoutedRepository struct {
 	*RoutedLookup
-	registrations   registration.Engine
-	releaseKeys     security.Keyring
-	deletionWindows []shards.BucketWindow
-	deletionCursor  atomic.Uint64
+	registrations      registration.Engine
+	releaseKeys        security.Keyring
+	queueWindows       []shards.BucketWindow
+	deletionCursor     atomic.Uint64
+	provisioningCursor atomic.Uint64
+	jobCursors         [8]atomic.Uint64
 }
 
 func NewRoutedRepository(router *shards.Router, keys security.Keyring) (*RoutedRepository, error) {
@@ -35,8 +37,12 @@ func NewRoutedRepository(router *shards.Router, keys security.Keyring) (*RoutedR
 	if err != nil {
 		return nil, err
 	}
-	out := &RoutedRepository{RoutedLookup: lookup, registrations: store.Engine(), releaseKeys: keys, deletionWindows: windows}
+	out := &RoutedRepository{RoutedLookup: lookup, registrations: store.Engine(), releaseKeys: keys, queueWindows: windows}
 	out.deletionCursor.Store(rand.Uint64N(uint64(len(windows))))
+	out.provisioningCursor.Store(rand.Uint64N(uint64(len(windows))))
+	for i := range out.jobCursors {
+		out.jobCursors[i].Store(rand.Uint64N(uint64(len(windows))))
+	}
 	return out, nil
 }
 
