@@ -21,6 +21,10 @@ func (s *Store) SocialList(
 	actor, kind, direction string,
 	q paging.Query,
 ) ([]json.RawMessage, error) {
+	return s.socialRows(ctx, actor, kind, direction, q, nil)
+}
+
+func (s *Store) socialRows(ctx context.Context, actor, kind, direction string, q paging.Query, ids []string) ([]json.RawMessage, error) {
 	query := ""
 	switch kind {
 	case "friends", "requests":
@@ -56,14 +60,14 @@ func (s *Store) SocialList(
 				query += ` AND f.requested_by<>$1`
 			}
 		}
-		query += ` AND ($2='' OR f.id>NULLIF($2,'')::uuid) AND f.created_at<=$3 ORDER BY f.id LIMIT $4`
+		query += ` AND ($2='' OR f.id>NULLIF($2,'')::uuid) AND f.created_at<=$3 AND ($5::uuid[] IS NULL OR f.id=ANY($5)) ORDER BY f.id LIMIT $4`
 	case "blocks":
 		query = `
 		SELECT jsonb_build_object(
 		        'user_id', u.id,
-		        'handle', u.handle,
-		        'display_name', u.display_name,
-		        'avatar', u.avatar,
+		        'handle', CASE WHEN u.state='ACTIVE' AND app.live_subject(u.id) THEN u.handle END,
+		        'display_name', CASE WHEN u.state='ACTIVE' AND app.live_subject(u.id) THEN u.display_name ELSE 'Deleted account' END,
+		        'avatar', CASE WHEN u.state='ACTIVE' AND app.live_subject(u.id) THEN u.avatar ELSE 'planet-sage' END,
 		        'created_at', b.created_at
 		    )
 		FROM app.user_blocks b
@@ -74,13 +78,14 @@ func (s *Store) SocialList(
 		        OR b.blocked_id > NULLIF($2, '')::uuid
 		    )
 		    AND b.created_at <= $3
+            AND ($5::uuid[] IS NULL OR b.blocked_id=ANY($5))
 		ORDER BY b.blocked_id
 		LIMIT $4
 		`
 	default:
 		return nil, fault.New("invalid_request")
 	}
-	return s.jsonRows(ctx, query, actor, q.After, q.Cutoff, q.Limit+1)
+	return s.jsonRows(ctx, query, actor, q.After, q.Cutoff, q.Limit+1, ids)
 }
 
 func (s *Store) jsonRows(ctx context.Context, query string, args ...any) ([]json.RawMessage, error) {
@@ -244,6 +249,10 @@ func (s *Store) GroupMembers(
 	actor, id string,
 	q paging.Query,
 ) ([]json.RawMessage, error) {
+	return s.groupMemberRows(ctx, actor, id, q, nil)
+}
+
+func (s *Store) groupMemberRows(ctx context.Context, actor, id string, q paging.Query, ids []string) ([]json.RawMessage, error) {
 	if _, e := s.Library(ctx, actor, library.Group, id); e != nil {
 		return nil, e
 	}
@@ -264,9 +273,10 @@ func (s *Store) GroupMembers(
 	        OR gm.member_user_id > NULLIF($3, '')::uuid
 	    )
 	    AND gm.created_at <= $4
+        AND ($6::uuid[] IS NULL OR u.id=ANY($6))
 	ORDER BY gm.member_user_id
 	LIMIT $5
-	`, actor, id, q.After, q.Cutoff, q.Limit+1)
+	`, actor, id, q.After, q.Cutoff, q.Limit+1, ids)
 }
 
 func (s *Store) SetMembership(
@@ -355,38 +365,18 @@ func (s *Store) AudiencePreview(
 	proposed []string,
 	q paging.Query,
 ) ([]json.RawMessage, error) {
+	return s.audienceRows(ctx, actor, categoryID, memoryID, proposed, q, nil)
+}
+
+func (s *Store) audienceRows(ctx context.Context, actor, categoryID, memoryID string, proposed []string, q paging.Query, ids []string) ([]json.RawMessage, error) {
 	if memoryID != "" {
-		return s.memoryAudience(ctx, actor, memoryID, q)
+		return s.memoryAudienceRows(ctx, actor, memoryID, q, ids)
 	}
-	nodes, e := s.Library(ctx, actor, library.Category, categoryID)
+	groups, e := s.audienceGroups(ctx, actor, categoryID, proposed)
 	if e != nil {
 		return nil, e
 	}
-	groups := proposed
-	if proposed == nil {
-		groups = nodes[0].GroupIDs
-	}
-	if nodes[0].Private {
-		groups = []string{}
-	}
-	if e = library.ValidateIDs(groups); e != nil {
-		return nil, e
-	}
-	var count int
-	if e = s.Pool.QueryRow(ctx, `SELECT count(*) FROM app.audience_groups WHERE owner_id=$1 AND id=ANY($2::uuid[])`, actor, groups).
-		Scan(&count); e != nil {
-		return nil, Translate(e)
-	}
-	if count != len(groups) {
-		return nil, fault.New("resource_not_found")
-	}
-	lifecycle := "PUBLISHED"
-	if memoryID != "" {
-		if e = s.Pool.QueryRow(ctx, `SELECT state FROM app.memories WHERE id=$1 AND owner_id=$2`, memoryID, actor).
-			Scan(&lifecycle); e != nil {
-			return nil, Translate(e)
-		}
-	}
+
 	return s.jsonRows(ctx, `
 	SELECT jsonb_build_object(
 	        'user_id', u.id,
@@ -408,10 +398,40 @@ func (s *Store) AudiencePreview(
 	        OR u.id > NULLIF($5, '')::uuid
 	    )
 	    AND gm.created_at <= $6
+        AND ($8::uuid[] IS NULL OR u.id=ANY($8))
 	GROUP BY u.id
 	ORDER BY u.id
 	LIMIT $7
-	`, actor, groups, lifecycle, categoryID, q.After, q.Cutoff, q.Limit+1)
+	`, actor, groups, "PUBLISHED", categoryID, q.After, q.Cutoff, q.Limit+1, ids)
+}
+
+func (s *Store) audienceGroups(ctx context.Context, actor, categoryID string, proposed []string) ([]string, error) {
+	nodes, e := s.Library(ctx, actor, library.Category, categoryID)
+	if e != nil {
+		return nil, e
+	}
+	groups := append([]string(nil), proposed...)
+	if proposed != nil && len(proposed) == 0 {
+		groups = []string{}
+	}
+	if proposed == nil {
+		groups = nodes[0].GroupIDs
+	}
+	if nodes[0].Private {
+		groups = []string{}
+	}
+	if e = library.ValidateIDs(groups); e != nil {
+		return nil, e
+	}
+	var count int
+	if e = s.Pool.QueryRow(ctx, `SELECT count(*) FROM app.audience_groups WHERE owner_id=$1 AND id=ANY($2::uuid[])`, actor, groups).
+		Scan(&count); e != nil {
+		return nil, Translate(e)
+	}
+	if count != len(groups) {
+		return nil, fault.New("resource_not_found")
+	}
+	return groups, nil
 }
 
 // FriendPreview never changes the session or permits browsing another owner's

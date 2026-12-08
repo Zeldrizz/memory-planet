@@ -142,15 +142,11 @@ type LibraryCommandsPort interface {
 }
 
 type SocialPort interface {
-	SocialList(ctx context.Context, actor, kind, direction string, q paging.Query) ([]json.RawMessage, error)
+	ListSocial(ctx context.Context, actor, kind, direction string, limit int, cursor string, keys securetoken.Keyring) (paging.Page[json.RawMessage], error)
 	Friendship(ctx context.Context, actor, id string) (json.RawMessage, error)
-	GroupMembers(ctx context.Context, actor, id string, q paging.Query) ([]json.RawMessage, error)
-	AudiencePreview(
-		ctx context.Context,
-		actor, categoryID, memoryID string,
-		proposed []string,
-		q paging.Query,
-	) ([]json.RawMessage, error)
+	ListGroupMembers(ctx context.Context, actor, id string, limit int, cursor string, keys securetoken.Keyring) (paging.Page[json.RawMessage], error)
+	PreviewAudience(ctx context.Context, actor, categoryID, memoryID string, proposed []string,
+		limit int, cursor string, keys securetoken.Keyring) (paging.Page[json.RawMessage], error)
 	FriendPreview(ctx context.Context, actor, id, viewer string) (map[string]any, error)
 	ProfileByID(ctx context.Context, actor, handle string) (json.RawMessage, error)
 }
