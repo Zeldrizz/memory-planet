@@ -32,19 +32,10 @@ func (s *Store) command(ctx context.Context, c memory.Command,
 		users = append(users, c.LockParticipants...)
 		slices.Sort(users)
 		users = slices.Compact(users)
-		for _, id := range users {
-			var active bool
-			if err := tx.QueryRow(ctx, `SELECT state='ACTIVE' AND app.live_subject(id)
-    FROM app.subjects WHERE id=$1 FOR UPDATE`, id).Scan(&active); err != nil {
-				return err
-			}
-			if !active && (id == c.Actor || slices.Contains(c.LockUsers, id)) {
-				if id == c.Actor {
-					return fault.New("authentication_required")
-				}
-				return fault.New("resource_not_found")
-			}
+		if err := lockCommandSubjects(ctx, tx, c, users); err != nil {
+			return err
 		}
+
 		var previous, result []byte
 		err := tx.QueryRow(ctx, `SELECT request_hash,safe_result,result_status FROM app.idempotency_records
    WHERE actor_id=$1 AND route_scope=$2 AND key_hash=$3 AND (expires_at>now() OR state='PENDING')`,
