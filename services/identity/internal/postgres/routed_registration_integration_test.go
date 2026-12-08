@@ -32,6 +32,7 @@ type registrationFixture struct {
 	admins  []*pgx.Conn
 	locals  []*postgres.Store
 	catalog *shards.Catalog
+	router  *shards.Router
 	epoch   string
 	hash    string
 }
@@ -47,7 +48,7 @@ func registrationDatabaseFor(t *testing.T, databaseName string) registrationFixt
 	catalog, router := identityRouter(t, fixture)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	t.Cleanup(cancel)
-	out := registrationFixture{ctx: ctx, catalog: catalog, epoch: fixture.Epoch}
+	out := registrationFixture{ctx: ctx, catalog: catalog, router: router, epoch: fixture.Epoch}
 	for _, node := range fixture.Nodes {
 		if err := migrations.Apply(ctx, node.MigrationDSN); err != nil {
 			t.Fatal(err)

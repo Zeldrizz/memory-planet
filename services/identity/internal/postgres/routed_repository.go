@@ -9,6 +9,7 @@ import (
 	wire "memoryplanet/contracts/identity"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/registration"
+	"memoryplanet/platform/events"
 	"memoryplanet/platform/fault"
 	security "memoryplanet/platform/securetoken"
 	"memoryplanet/platform/shards"
@@ -113,3 +114,9 @@ func (s *RoutedRepository) LookupHandle(ctx context.Context, handle string) (wir
 }
 
 var _ identity.Repository = (*RoutedRepository)(nil)
+
+func (s *RoutedRepository) RecoveryEpoch() string { return s.router.Catalog().Epoch() }
+
+func (s *RoutedRepository) OutboxRepository() (events.OutboxRepository, error) {
+	return events.NewRoutedOutbox(s.router)
+}

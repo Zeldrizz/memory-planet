@@ -8,25 +8,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 
 	adminwire "memoryplanet/contracts/administration"
 	"memoryplanet/identity/internal/config"
 	"memoryplanet/identity/internal/deletion"
 	"memoryplanet/identity/internal/mail"
-	"memoryplanet/identity/internal/postgres"
 	"memoryplanet/identity/internal/provisioning"
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/events"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/jobs"
 	"memoryplanet/platform/privacysink"
-	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/servicehttp"
 )
 
-func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *postgres.Store, logger *slog.Logger) error {
+func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger) error {
+	store := rt.repository
 	clients := map[string]provisioning.Participant{}
 	var mediaRPC servicehttp.RPC
 	deleters := map[string]deletion.Participant{}
@@ -64,7 +62,7 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 	journalClient := servicehttp.Client(journalTLS)
 	defer journalClient.CloseIdleConnections()
 	sink := privacysink.Client{HTTP: journalClient, Endpoint: journalURL}
-	privacyRunner := jobs.Runner{Repo: store, Role: "identity-privacy", Concurrency: 1, Logger: logger,
+	privacyRunner := jobs.Runner{Repo: store, Role: "identity-privacy", Concurrency: 1, Logger: logger, PollInterval: rt.pollInterval, ErrorInterval: rt.errorInterval,
 		Handlers: map[string]jobs.Handler{"PRIVACY_JOURNAL": privacyHandler(store, sink)}}
 	brokerTLS, err := identitytls.Client(cfg.TLS, "nats")
 	if err != nil {
@@ -82,13 +80,8 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 		return err
 	}
 	defer connection.Close()
-	relay := events.Relay{
-		Ready:     func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, pool, store.Epoch) },
-		Pool:      pool,
-		Producer:  "identity",
-		Epoch:     store.Epoch,
-		Publisher: events.JetStreamPublisher{Stream: stream},
-	}
+	relay := events.Relay{Repository: rt.outbox, Producer: "identity", Epoch: cfg.Epoch, Publisher: events.JetStreamPublisher{Stream: stream}}
+
 	address := os.Getenv("MP_SMTP_ADDR")
 	if address == "" {
 		return errors.New("identity SMTP address required")
@@ -108,17 +101,21 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 		RequireTLS:   !allowLocal,
 	}
 	runner := jobs.Runner{
-		Repo:        store,
-		Role:        "identity-mail",
-		Concurrency: 1,
-		Logger:      logger,
-		Handlers:    map[string]jobs.Handler{"MAIL": mail.Handler(mailConfig)},
+		Repo:          store,
+		Role:          "identity-mail",
+		Concurrency:   1,
+		PollInterval:  rt.pollInterval,
+		ErrorInterval: rt.errorInterval,
+		Logger:        logger,
+		Handlers:      map[string]jobs.Handler{"MAIL": mail.Handler(mailConfig)},
 	}
 	quotas := jobs.Runner{
-		Repo:        store,
-		Role:        "identity-quota",
-		Concurrency: 1,
-		Logger:      logger,
+		Repo:          store,
+		Role:          "identity-quota",
+		Concurrency:   1,
+		PollInterval:  rt.pollInterval,
+		ErrorInterval: rt.errorInterval,
+		Logger:        logger,
 		Handlers: map[string]jobs.Handler{
 			"ADMIN_QUOTA": func(ctx context.Context, job jobs.Job) error {
 				admission, err := store.AdminAdmissionFor(ctx, job.OwnerID, job.AggregateID)
@@ -148,9 +145,12 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 		},
 	}
 	var group sync.WaitGroup
-	group.Go(func() { loop(ctx, "provisioning", coordinator.Once, logger) })
-	group.Go(func() { loop(ctx, "outbox", relay.Once, logger) })
-	group.Go(func() { loop(ctx, "deletion", deletions.Once, logger) })
+	if rt.registration != nil {
+		group.Go(func() { loop(ctx, "registration", rt.registration, rt.pollInterval, rt.errorInterval, logger) })
+	}
+	group.Go(func() { loop(ctx, "provisioning", coordinator.Once, rt.pollInterval, rt.errorInterval, logger) })
+	group.Go(func() { loop(ctx, "outbox", relay.Once, rt.pollInterval, rt.errorInterval, logger) })
+	group.Go(func() { loop(ctx, "deletion", deletions.Once, rt.pollInterval, rt.errorInterval, logger) })
 	group.Go(func() { _ = privacyRunner.Run(ctx) })
 	group.Go(func() { _ = runner.Run(ctx) })
 	group.Go(func() { _ = quotas.Run(ctx) })
@@ -158,7 +158,7 @@ func Run(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, store *post
 	return nil
 }
 
-func loop(ctx context.Context, name string, once func(context.Context) (bool, error), logger *slog.Logger) {
+func loop(ctx context.Context, name string, once func(context.Context) (bool, error), pollInterval, errorInterval time.Duration, logger *slog.Logger) {
 	for ctx.Err() == nil {
 		work, err := once(ctx)
 		if err != nil && ctx.Err() == nil {
@@ -168,7 +168,11 @@ func loop(ctx context.Context, name string, once func(context.Context) (bool, er
 		if work && err == nil {
 			continue
 		}
-		timer := time.NewTimer(time.Second)
+		interval := pollInterval
+		if err != nil {
+			interval = errorInterval
+		}
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
