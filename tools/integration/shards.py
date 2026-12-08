@@ -235,6 +235,15 @@ CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
 \connect postgres
+CREATE DATABASE mp_identity_directory OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_directory FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_directory TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_directory
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
 CREATE DATABASE mp_identity_worker OWNER mp_identity_owner;
 REVOKE ALL ON DATABASE mp_identity_worker FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_identity_worker TO mp_identity_runtime,mp_identity_migration;
@@ -431,7 +440,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
-        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration")
+        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime")
         name = nodes[0]["container"]
         owned(name, token)
@@ -445,7 +454,7 @@ def run(image: str) -> None:
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
-                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary",
+                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary",
             )
         finally:
             owned(name, token)

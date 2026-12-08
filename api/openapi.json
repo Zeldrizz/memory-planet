@@ -9918,7 +9918,8 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "format": "uuid"
+              "maxLength": 2048,
+              "description": "Подписанный курсор предыдущей страницы. Привязан к администратору и фильтрам."
             }
           }
         ],
@@ -10038,8 +10039,9 @@
             "name": "cursor",
             "in": "query",
             "schema": {
-              "type": "integer",
-              "minimum": 1
+              "type": "string",
+              "maxLength": 2048,
+              "description": "Подписанный курсор предыдущей страницы. Привязан к администратору и фильтрам."
             }
           }
         ],
@@ -12917,7 +12919,7 @@
           },
           "next_cursor": {
             "type": "string",
-            "format": "uuid"
+            "maxLength": 2048
           }
         },
         "required": [
@@ -12948,8 +12950,9 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "type": "integer",
-            "minimum": 1
+            "type": "string",
+            "format": "uuid",
+            "description": "Постоянный ID записи аудита, сохраняемый при переносе корзины."
           },
           "actor_id": {
             "type": "string",
@@ -13016,8 +13019,8 @@
             "maxItems": 50
           },
           "next_cursor": {
-            "type": "integer",
-            "minimum": 1
+            "type": "string",
+            "maxLength": 2048
           }
         },
         "required": [

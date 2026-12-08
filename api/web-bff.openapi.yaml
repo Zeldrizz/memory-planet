@@ -6039,7 +6039,8 @@ paths:
         in: query
         schema:
           type: string
-          format: uuid
+          maxLength: 2048
+          description: Подписанный курсор предыдущей страницы. Привязан к администратору и фильтрам.
       responses:
         '200':
           description: Страница аккаунтов, соответствующих фильтрам.
@@ -6127,8 +6128,9 @@ paths:
       - name: cursor
         in: query
         schema:
-          type: integer
-          minimum: 1
+          type: string
+          maxLength: 2048
+          description: Подписанный курсор предыдущей страницы. Числовые ID отдельных баз не принимаются.
       responses:
         '200':
           description: Страница журнала действий администратора.
@@ -7843,7 +7845,7 @@ components:
           maxItems: 50
         next_cursor:
           type: string
-          format: uuid
+          maxLength: 2048
       required:
       - items
     AdminStoragePolicy:
@@ -7865,8 +7867,9 @@ components:
       additionalProperties: false
       properties:
         id:
-          type: integer
-          minimum: 1
+          type: string
+          format: uuid
+          description: Постоянный ID записи аудита, сохраняемый при переносе корзины.
         actor_id:
           type: string
           format: uuid
@@ -7917,8 +7920,8 @@ components:
             $ref: '#/components/schemas/AdminAuditEntry'
           maxItems: 50
         next_cursor:
-          type: integer
-          minimum: 1
+          type: string
+          maxLength: 2048
       required:
       - items
     AdminMutation:

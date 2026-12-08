@@ -10,6 +10,7 @@ import (
 	admin "memoryplanet/contracts/administration"
 	audit "memoryplanet/contracts/audit"
 	wire "memoryplanet/contracts/command"
+	"memoryplanet/identity/internal/administration"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/platform/fault"
 	"testing"
@@ -100,11 +101,11 @@ func TestProfileIdempotencyAndOperatorRole(t *testing.T) {
 	if err != nil || updated.IsAdmin || updated.AuthVersion != 3 {
 		t.Fatal("revoked role persists", err)
 	}
-	accounts, err := store.AdminAccounts(ctx, "", "", "")
+	accounts, err := store.AdminAccounts(ctx, administration.AccountQuery{Cutoff: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, _ := json.Marshal(accounts.Items[0])
+	encoded, _ := json.Marshal(accounts[0])
 	var fields map[string]any
 	if json.Unmarshal(encoded, &fields) != nil {
 		t.Fatal("account result")

@@ -136,7 +136,7 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
   const [accounts, setAccounts] = useState<Accounts>({ items: [] });
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [audit, setAudit] = useState<Audit>({ items: [] });
-  const [auditCursor, setAuditCursor] = useState(0);
+  const [auditCursor, setAuditCursor] = useState('');
   const [selected, setSelected] = useState<Account | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -188,7 +188,7 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
       setMessage(success);
       setLoading(true);
       setRevision((value) => value + 1);
-      setAuditCursor(0);
+      setAuditCursor('');
       return true;
     } catch (e) {
       if (e instanceof APIError && e.status === 401) {
@@ -430,10 +430,10 @@ function Dashboard({ session, onExpired }: { session: Session; onExpired: () => 
                 ))}
               </ol>
               <div className="admin-pagination">
-                {auditCursor > 0 && (
+                {auditCursor !== '' && (
                   <button
                     className="secondary-button"
-                    onClick={() => setAuditCursor(0)}
+                    onClick={() => setAuditCursor('')}
                     disabled={loading}
                   >
                     {t('Последние действия')}

@@ -58,3 +58,14 @@ test('cluster cover pages reject full summaries and more than one initial map co
   assert.doesNotThrow(()=>map([cover]))
   assert.throws(()=>map([cover,cover]),/1/)
 })
+
+
+test('administrative audit uses immutable UUIDs and opaque continuation', () => {
+  const actor = '00000000-0000-4000-8000-000000000001'
+  const item = { id: actor, actor_id: actor, target_id: '', action: 'quota.default', reason: 'Лимит', previous_limit_bytes: 0, limit_bytes: 1024, created_at: '2026-01-02T03:04:05Z' }
+  const validate = body => validateResponse('GET', '/api/v1/admin/audit', 200, 'application/json', body)
+  assert.doesNotThrow(() => validate({ items: [item], next_cursor: 'signed.cursor.value' }))
+  assert.throws(() => validate({ items: [{ ...item, id: 1 }] }), /string/)
+  assert.throws(() => validate({ items: [item], next_cursor: 1 }), /string/)
+  assert.throws(() => validate({ items: [{ ...item, LocalID: 1 }] }), /additional properties/)
+})

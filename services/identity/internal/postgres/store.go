@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,6 +60,11 @@ func Translate(err error) error {
 	var application *fault.Error
 	if errors.As(err, &application) {
 		return err
+	}
+	var connect *pgconn.ConnectError
+	var network net.Error
+	if errors.As(err, &connect) || errors.As(err, &network) {
+		return fault.Wrap("dependency_unavailable", err)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fault.Wrap("resource_not_found", err)

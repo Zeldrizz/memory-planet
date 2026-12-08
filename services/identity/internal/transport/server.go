@@ -33,6 +33,7 @@ type Server struct {
 	Directory      Directory
 	Deletions      Deletions
 	JournalKeys    securetoken.Keyring
+	CursorKeys     securetoken.Keyring
 	Profiles       Profiles
 	AdminQueries   AdminQueries
 	Administration Administration
@@ -267,7 +268,7 @@ func (s *Server) handle(next func(http.ResponseWriter, *http.Request) error) htt
 			code := fault.Code(err)
 			status := 500
 			switch code {
-			case "invalid_request", "invalid_token":
+			case "invalid_request", "invalid_token", "invalid_cursor":
 				status = 400
 			case "authentication_required", "invalid_credentials":
 				status = 401
