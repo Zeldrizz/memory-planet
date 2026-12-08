@@ -227,6 +227,16 @@ CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
 CREATE EXTENSION postgis;
 \connect postgres
+CREATE DATABASE mp_memories_operations OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_operations FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_operations TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_operations
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
 CREATE DATABASE mp_identity_registration OWNER mp_identity_owner;
 REVOKE ALL ON DATABASE mp_identity_registration FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_identity_registration TO mp_identity_runtime,mp_identity_migration;
@@ -526,7 +536,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
-        verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands")
+        verify(binaries[3], "TestRoutedMemoryReads|TestRoutedMemoryCommands|TestRoutedLibraryCommands|TestRoutedPrivacyOperations")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
@@ -538,7 +548,7 @@ def run(image: str) -> None:
                 flush=True,
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary")
-            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary")
+            verify(binaries[3], "TestMemoryReadsWithUnrelatedPausedPrimary|TestMemoryCommandsWithUnrelatedPausedPrimary|TestLibraryCommandsWithUnrelatedPausedPrimary|TestPrivacyOperationWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],

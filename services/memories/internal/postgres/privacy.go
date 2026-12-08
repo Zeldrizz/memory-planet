@@ -115,8 +115,12 @@ func (s *Store) PrivacyOperation(ctx context.Context, actor, id string) (map[str
 		Scan(&state); err != nil {
 		return nil, Translate(err)
 	}
+	return privacyOperationView(id, state), nil
+}
+
+func privacyOperationView(id, state string) map[string]any {
 	if state == "PENDING" {
 		state = "APPLIED_PENDING_JOURNAL"
 	}
-	return map[string]any{"operation_id": id, "owner": "memories", "privacy_state": state, "effective": true}, nil
+	return map[string]any{"operation_id": id, "owner": "memories", "privacy_state": state, "effective": true}
 }

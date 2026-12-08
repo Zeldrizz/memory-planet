@@ -145,13 +145,23 @@ func (r *RoutedCommands) accept(ctx context.Context, s *Store, w ownerCommandWor
 	return w, false, err
 }
 
+const ownerWorkflowSelect = `SELECT id::text,actor_id::text,target_id::text,route_scope,key_hash,request_hash,payload_hash,binding_hash,
+    recovery_epoch::text,state,coalesce(payload_key_id,''),payload_encrypted,outcome,receipt_hash,correlation_id::text
+    FROM app.owner_commands `
+
 func readOwnerWorkflow(ctx context.Context, s *Store, actor, id, scope string, key []byte) (ownerCommandWorkflow, error) {
+	return scanOwnerWorkflow(s.Pool.QueryRow(ctx, ownerWorkflowSelect+`
+        WHERE actor_id=$1 AND (($2<>'' AND id=NULLIF($2,'')::uuid) OR ($2='' AND route_scope=$3 AND key_hash=$4))
+        FOR UPDATE`, actor, id, scope, key), s.Epoch)
+}
+
+// Terminal receipts are immutable. Read-only callers validate the same binding
+// and receipt without taking the execution path's exclusive row lock.
+func scanOwnerWorkflow(row pgx.Row, epoch string) (ownerCommandWorkflow, error) {
 	var w ownerCommandWorkflow
 	var outcome []byte
-	err := s.Pool.QueryRow(ctx, `SELECT id::text,actor_id::text,target_id::text,route_scope,key_hash,request_hash,payload_hash,binding_hash,
-        recovery_epoch::text,state,coalesce(payload_key_id,''),payload_encrypted,outcome,receipt_hash,correlation_id::text FROM app.owner_commands
-        WHERE actor_id=$1 AND (($2<>'' AND id=NULLIF($2,'')::uuid) OR ($2='' AND route_scope=$3 AND key_hash=$4)) FOR UPDATE`, actor, id, scope, key).
-		Scan(&w.id, &w.actor, &w.target, &w.scope, &w.keyHash, &w.requestHash, &w.payloadHash, &w.binding, &w.epoch, &w.state, &w.keyID, &w.sealed, &outcome, &w.receiptHash, &w.correlation)
+	err := row.Scan(&w.id, &w.actor, &w.target, &w.scope, &w.keyHash, &w.requestHash, &w.payloadHash,
+		&w.binding, &w.epoch, &w.state, &w.keyID, &w.sealed, &outcome, &w.receiptHash, &w.correlation)
 	if err != nil {
 		return ownerCommandWorkflow{}, err
 	}
@@ -159,7 +169,7 @@ func readOwnerWorkflow(ctx context.Context, s *Store, actor, id, scope string, k
 	if !bytes.Equal(expected[:], w.binding) {
 		return ownerCommandWorkflow{}, fault.New("state_conflict")
 	}
-	if w.epoch != s.Epoch {
+	if w.epoch != epoch {
 		return ownerCommandWorkflow{}, fault.New("dependency_unavailable")
 	}
 	if w.state != "ACCEPTED" {
