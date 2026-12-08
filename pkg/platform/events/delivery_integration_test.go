@@ -49,7 +49,7 @@ func TestTransactionalDeliveryAndReplay(t *testing.T) {
 	defer cancel()
 	if _, err := pool.Exec(
 		ctx,
-		Schema+`CREATE TABLE effects(id uuid PRIMARY KEY, count int NOT NULL);`,
+		Schema+OwnerSchema+`CREATE TABLE effects(id uuid PRIMARY KEY, count int NOT NULL);`,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestDeliveryPreservesCausalityIntoLocalTransaction(t *testing.T) {
 	pool := testkit.Database(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := pool.Exec(ctx, Schema); err != nil {
+	if _, err := pool.Exec(ctx, Schema+OwnerSchema); err != nil {
 		t.Fatal(err)
 	}
 	event := eventFixture()

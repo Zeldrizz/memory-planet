@@ -119,7 +119,7 @@ func (s *RoutedInbox) RequestReplay(ctx context.Context, owner, producer, id str
 	return s.router.WithOwner(ctx, owner, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
 		var body, digest []byte
 		if err := tx.QueryRow(ctx, `SELECT envelope,envelope_sha256 FROM runtime.quarantine
-          WHERE producer=$1 AND event_id=$2 AND resolved_at IS NULL FOR UPDATE`, producer, id).Scan(&body, &digest); err != nil {
+          WHERE producer=$1 AND event_id=$2 AND owner_id=$3 AND resolved_at IS NULL FOR UPDATE`, producer, id, owner).Scan(&body, &digest); err != nil {
 			return err
 		}
 		var event wire.Envelope

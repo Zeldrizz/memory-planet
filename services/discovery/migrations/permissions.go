@@ -53,6 +53,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	Sequences: []string{},
 	Execute:   []string{shards.OwnerBucketSignature, shards.RequireBucketSignature, shards.ShardSignature, shards.CurrentBucketsSignature},
 	DeniedFunctions: []string{
+		"runtime.bind_event_owner()",
+		"runtime.guard_inbox_identity()",
 		"app.queue_retired_builds()",
 		"runtime.enforce_recovery_barrier()",
 		"runtime.install_recovery_guards()",

@@ -24,5 +24,6 @@ func Apply(ctx context.Context, dsn string) error {
 		}
 		steps = append(steps, migration.Migration{Name: entry.Name(), SQL: string(source)})
 	}
+	steps = append(steps, migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema})
 	return migration.Apply(ctx, dsn, "media", steps, runtimePolicy)
 }
