@@ -395,7 +395,7 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
-        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration")
+        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion")
         name = nodes[0]["container"]
         owned(name, token)
         command("docker", "pause", name)
@@ -408,7 +408,7 @@ def run(image: str) -> None:
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
-                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary",
+                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary",
             )
         finally:
             owned(name, token)

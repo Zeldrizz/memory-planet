@@ -64,6 +64,12 @@ func (s *Store) DeleteAccount(ctx context.Context, session identity.Session, c c
 }
 
 func (s *Store) ClaimDeletion(ctx context.Context) (deletion.Work, error) {
+	return s.claimDeletion(ctx, nil, nil)
+}
+
+// A routed caller supplies the indexed candidate selected on the owning shard.
+// A local caller retains the original queue behavior.
+func (s *Store) claimDeletion(ctx context.Context, owner, workflow any) (deletion.Work, error) {
 	work := deletion.Work{Lease: uuid.NewString(), Complete: map[string]bool{}}
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		var blocked bool
@@ -79,11 +85,13 @@ func (s *Store) ClaimDeletion(ctx context.Context) (deletion.Work, error) {
 			`WITH candidate AS (
    SELECT id FROM app.account_deletions WHERE state='PENDING' AND available_at<=clock_timestamp()
     AND (lease_until IS NULL OR lease_until<clock_timestamp()) AND recovery_epoch=$2
+    AND ($3::uuid IS NULL OR owner_id=$3) AND ($4::uuid IS NULL OR id=$4)
    ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
-   UPDATE app.account_deletions d SET lease_token=$1,lease_until=clock_timestamp()+interval '90 seconds',attempts=attempts+1
+   UPDATE app.account_deletions d SET lease_token=$1,lease_until=clock_timestamp()+interval '90 seconds',attempts=least(attempts,2147483646)+1
    FROM candidate WHERE d.id=candidate.id RETURNING d.id::text,d.owner_id::text,d.generation,d.recovery_epoch::text`,
 			work.Lease,
 			s.Epoch,
+			owner, workflow,
 		).Scan(&work.Command.WorkflowID, &work.Command.OwnerID, &work.Command.Generation, &work.Command.RecoveryEpoch)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return deletion.ErrEmpty
@@ -176,19 +184,27 @@ func (s *Store) RetryDeletion(ctx context.Context, work deletion.Work) error {
 	})
 }
 
+// Only completed participant receipts plus the durable restrictive journal
+// admission allow either releasing a login or anonymizing the account.
+func deletionReady(ctx context.Context, tx pgx.Tx, work deletion.Work) (bool, error) {
+	var ready bool
+	err := tx.QueryRow(ctx, `SELECT
+   (SELECT count(*)=4 AND bool_and(complete) FROM app.account_deletion_participants WHERE workflow_id=$1)
+   AND EXISTS(SELECT 1 FROM app.privacy_intents WHERE id=$1 AND owner_id=$2 AND state='DURABLE'
+    AND action='ACCOUNT_DELETE' AND envelope_hash=journal_reference)
+   AND NOT EXISTS(SELECT 1 FROM app.privacy_intents WHERE owner_id=$2 AND state='PENDING')`,
+		work.Command.WorkflowID, work.Command.OwnerID).Scan(&ready)
+	return ready, err
+}
+
 func (s *Store) FinalizeDeletion(ctx context.Context, work deletion.Work) (bool, error) {
 	complete := false
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		if err := deletionFence(ctx, tx, work); err != nil {
 			return err
 		}
-		var ready bool
-		if err := tx.QueryRow(ctx, `SELECT
-   (SELECT count(*)=4 AND bool_and(complete) FROM app.account_deletion_participants WHERE workflow_id=$1)
-   AND EXISTS(SELECT 1 FROM app.privacy_intents WHERE id=$1 AND owner_id=$2 AND state='DURABLE'
-    AND envelope_hash=journal_reference)
-   AND NOT EXISTS(SELECT 1 FROM app.privacy_intents WHERE owner_id=$2 AND state='PENDING')`,
-			work.Command.WorkflowID, work.Command.OwnerID).Scan(&ready); err != nil {
+		ready, err := deletionReady(ctx, tx, work)
+		if err != nil {
 			return err
 		}
 		if !ready {
@@ -238,7 +254,10 @@ func (s *Store) FinalizeDeletion(ctx context.Context, work deletion.Work) (bool,
 		complete = true
 		return nil
 	})
-	return complete, err
+	if err != nil {
+		return false, err
+	}
+	return complete, nil
 }
 
 // DeletionProof exposes only the immutable restrictive admission. A successful
@@ -253,4 +272,16 @@ func (s *Store) DeletionProof(ctx context.Context, id string) (wire.DeleteProof,
         AND p.state='DURABLE' AND p.envelope_hash=p.journal_reference`, id, s.Epoch).
 		Scan(&out.Command.WorkflowID, &out.Command.OwnerID, &out.Command.Generation, &out.Command.RecoveryEpoch, &out.JournalReference)
 	return out, Translate(err)
+}
+
+// The owner hint is checked even when two users share a physical database.
+func (s *Store) DeletionProofFor(ctx context.Context, owner, id string) (wire.DeleteProof, error) {
+	out, err := s.DeletionProof(ctx, id)
+	if err != nil {
+		return wire.DeleteProof{}, err
+	}
+	if out.Command.OwnerID != owner {
+		return wire.DeleteProof{}, fault.New("resource_not_found")
+	}
+	return out, nil
 }

@@ -17,7 +17,7 @@ import (
 )
 
 type Deletions interface {
-	DeletionProof(context.Context, string) (wire.DeleteProof, error)
+	DeletionProofFor(context.Context, string, string) (wire.DeleteProof, error)
 	DeleteAccount(
 		context.Context,
 		identity.Session,
@@ -37,7 +37,15 @@ func (s *Server) deletionRoutes(mux *http.ServeMux) {
 			if err != nil || id == uuid.Nil {
 				return fault.New("invalid_request")
 			}
-			proof, err := s.Deletions.DeletionProof(r.Context(), id.String())
+			owners := r.URL.Query()["owner"]
+			if len(owners) != 1 {
+				return fault.New("invalid_request")
+			}
+			owner, err := uuid.Parse(owners[0])
+			if err != nil || owner == uuid.Nil || owner.String() != owners[0] {
+				return fault.New("invalid_request")
+			}
+			proof, err := s.Deletions.DeletionProofFor(r.Context(), owner.String(), id.String())
 			if err != nil {
 				return err
 			}

@@ -64,7 +64,7 @@ func TestDeletionRequiresCanonicalDurableProofAfterFence(t *testing.T) {
 				if !repository.fenced {
 					t.Error("network proof fetch before local fence")
 				}
-				if r.Method != "GET" || r.URL.Path != "/internal/v1/account-deletions/"+command.WorkflowID {
+				if r.Method != "GET" || r.URL.Path != "/internal/v1/account-deletions/"+command.WorkflowID || r.URL.Query().Get("owner") != command.OwnerID {
 					t.Error("unexpected proof request")
 				}
 				if mode == "pending" {
