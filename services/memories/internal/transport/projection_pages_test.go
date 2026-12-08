@@ -41,7 +41,7 @@ func TestProjectionRoutesForwardCompletePagesAfterCommit(t *testing.T) {
 				authority := authorityFixture{actor: uuid.NewString()}
 				repo := &projectionPageRepository{}
 				server := Server{Authority: authority, Access: access.Service{Directory: authority, Relations: noRelations{}}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-				server.Within = func(_ context.Context, _ access.Snapshot, fn func(Repository) error) error {
+				server.Within = func(_ context.Context, _ RequestScope, fn func(Repository) error) error {
 					if err := fn(repo); err != nil {
 						return err
 					}

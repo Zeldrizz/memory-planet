@@ -108,7 +108,7 @@ func (s *Server) attachmentRoutes(mux *http.ServeMux) {
 func (s *Server) delegatedAttachment(
 	w http.ResponseWriter,
 	r *http.Request,
-	scope string,
+	permission string,
 	fn func(Repository, string) (any, error),
 ) error {
 	const prefix = "Bearer "
@@ -116,16 +116,16 @@ func (s *Server) delegatedAttachment(
 	if !strings.HasPrefix(header, prefix) {
 		return fault.New("authentication_required")
 	}
-	claims, err := s.Authority.Authorize(r.Context(), strings.TrimPrefix(header, prefix), r.TLS, scope)
+	claims, err := s.Authority.Authorize(r.Context(), strings.TrimPrefix(header, prefix), r.TLS, permission)
 	if err != nil {
 		return err
 	}
-	snapshot, err := s.Access.Prepare(r.Context(), claims.Subject, nil)
+	scope, err := s.requestScope(w, r, claims.Subject, nil)
 	if err != nil {
 		return err
 	}
 	var out any
-	err = s.Within(r.Context(), snapshot, func(repo Repository) error {
+	err = s.Within(r.Context(), scope, func(repo Repository) error {
 		var callErr error
 		out, callErr = fn(repo, claims.Subject)
 		return callErr

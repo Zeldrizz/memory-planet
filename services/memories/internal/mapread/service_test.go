@@ -79,7 +79,7 @@ func TestOptionalProjectionNeverKeepsSQLTransactionAcrossRPC(t *testing.T) {
 			}
 			service := Service{
 				Access: a,
-				Within: func(ctx context.Context, s access.Snapshot, fn func(Repository) error) error {
+				Within: func(ctx context.Context, s access.Snapshot, _ []string, fn func(Repository) error) error {
 					if inside {
 						t.Fatal("nested transaction")
 					}

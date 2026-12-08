@@ -181,8 +181,8 @@ func TestRoutedMapIndex(t *testing.T) {
 	t.Cleanup(func() { _ = mutation.Close(context.Background()) })
 	server := candidateHTTPServer(t, index)
 	service := mapread.Service{Access: source, Keys: keys, Index: mapread.HTTPIndex{RPC: servicehttp.RPC{HTTP: candidateHTTPClient(t, "memories"), Endpoint: server.URL}},
-		Within: func(ctx context.Context, snapshot access.Snapshot, fn func(mapread.Repository) error) error {
-			request, err := f.reads.MapRequest(snapshot, []string{f.b})
+		Within: func(ctx context.Context, snapshot access.Snapshot, owners []string, fn func(mapread.Repository) error) error {
+			request, err := f.reads.MapRequest(snapshot, owners)
 			if err != nil {
 				return err
 			}
@@ -413,8 +413,8 @@ func TestMapIndexWithUnrelatedPausedPrimary(t *testing.T) {
 	server := candidateHTTPServer(t, index)
 	source := mapread.Service{Access: access.Service{Directory: directory, Relations: noCommandRelations{}}, Keys: memoryReadKeys(),
 		Index: mapread.HTTPIndex{RPC: servicehttp.RPC{HTTP: candidateHTTPClient(t, "memories"), Endpoint: server.URL}},
-		Within: func(ctx context.Context, snapshot access.Snapshot, fn func(mapread.Repository) error) error {
-			repo, err := reads.MapRequest(snapshot, []string{owner})
+		Within: func(ctx context.Context, snapshot access.Snapshot, owners []string, fn func(mapread.Repository) error) error {
+			repo, err := reads.MapRequest(snapshot, owners)
 			if err != nil {
 				return err
 			}

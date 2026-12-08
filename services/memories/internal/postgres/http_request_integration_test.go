@@ -1,0 +1,250 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	identity "memoryplanet/contracts/identity"
+	"memoryplanet/memories/internal/access"
+	"memoryplanet/memories/internal/mapread"
+	"memoryplanet/memories/internal/memory"
+	"memoryplanet/memories/internal/postgres"
+	"memoryplanet/memories/internal/transport"
+	"memoryplanet/platform/delegation"
+	"memoryplanet/platform/fault"
+	"memoryplanet/platform/identitytls"
+	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/shards"
+	"memoryplanet/platform/testkit"
+)
+
+// Identity authorization is controlled here. TLS, HTTP handlers, fresh status
+// selection, physical SQL routing, commands, receipts and cursor checks are real.
+type requestHTTPAuthority struct{ access.Directory }
+
+func (a requestHTTPAuthority) Authorize(_ context.Context, token string, _ *tls.ConnectionState, scope string) (delegation.Claims, error) {
+	var claims delegation.Claims
+	id, err := uuid.Parse(token)
+	if err != nil || id == uuid.Nil || token != id.String() || scope != "memory:user-command" {
+		return claims, fault.New("authentication_required")
+	}
+	claims.Subject = token
+	return claims, nil
+}
+func (a requestHTTPAuthority) LookupHandle(context.Context, string) (identity.ProfileCard, error) {
+	return identity.ProfileCard{}, fault.New("resource_not_found")
+}
+
+func routedRequestHTTP(t *testing.T, router *shards.Router, directory access.Directory) *httptest.Server {
+	t.Helper()
+	reads, err := postgres.NewRoutedReads(router)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := postgres.NewRoutedRepository(router, directory, memoryReadKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := access.Service{Directory: directory, Relations: reads}
+	server := transport.Server{
+		Authority: requestHTTPAuthority{Directory: directory}, Access: authority,
+		Keys:  transport.Keys{Cursor: memoryReadKeys(), Journal: memoryReadKeys()},
+		Ready: router.CheckOpen, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Within: func(ctx context.Context, scope transport.RequestScope, fn func(transport.Repository) error) error {
+			repo, err := root.Request(scope.Snapshot, scope.Owner, scope.Candidates)
+			if err != nil {
+				return err
+			}
+			return fn(repo)
+		},
+		Map: mapread.Service{Access: authority, Keys: memoryReadKeys(), Within: func(ctx context.Context, snapshot access.Snapshot, owners []string, fn func(mapread.Repository) error) error {
+			repo, err := reads.MapRequest(snapshot, owners)
+			if err != nil {
+				return err
+			}
+			return fn(repo)
+		}},
+	}
+	tlsConfig, err := identitytls.Server(indexTLSFiles("memories"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := httptest.NewUnstartedServer(server.Handler())
+	api.TLS = tlsConfig
+	api.StartTLS()
+	t.Cleanup(api.Close)
+	return api
+}
+
+func requestHTTPClient(t *testing.T, workload string) *http.Client {
+	t.Helper()
+	config, err := identitytls.Client(indexTLSFiles(workload), "memories")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := servicehttp.Client(config)
+	t.Cleanup(client.CloseIdleConnections)
+	return client
+}
+
+type requestHTTPResponse struct {
+	status  int
+	body    []byte
+	headers http.Header
+}
+
+func publicMemoryHTTP(t *testing.T, client *http.Client, api, actor, method, path string, body any, headers http.Header) requestHTTPResponse {
+	t.Helper()
+	var input io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input = bytes.NewReader(raw)
+	}
+	r, err := http.NewRequestWithContext(t.Context(), method, api+"/internal/v1/public"+path, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header = headers.Clone()
+	if r.Header == nil {
+		r.Header = make(http.Header)
+	}
+	r.Header.Set("Authorization", "Bearer "+actor)
+	if body != nil {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	response, err := client.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return requestHTTPResponse{status: response.StatusCode, body: raw, headers: response.Header}
+}
+
+func TestRoutedPublicHTTPRequests(t *testing.T) {
+	f := memoryReadsFixtureFor(t, "mp_memories_http")
+	prepareCommandOwners(t, f)
+	_, router := memoryReadRouterWithLimit(t, f.source, 1, 1)
+	directory := &socialDirectory{inner: commandAuthority(f), admins: f.admins}
+	api := routedRequestHTTP(t, router, directory)
+	client := requestHTTPClient(t, "web-bff")
+	keys := http.Header{"Idempotency-Key": []string{uuid.NewString()}}
+	read := func(actor, path string) requestHTTPResponse {
+		return publicMemoryHTTP(t, client, api.URL, actor, "GET", path, nil, nil)
+	}
+
+	t.Run("detail_uses_owner_hint_and_never_uses_a_co_located_wrong_owner", func(t *testing.T) {
+		id := f.records[f.b][0]
+		response := read(f.actor, "/api/v1/memories/"+id+"?owner_id="+f.b)
+		var record memory.Record
+		if json.Unmarshal(response.body, &record) != nil || response.status != 200 || record.OwnerID != f.b {
+			t.Fatal(response.status, string(response.body))
+		}
+		for _, hint := range []string{"", "?owner_id=" + f.a} {
+			denied := read(f.actor, "/api/v1/memories/"+id+hint)
+			if denied.status != 404 {
+				t.Fatal("wrong owner found a foreign resource", denied.status, string(denied.body))
+			}
+		}
+		coLocated := read(f.actor, "/api/v1/memories/"+f.records[f.actor][0]+"?owner_id="+f.a)
+		if coLocated.status != 404 {
+			t.Fatal("co-located owner bypassed the row predicate", coLocated.status, string(coLocated.body))
+		}
+	})
+
+	t.Run("create_replay_update_and_read_use_the_same_owner_scope", func(t *testing.T) {
+		input := createInput("Real HTTP command")
+		created := publicMemoryHTTP(t, client, api.URL, f.b, "POST", "/api/v1/memories", input, keys)
+		var record memory.Record
+		if json.Unmarshal(created.body, &record) != nil || created.status != 201 || record.OwnerID != f.b || record.ID == "" {
+			t.Fatal(created.status, string(created.body))
+		}
+		replay := publicMemoryHTTP(t, client, api.URL, f.b, "POST", "/api/v1/memories", input, keys)
+		var repeated memory.Record
+		if json.Unmarshal(replay.body, &repeated) != nil || replay.status != 201 || repeated.ID != record.ID {
+			t.Fatal("public replay changed resource", replay.status, string(replay.body))
+		}
+		updated := publicMemoryHTTP(t, client, api.URL, f.b, "PATCH", "/api/v1/memories/"+record.ID, map[string]string{"title": "Changed through HTTP"}, http.Header{"Idempotency-Key": []string{uuid.NewString()}, "If-Match": []string{created.headers.Get("ETag")}})
+		if updated.status != 200 {
+			t.Fatal(updated.status, string(updated.body))
+		}
+		if out := read(f.b, "/api/v1/memories/"+record.ID); out.status != 200 || !bytes.Contains(out.body, []byte("Changed through HTTP")) {
+			t.Fatal(out.status, string(out.body))
+		}
+	})
+
+	t.Run("one_author_map_and_both_cluster_routes_keep_identical_owner_binding", func(t *testing.T) {
+		directory.fail = f.a
+		defer func() { directory.fail = "" }()
+		list := read(f.actor, "/api/v1/memories?owner=friends&author_id="+f.b+"&limit=100")
+		var page memory.Page
+		if json.Unmarshal(list.body, &page) != nil || list.status != 200 || len(page.Items) != 23 {
+			t.Fatal(list.status, string(list.body))
+		}
+		response := read(f.actor, "/api/v1/map/memories?owner=friends&author_id="+f.b+"&west=69&east=70&south=41&north=42&zoom=7")
+		var mapped struct {
+			Items []memory.MapItem `json:"items"`
+		}
+		if json.Unmarshal(response.body, &mapped) != nil || response.status != 200 || len(mapped.Items) != 1 || mapped.Items[0].Count != 23 {
+			t.Fatal(response.status, string(response.body))
+		}
+		for _, route := range []string{"expand", "previews"} {
+			out := publicMemoryHTTP(t, client, api.URL, f.actor, "POST", "/api/v1/map/clusters/"+route, map[string]any{"cluster_token": mapped.Items[0].Token, "limit": 100}, nil)
+			if out.status != 200 {
+				t.Fatal("map and expansion selected different owners", route, out.status, string(out.body))
+			}
+			if route == "expand" {
+				if json.Unmarshal(out.body, &page) != nil || len(page.Items) != 23 {
+					t.Fatal(string(out.body))
+				}
+			}
+		}
+		if out := read(f.actor, "/api/v1/memories"); out.status != 503 {
+			t.Fatal("aggregate dropped required unavailable owner", out.status, string(out.body))
+		}
+	})
+
+	t.Run("public_routes_reject_another_mtls_workload", func(t *testing.T) {
+		out := publicMemoryHTTP(t, requestHTTPClient(t, "media"), api.URL, f.b, "GET", "/api/v1/memories/"+f.records[f.b][0], nil, nil)
+		if out.status != 403 {
+			t.Fatal(out.status, string(out.body))
+		}
+	})
+}
+
+func TestPublicHTTPWithUnrelatedPausedPrimary(t *testing.T) {
+	f := testkit.SQLShards(t, "mp_memories_http")
+	_, router := memoryReadRouterWithLimit(t, f, 1, 1)
+	owner := "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93"
+	directory := &commandDirectory{statuses: map[string]identity.AccountStatus{owner: {ID: owner, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true, Handle: "read_" + owner[:8], DisplayName: "Healthy HTTP owner", Avatar: "planet-sage"}}}
+	api := routedRequestHTTP(t, router, directory)
+	client := requestHTTPClient(t, "web-bff")
+	started := time.Now()
+	out := publicMemoryHTTP(t, client, api.URL, owner, "POST", "/api/v1/memories", createInput("Healthy B over HTTP"), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
+	var record memory.Record
+	if json.Unmarshal(out.body, &record) != nil || out.status != 201 || record.OwnerID != owner {
+		t.Fatal(out.status, string(out.body))
+	}
+	out = publicMemoryHTTP(t, client, api.URL, owner, "GET", "/api/v1/memories/"+record.ID, nil, nil)
+	if out.status != 200 {
+		t.Fatal(out.status, string(out.body))
+	}
+	t.Logf("Real mTLS public HTTP created and read healthy B data with A physically paused in %s", time.Since(started))
+}

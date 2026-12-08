@@ -12,7 +12,7 @@ type CreationObserver interface {
 	Created(observability.Resource)
 }
 
-// Defer observation to authenticated(), which owns the outer transaction boundary.
+// Defer observation until authenticated() has completed the repository boundary.
 // Replayed commands keep their 201 response but must not count as new resources.
 func created(w http.ResponseWriter, result memory.Mutation, resource observability.Resource) {
 	if result.Status != http.StatusCreated || result.Replayed {

@@ -30,7 +30,7 @@ type Repository interface {
 
 // Scope supplies a repository bound to fresh facts. Its callback completes
 // before any index RPC; repositories own their physical SQL root lifetimes.
-type Scope func(context.Context, access.Snapshot, func(Repository) error) error
+type Scope func(context.Context, access.Snapshot, []string, func(Repository) error) error
 type Access interface {
 	Prepare(context.Context, string, []string) (access.Snapshot, error)
 	PrepareOwners(context.Context, string, []string) (access.Snapshot, error)
@@ -66,12 +66,23 @@ func (s Service) Read(
 	if err != nil {
 		return nil, err
 	}
+	selected := func(snapshot access.Snapshot) []string {
+		if owner != "" {
+			return []string{owner}
+		}
+		owners := make([]string, 0, len(snapshot.Statuses))
+		for _, status := range snapshot.Statuses {
+			owners = append(owners, status.ID)
+		}
+		return owners
+	}
 	var proof *wire.Candidates
 	if owner != "" && s.Index != nil {
 		var revision wire.Revision
 		err = s.Within(
 			ctx,
 			snapshot,
+			selected(snapshot),
 			func(repo Repository) error {
 				var err error
 				revision, err = repo.SpatialRevision(ctx, owner)
@@ -100,7 +111,7 @@ func (s Service) Read(
 		}
 	}
 	var out []memory.MapItem
-	err = s.Within(ctx, snapshot, func(repo Repository) error {
+	err = s.Within(ctx, snapshot, selected(snapshot), func(repo Repository) error {
 		var e error
 		out, e = repo.MapCandidates(ctx, actor, f, b, zoom, s.Keys, proof)
 		return e
