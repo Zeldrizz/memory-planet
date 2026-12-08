@@ -43,9 +43,13 @@ func (r *RoutedUploads) status(ctx context.Context, owner string) (identity.Acco
 }
 
 func (r *RoutedUploads) validPreparation(owner, id string, input wire.Preparation) bool {
+	return validOwnedPreparation(r.reads.router.Catalog().Epoch(), owner, id, input)
+}
+
+func validOwnedPreparation(epoch, owner, id string, input wire.Preparation) bool {
 	f := input.Fence
 	if attachment.ValidateFence(f) != nil || f.OwnerID != owner || f.UploadID != id ||
-		f.RecoveryEpoch != r.reads.router.Catalog().Epoch() || len(input.RequestHash) != 32 || input.Kind != uploads.Kind(input.Input) {
+		f.RecoveryEpoch != epoch || len(input.RequestHash) != 32 || input.Kind != uploads.Kind(input.Input) {
 		return false
 	}
 	normalized := input.Input
