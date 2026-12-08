@@ -5,10 +5,12 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 
 	"github.com/google/uuid"
 	"memoryplanet/platform/identitytls"
 	security "memoryplanet/platform/securetoken"
+	"memoryplanet/platform/shards"
 )
 
 type Keys struct {
@@ -17,19 +19,28 @@ type Keys struct {
 	Mail    security.Keyring `json:"mail"`
 }
 type Config struct {
-	Listen, DSN, Epoch, Origin, SigningKey, SigningKeyID string
-	TLS                                                  identitytls.Files
-	Keys                                                 Keys
+	ShardCatalogFile string
+	ShardOptions     shards.Options
+	Listen           string
+	DSN              string
+	Epoch            string
+	Origin           string
+	SigningKey       string
+	SigningKeyID     string
+	TLS              identitytls.Files
+	Keys             Keys
 }
 
 func Load() (Config, error) {
 	result := Config{
-		Listen:       os.Getenv("MP_LISTEN"),
-		DSN:          os.Getenv("MP_DATABASE_URL"),
-		Epoch:        os.Getenv("MP_RECOVERY_EPOCH"),
-		Origin:       os.Getenv("MP_PUBLIC_ORIGIN"),
-		SigningKey:   os.Getenv("MP_SIGNING_KEY_FILE"),
-		SigningKeyID: os.Getenv("MP_SIGNING_KEY_ID"),
+		ShardCatalogFile: os.Getenv("MP_SHARD_CATALOG_FILE"),
+		ShardOptions:     shards.DefaultOptions(),
+		Listen:           os.Getenv("MP_LISTEN"),
+		DSN:              os.Getenv("MP_DATABASE_URL"),
+		Epoch:            os.Getenv("MP_RECOVERY_EPOCH"),
+		Origin:           os.Getenv("MP_PUBLIC_ORIGIN"),
+		SigningKey:       os.Getenv("MP_SIGNING_KEY_FILE"),
+		SigningKeyID:     os.Getenv("MP_SIGNING_KEY_ID"),
 		TLS: identitytls.Files{
 			Certificate: os.Getenv("MP_TLS_CERT_FILE"),
 			Key:         os.Getenv("MP_TLS_KEY_FILE"),
@@ -38,8 +49,15 @@ func Load() (Config, error) {
 	}
 	epoch, err := uuid.Parse(result.Epoch)
 	if err != nil || epoch == uuid.Nil || epoch.String() != result.Epoch || result.Listen == "" ||
-		result.DSN == "" {
+		(result.DSN == "") == (result.ShardCatalogFile == "") {
 		return result, errors.New("identity configuration incomplete")
+	}
+	if value := os.Getenv("MP_DATABASE_MAX_CONNS_PER_SHARD"); value != "" {
+		count, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || count < 1 || count > 200 {
+			return result, errors.New("invalid identity shard connection limit")
+		}
+		result.ShardOptions.MaxConnsPerShard = int32(count)
 	}
 	origin, err := url.Parse(result.Origin)
 	if err != nil || origin.Host == "" || (origin.Scheme != "https" && origin.Scheme != "http") ||

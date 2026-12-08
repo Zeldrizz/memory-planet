@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"memoryplanet/identity/internal/bootstrap"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/postgres"
 	"memoryplanet/identity/internal/registration"
@@ -76,6 +77,13 @@ func registrationDatabaseWithPoolSize(t *testing.T, databaseName string, connect
 		}
 		t.Cleanup(func() { _ = admin.Close(context.Background()) })
 		out.admins = append(out.admins, admin)
+	}
+	genesisNodes := []bootstrap.Node{}
+	for _, node := range fixture.Nodes {
+		genesisNodes = append(genesisNodes, bootstrap.Node{ID: node.ID, DSN: node.MigrationDSN})
+	}
+	if _, err := bootstrap.Genesis(ctx, catalog, genesisNodes); err != nil {
+		t.Fatal("verified identity genesis", err)
 	}
 	var err error
 	out.store, err = postgres.NewRegistrationStore(router, routingKeys())

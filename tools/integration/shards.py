@@ -133,10 +133,10 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         "--cap-add=SETUID",
         "--cap-add=SETGID",
         "--security-opt=no-new-privileges",
-        "--memory=512m",
+        "--memory=1g",
         "--cpus=1",
         "--tmpfs",
-        "/var/lib/postgresql/data:rw,mode=0700,uid=26,gid=26,size=384m",
+        "/var/lib/postgresql/data:rw,mode=0700,uid=26,gid=26,size=768m",
         "--tmpfs",
         "/run/pg:rw,mode=0755,size=1m",
         "--tmpfs",
@@ -230,6 +230,42 @@ CREATE DATABASE mp_identity_admin OWNER mp_identity_owner;
 REVOKE ALL ON DATABASE mp_identity_admin FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_identity_admin TO mp_identity_runtime,mp_identity_migration;
 \connect mp_identity_admin
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
+CREATE DATABASE mp_identity_api OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_api FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_api TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_api
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
+CREATE DATABASE mp_identity_genesis OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_genesis FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_genesis TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_genesis
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
+CREATE DATABASE mp_identity_genesis_reject OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_genesis_reject FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_genesis_reject TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_genesis_reject
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
+\connect postgres
+CREATE DATABASE mp_identity_genesis_resume OWNER mp_identity_owner;
+REVOKE ALL ON DATABASE mp_identity_genesis_resume FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_identity_genesis_resume TO mp_identity_runtime,mp_identity_migration;
+\connect mp_identity_genesis_resume
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
@@ -429,6 +465,9 @@ def run(image: str) -> None:
 
         start_redis(stack, state, env, token)
         env["MP_TEST_DISCOVERY_BINARY"] = str(application)
+        identity_application = state / "identity"
+        command("go", "build", "-race", "-o", str(identity_application), "./services/identity/cmd/identity", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
+        env["MP_TEST_IDENTITY_BINARY"] = str(identity_application)
 
         def verify(binary: Path, test: str) -> None:
             result = subprocess.run(
@@ -449,8 +488,8 @@ def run(image: str) -> None:
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
         verify(binaries[0], "TestSQLShardRouting")
-        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles")
-        verify(binaries[2], "TestIdentityRoutedWorkerRuntime")
+        verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
+        verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
         owned(name, token)
         command("docker", "pause", name)
@@ -463,7 +502,7 @@ def run(image: str) -> None:
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
-                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary",
+                "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary|TestIdentityAPIProcessWithUnrelatedPausedPrimary",
             )
         finally:
             owned(name, token)

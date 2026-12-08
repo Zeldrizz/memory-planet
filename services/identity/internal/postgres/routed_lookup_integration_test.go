@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/identity"
+	"memoryplanet/identity/internal/bootstrap"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/postgres"
 	"memoryplanet/identity/migrations"
@@ -110,6 +111,13 @@ func TestIdentityRoutedLookup(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = admin.Close(context.Background()) })
 		admins = append(admins, admin)
+	}
+	genesisNodes := []bootstrap.Node{}
+	for _, node := range fixture.Nodes {
+		genesisNodes = append(genesisNodes, bootstrap.Node{ID: node.ID, DSN: node.MigrationDSN})
+	}
+	if _, err := bootstrap.Genesis(ctx, catalog, genesisNodes); err != nil {
+		t.Fatal("verified identity genesis", err)
 	}
 	if _, err := stores[0].Pool.Exec(ctx, `UPDATE app.legacy_token_locators SET owner_id=owner_id`); err == nil {
 		t.Fatal("runtime can rewrite operator-owned legacy routing")
