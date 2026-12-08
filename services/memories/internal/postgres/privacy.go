@@ -62,7 +62,8 @@ func (s *Store) JournalEnvelope(ctx context.Context, job jobs.Job) ([]byte, erro
 	var raw []byte
 	err := s.Pool.QueryRow(ctx, `SELECT p.envelope FROM app.privacy_intents p JOIN app.jobs j ON j.aggregate_id=p.id
   WHERE j.id=$1 AND j.owner_id=$2 AND j.aggregate_generation=$3 AND j.lease_token=$4
-  AND j.state='RUNNING' AND j.lease_until>clock_timestamp()`,
+  AND j.state='RUNNING' AND j.lease_until>clock_timestamp()
+  AND p.owner_id=j.owner_id AND j.kind='PRIVACY_JOURNAL' AND j.aggregate_type='privacy_intent'`,
 		job.ID, job.OwnerID, job.Generation, job.LeaseToken).
 		Scan(&raw)
 	if err != nil {
@@ -75,6 +76,14 @@ func (s *Store) JournalEnvelope(ctx context.Context, job jobs.Job) ([]byte, erro
 }
 
 func (s *Store) AcknowledgePrivacy(ctx context.Context, job jobs.Job, receipt wire.Receipt) error {
+	return s.acknowledgePrivacy(ctx, job, receipt, false)
+}
+
+func (s *Store) acknowledgePrivacy(ctx context.Context, job jobs.Job, receipt wire.Receipt, ownerOnly bool) error {
+	var actor any
+	if ownerOnly {
+		actor = job.OwnerID
+	}
 	return s.InTx(ctx, func(tx pgx.Tx) error {
 		var valid bool
 		if err := tx.QueryRow(ctx, `SELECT kind='PRIVACY_JOURNAL' AND state='RUNNING' AND lease_token=$2
@@ -102,8 +111,8 @@ func (s *Store) AcknowledgePrivacy(ctx context.Context, job jobs.Job, receipt wi
 		_, err = tx.Exec(
 			ctx,
 			`UPDATE app.idempotency_records SET state='SUCCEEDED',expires_at=greatest(expires_at,now()+interval '24 hours')
-   WHERE safe_result->>'operation_id'=$1`,
-			receipt.ID,
+   WHERE safe_result->>'operation_id'=$1 AND ($2::uuid IS NULL OR actor_id=$2)`,
+			receipt.ID, actor,
 		)
 		return err
 	})
