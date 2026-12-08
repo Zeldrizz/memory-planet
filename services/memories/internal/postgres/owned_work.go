@@ -38,12 +38,23 @@ func freshOwnerStatus(ctx context.Context, directory access.Directory, owner str
 		return identity.AccountStatus{}, fault.New("dependency_unavailable")
 	}
 	status := batch.Items[0]
+	if err := validateOwnerFact(owner, status); err != nil {
+		return identity.AccountStatus{}, err
+	}
+	return status, nil
+}
+
+func validateOwnerFact(owner string, status identity.AccountStatus) error {
+	if !canonicalID(owner) {
+		return fault.New("invalid_request")
+	}
 	if status.ID != owner || status.Generation < 1 || status.Version < 1 || status.AuthVersion < 1 {
-		return identity.AccountStatus{}, fault.New("dependency_unavailable")
+		return fault.New("dependency_unavailable")
 	}
 	switch status.State {
 	case "ACTIVE", "PENDING_VERIFICATION", "DELETING", "DELETED":
-		return status, nil
+		return nil
+	default:
+		return fault.New("dependency_unavailable")
 	}
-	return identity.AccountStatus{}, fault.New("dependency_unavailable")
 }
