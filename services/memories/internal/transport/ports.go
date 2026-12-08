@@ -93,9 +93,9 @@ type MapPort interface {
 }
 
 type LibraryPort interface {
-	AvailableCollections(ctx context.Context, actor string, q paging.Query) ([]library.Node, error)
 	Library(ctx context.Context, actor string, kind library.Kind, id string) ([]library.Node, error)
-	LibraryPage(ctx context.Context, actor string, kind library.Kind, q paging.Query) ([]library.Node, error)
+	ListLibrary(ctx context.Context, actor string, kind library.Kind, shared bool,
+		limit int, cursor string, keys securetoken.Keyring) (paging.Page[library.Node], error)
 }
 
 type LibraryCommandsPort interface {

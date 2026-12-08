@@ -39,21 +39,7 @@ func (s *Store) Library(
 	if id == "" {
 		return nil, fault.New("invalid_request")
 	}
-	return s.libraryRows(ctx, actor, kind, id, paging.Query{Limit: 1}, kind == library.Collection)
-}
-
-func (s *Store) LibraryPage(
-	ctx context.Context,
-	actor string,
-	kind library.Kind,
-	q paging.Query,
-) ([]library.Node, error) {
-	return s.libraryRows(ctx, actor, kind, "", q, false)
-}
-
-// AvailableCollections includes readable shared albums, even when still empty.
-func (s *Store) AvailableCollections(ctx context.Context, actor string, q paging.Query) ([]library.Node, error) {
-	return s.libraryRows(ctx, actor, library.Collection, "", q, true)
+	return s.libraryRows(ctx, actor, kind, id, paging.Query{Limit: 1}, kind == library.Collection, nil)
 }
 
 func (s *Store) libraryRows(
@@ -63,6 +49,7 @@ func (s *Store) libraryRows(
 	id string,
 	q paging.Query,
 	shared bool,
+	owners []string,
 ) ([]library.Node, error) {
 	table := libraryTable(kind)
 	if table == "" {
@@ -97,6 +84,7 @@ func (s *Store) libraryRows(
 		`SELECT n.id::text,`+name+`,`+description+`,n.version,`+private+`,`+groups+`,`+count+`,`+sharing+`,`+category+`,`+collaboration+`,`+editable+`,n.owner_id::text,`+ownerName+`,`+members+` FROM `+table+`
 		n
 		WHERE `+predicate+`
+            AND ($6::uuid[] IS NULL OR n.owner_id=ANY($6::uuid[]))
 		    AND (
 		        $2 = ''
 		        OR n.id = NULLIF($2, '')::uuid
@@ -117,6 +105,7 @@ func (s *Store) libraryRows(
 		q.After,
 		q.Cutoff,
 		q.Limit+1,
+		owners,
 	)
 	if e != nil {
 		return nil, Translate(e)
