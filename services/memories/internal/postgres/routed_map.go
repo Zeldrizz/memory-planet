@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	wire "memoryplanet/contracts/discovery"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/fault"
@@ -27,6 +28,11 @@ type routedClusterScope struct {
 // coarser retry of every batch, never a partial map of the first returned cells.
 func (r *RoutedReads) MapMemories(ctx context.Context, snapshot access.Snapshot, owners []string,
 	filter memory.Filter, bounds memory.Bounds, zoom float64, keys security.Keyring) ([]memory.MapItem, error) {
+	return r.mapMemories(ctx, snapshot, owners, filter, bounds, zoom, keys, nil)
+}
+
+func (r *RoutedReads) mapMemories(ctx context.Context, snapshot access.Snapshot, owners []string,
+	filter memory.Filter, bounds memory.Bounds, zoom float64, keys security.Keyring, proof *wire.Candidates) ([]memory.MapItem, error) {
 	if !bounds.Valid() || math.IsNaN(zoom) || math.IsInf(zoom, 0) {
 		return nil, fault.New("invalid_request")
 	}
@@ -40,7 +46,11 @@ func (r *RoutedReads) MapMemories(ctx context.Context, snapshot access.Snapshot,
 	for ; cell <= 360; cell *= 2 {
 		merged := newMapCellMerge()
 		err = r.visitOwnerBatches(ctx, snapshot, readable, func(ctx context.Context, store *Store, batch []string) error {
-			cells, err := store.mapCellBatch(ctx, snapshot.Actor, batch, filter, bounds, cell, zoom >= 7)
+			ids, err := candidateIDs(ctx, store, snapshot.Actor, readable, filter, proof)
+			if err != nil {
+				return err
+			}
+			cells, err := store.mapCellBatch(ctx, snapshot.Actor, batch, filter, bounds, cell, zoom >= 7, ids)
 			if err != nil {
 				return err
 			}

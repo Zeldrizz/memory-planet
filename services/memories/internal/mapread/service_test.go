@@ -15,16 +15,25 @@ import (
 )
 
 type accessFixture struct {
-	calls  int
-	failOn int
+	calls, failOn, fullCalls, ownerCalls int
+	owners                               []string
 }
 
-func (a *accessFixture) Prepare(_ context.Context, actor string, _ []string) (access.Snapshot, error) {
+func (a *accessFixture) snapshot(actor string) (access.Snapshot, error) {
 	a.calls++
 	if a.calls == a.failOn {
 		return access.Snapshot{}, errors.New("identity unavailable")
 	}
 	return access.Snapshot{Actor: actor}, nil
+}
+func (a *accessFixture) PrepareOwners(_ context.Context, actor string, owners []string) (access.Snapshot, error) {
+	a.ownerCalls++
+	a.owners = append([]string{}, owners...)
+	return a.snapshot(actor)
+}
+func (a *accessFixture) Prepare(_ context.Context, actor string, _ []string) (access.Snapshot, error) {
+	a.fullCalls++
+	return a.snapshot(actor)
 }
 
 type repositoryFixture struct {
@@ -59,7 +68,7 @@ func (f indexFunc) Candidates(ctx context.Context, q wire.CandidateQuery) (wire.
 func TestOptionalProjectionNeverKeepsSQLTransactionAcrossRPC(t *testing.T) {
 	actor := uuid.NewString()
 	revision := wire.Revision{OwnerID: actor, Generation: 1, Revision: 7, RecoveryEpoch: uuid.NewString()}
-	for _, scenario := range []string{"complete", "empty", "lag", "incomplete", "budget", "duplicate", "unavailable", "identity-revoked", "all-owners"} {
+	for _, scenario := range []string{"complete", "empty", "lag", "incomplete", "budget", "duplicate", "nil-ids", "invalid-id", "unavailable", "identity-revoked", "all-owners"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := &accessFixture{}
 			repo := &repositoryFixture{revision: revision}
@@ -99,6 +108,10 @@ func TestOptionalProjectionNeverKeepsSQLTransactionAcrossRPC(t *testing.T) {
 						c.IDs = make([]string, wire.CandidateLimit+1)
 					case "duplicate":
 						c.IDs = append(c.IDs, c.IDs[0])
+					case "nil-ids":
+						c.IDs = nil
+					case "invalid-id":
+						c.IDs = []string{"invalid"}
 					case "unavailable":
 						return c, errors.New("offline")
 					}
@@ -125,10 +138,10 @@ func TestOptionalProjectionNeverKeepsSQLTransactionAcrossRPC(t *testing.T) {
 				t.Fatal("wrong fallback decision", scenario)
 			}
 			if scenario == "all-owners" {
-				if indexCalls != 0 || a.calls != 1 {
+				if indexCalls != 0 || a.calls != 1 || a.fullCalls != 1 || a.ownerCalls != 0 {
 					t.Fatal("multi-owner query used incomplete protocol")
 				}
-			} else if indexCalls != 1 || a.calls != 2 {
+			} else if indexCalls != 1 || a.calls != 2 || a.fullCalls != 0 || a.ownerCalls != 2 || len(a.owners) != 1 || a.owners[0] != actor {
 				t.Fatal(indexCalls, a.calls)
 			}
 		})

@@ -32,8 +32,7 @@ func (s *Store) MapCandidates(
 	proof *wire.Candidates,
 ) ([]memory.MapItem, error) {
 	var ids []string
-	if proof != nil && proof.Complete && proof.OwnerID == mapread.SingleOwner(actor, f) &&
-		len(proof.IDs) <= wire.CandidateLimit {
+	if proof != nil && proof.ValidFor(proof.Revision) && proof.OwnerID == mapread.SingleOwner(actor, f) {
 		current, err := s.SpatialRevision(ctx, proof.OwnerID)
 		if err != nil && fault.Code(err) != "resource_not_found" {
 			return nil, err
