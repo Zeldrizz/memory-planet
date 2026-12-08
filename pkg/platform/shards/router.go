@@ -204,6 +204,15 @@ func (r *Router) WithOwner(ctx context.Context, owner string, fn func(context.Co
 	return r.withRoute(ctx, route, fn)
 }
 
+// WithShard is restricted to public reference data and technical scheduling.
+// Owner-scoped effects and private reads must always use WithOwner instead.
+func (r *Router) WithShard(ctx context.Context, id string, fn func(context.Context, pgx.Tx) error) error {
+	if r.shards[id] == nil || fn == nil {
+		return ErrRouteUnavailable
+	}
+	return r.withRoute(ctx, Route{Bucket: -1, ShardID: id}, func(ctx context.Context, tx pgx.Tx, _ Route) error { return fn(ctx, tx) })
+}
+
 // WithBucket is for verified session hints, login indices and assigned workers.
 // The caller authenticates the hint before it reaches this routing primitive.
 func (r *Router) WithBucket(ctx context.Context, bucket int, fn func(context.Context, pgx.Tx, Route) error) error {
@@ -247,7 +256,12 @@ func (r *Router) withRoute(ctx context.Context, route Route, fn func(context.Con
 	if _, err = tx.Exec(ctx, `SELECT set_config('app.recovery_epoch',$1,true),set_config('app.correlation_id',$2,true)`, r.catalog.epoch, correlation.From(ctx)); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `SELECT runtime.require_bucket($1,$2,$3,$4,$5)`, route.Bucket, r.catalog.service, route.ShardID, route.Generation, r.catalog.epoch); err != nil {
+	if route.Bucket < 0 {
+		_, err = tx.Exec(ctx, `SELECT runtime.require_shard($1,$2,$3)`, r.catalog.service, route.ShardID, r.catalog.epoch)
+	} else {
+		_, err = tx.Exec(ctx, `SELECT runtime.require_bucket($1,$2,$3,$4,$5)`, route.Bucket, r.catalog.service, route.ShardID, route.Generation, r.catalog.epoch)
+	}
+	if err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "55000" {
 			return ErrRouteUnavailable
