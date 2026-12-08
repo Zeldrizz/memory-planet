@@ -131,6 +131,18 @@ func readDSN(path string) (string, error) {
 
 func (r *Router) Catalog() *Catalog { return r.catalog }
 
+// CheckOpen validates local router state. It performs no SQL; a transaction's
+// own bucket guard decides whether its particular primary can serve work.
+func (r *Router) CheckOpen(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.closed.Load() {
+		return ErrRouteUnavailable
+	}
+	return nil
+}
+
 func (r *Router) Close() {
 	if !r.closed.CompareAndSwap(false, true) {
 		return

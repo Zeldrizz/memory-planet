@@ -21,7 +21,7 @@ func TestRuntimeGuardRequiredBeforeDatabaseOrMessageAccess(t *testing.T) {
 		!errors.Is(err, closed) {
 		t.Fatal("closed relay progressed", err)
 	}
-	if err := (Consumer{Ready: func(context.Context) error { return closed }}).Process(
+	if err := (Consumer{Store: LocalInbox{Check: func(context.Context) error { return closed }}}).Process(
 		ctx,
 		nil,
 	); !errors.Is(

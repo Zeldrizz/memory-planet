@@ -24,13 +24,18 @@ var ErrQuarantined = errors.New("event quarantined; explicit replay required")
 // are deliberately outside the consumer's effect transaction.
 type Effect func(context.Context, pgx.Tx, wire.Envelope) error
 
-func Apply(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	epoch string,
-	event wire.Envelope,
-	effect Effect,
-) (result error) {
+type transaction func(context.Context, func(context.Context, pgx.Tx) error) error
+
+func Apply(ctx context.Context, pool *pgxpool.Pool, epoch string, event wire.Envelope, effect Effect) error {
+	return apply(ctx, epoch, event, effect, func(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+		return database.InTx(ctx, pool, func(tx pgx.Tx) error { return fn(ctx, tx) })
+	})
+}
+
+func apply(ctx context.Context, epoch string, event wire.Envelope, effect Effect, within transaction) (result error) {
+	if effect == nil {
+		return errors.New("event effect required")
+	}
 	body, err := event.Encode()
 	if err != nil {
 		return err
@@ -40,9 +45,10 @@ func Apply(
 	}
 	ctx = correlation.With(ctx, event.CorrelationID)
 	ctx, span := telemetry.Start(ctx, "")
+	completed := false
 	defer func() {
 		outcome := "applied"
-		if result != nil {
+		if result != nil || !completed {
 			outcome = "failed"
 		}
 		if errors.Is(result, ErrQuarantined) {
@@ -65,9 +71,9 @@ func Apply(
 		)
 	}()
 	digest := sha256.Sum256(body)
-	return database.InTx(ctx, pool, func(tx pgx.Tx) error {
-		// One aggregate may receive duplicates concurrently. The advisory lock
-		// also serializes quarantine/replay for this exact delivery identity.
+	result = within(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// Concurrent duplicates share one delivery identity. The advisory lock
+		// also serializes quarantine and approved replay for that identity.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			event.Producer+":"+event.ID); err != nil {
 			return err
@@ -114,17 +120,19 @@ func Apply(
 		`, event.Producer, event.ID)
 		return err
 	})
+	completed = true
+	return result
 }
 
 // Quarantine is durable before a consumer acknowledges an unprocessable event.
 // Reasons are finite codes supplied by the application, never raw error text.
-func Quarantine(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	event wire.Envelope,
-	attempts int,
-	reason string,
-) error {
+func Quarantine(ctx context.Context, pool *pgxpool.Pool, event wire.Envelope, attempts int, reason string) error {
+	return quarantine(ctx, event, attempts, reason, func(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+		return database.InTx(ctx, pool, func(tx pgx.Tx) error { return fn(ctx, tx) })
+	})
+}
+
+func quarantine(ctx context.Context, event wire.Envelope, attempts int, reason string, within transaction) error {
 	if attempts < 1 ||
 		(reason != "unsupported_event" && reason != "effect_failed" && reason != "revision_gap") {
 		return errors.New("invalid quarantine metadata")
@@ -134,7 +142,7 @@ func Quarantine(
 		return err
 	}
 	digest := sha256.Sum256(body)
-	return database.InTx(ctx, pool, func(tx pgx.Tx) error {
+	return within(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 			event.Producer+":"+event.ID); err != nil {
 			return err

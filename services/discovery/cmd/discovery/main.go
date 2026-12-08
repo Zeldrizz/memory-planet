@@ -22,6 +22,7 @@ import (
 	"memoryplanet/discovery/migrations"
 	"memoryplanet/platform/database"
 	"memoryplanet/platform/diagnostics"
+	"memoryplanet/platform/events"
 	"memoryplanet/platform/identityclient"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/recovery"
@@ -86,7 +87,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		func(ctx context.Context) error {
 			store := &postgres.Store{Pool: pool, Epoch: c.Epoch}
 			if len(os.Args) == 2 && os.Args[1] == "worker" {
-				return worker.Run(ctx, c, pool, store, logger)
+				return worker.Run(ctx, c, store, events.LocalInbox{
+					Pool:  pool,
+					Check: func(ctx context.Context) error { return recovery.ReadyEpoch(ctx, pool, c.Epoch) },
+				}, logger)
 			}
 			authTLS, err := identitytls.Client(c.TLS, "identity")
 			if err != nil {

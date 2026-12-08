@@ -115,8 +115,7 @@ func TestBrokerScopedDeliveryAndDurableEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	process := Consumer{
-		Ready: func(context.Context) error { return nil },
-		Pool:  pool,
+		Store: LocalInbox{Pool: pool, Check: func(context.Context) error { return nil }},
 		Epoch: metadata.Epoch,
 		Effect: func(ctx context.Context, tx pgx.Tx, e wire.Envelope) error {
 			_, err := tx.Exec(ctx, `INSERT INTO effects VALUES($1)`, e.ID)
