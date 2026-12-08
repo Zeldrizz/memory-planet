@@ -144,6 +144,9 @@ func (d ownerCommandData) checkOwner(ctx context.Context, tx pgx.Tx, w ownerComm
 			return err
 		}
 	}
+	if d.Kind == "START_UPLOAD" {
+		return requireOwnedUploadGraph(ctx, tx, w.target, d.ID)
+	}
 	if d.Kind == "SET_COLLECTION_MEMORY" {
 		// Linking changes neither the billing owner nor the resource's shard.
 		return checkOwnerRow(ctx, tx, "app.memories", d.Library.MemoryID, w.target)

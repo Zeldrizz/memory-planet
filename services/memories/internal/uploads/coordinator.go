@@ -1,6 +1,7 @@
 package uploads
 
 import (
+	"bytes"
 	"context"
 
 	wire "memoryplanet/contracts/uploads"
@@ -47,6 +48,9 @@ func (c Coordinator) Once(ctx context.Context, id string) error {
 		default:
 			return err
 		}
+	}
+	if receipt.Fence != work.Preparation.Fence || !bytes.Equal(receipt.RequestHash, work.Preparation.RequestHash) {
+		return fault.New("state_conflict")
 	}
 	return c.Repository.CompleteUploadBinding(ctx, receipt)
 }
