@@ -12,6 +12,14 @@ import (
 	"memoryplanet/platform/securetoken"
 )
 
+// Keep batch selection and completion checks on the same content predicate.
+const unerasedMemoryData = `state<>'PURGED' OR state_before_trash IS NOT NULL OR title<>'' OR body_markdown<>''
+ OR approved_location IS NOT NULL OR location_source IS NOT NULL OR location_accuracy_m IS NOT NULL
+ OR place_label IS NOT NULL OR place_provider IS NOT NULL OR place_provider_reference IS NOT NULL
+ OR capture_local IS NOT NULL OR capture_utc IS NOT NULL OR capture_timezone IS NOT NULL
+ OR capture_offset_minutes IS NOT NULL OR capture_timezone_status<>'NOT_SET'
+ OR capture_precision<>'UNKNOWN' OR capture_source IS NOT NULL`
+
 // DeleteAccount advances at most one bounded cleanup batch. Identity retries its
 // durable command until every owner has acknowledged completion. The first local
 // commit fences all content immediately, independently of cleanup progress.
@@ -203,7 +211,7 @@ func (s *Store) deleteAccountBatch(ctx context.Context, tx pgx.Tx, owner, intent
   place_provider_reference=NULL,capture_local=NULL,capture_utc=NULL,capture_timezone=NULL,capture_offset_minutes=NULL,
   capture_timezone_status='NOT_SET',capture_precision='UNKNOWN',capture_source=NULL,
   lifecycle_generation=lifecycle_generation+1,version=version+1,purged_at=now(),updated_at=now()
-  WHERE id IN(SELECT id FROM app.memories WHERE owner_id=$1 AND (state<>'PURGED' OR title<>'' OR body_markdown<>'' OR approved_location IS NOT NULL OR capture_local IS NOT NULL OR place_label IS NOT NULL) ORDER BY id LIMIT 100)`,
+  WHERE id IN(SELECT id FROM app.memories WHERE owner_id=$1 AND (`+unerasedMemoryData+`) ORDER BY id LIMIT 100)`,
 		owner,
 	)
 	if err != nil {
