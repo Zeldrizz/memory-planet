@@ -40,10 +40,11 @@ func (s *Store) TrashPage(
 		}
 		// The revision is locked across the page query. Audited writers cannot
 		// commit a different lifecycle without advancing this row.
-		if err := tx.QueryRow(ctx, `SELECT spatial_revision FROM app.owner_revisions WHERE owner_id=$1 FOR SHARE`, status.ID).
-			Scan(&out.Revision); err != nil {
+		revision, err := readRevision(ctx, &Store{Pool: tx, Epoch: s.Epoch}, status.ID, -1)
+		if err != nil {
 			return err
 		}
+		out.Revision = revision
 		if q.Revision != 0 && q.Revision != out.Revision {
 			return fault.New("version_conflict")
 		}

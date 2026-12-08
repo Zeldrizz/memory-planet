@@ -25,6 +25,18 @@ func (s *Store) projectionBarrier(ctx context.Context, tx pgx.Tx) error {
 // ProjectionOwners is a keyset recovery inventory, not an authorization source.
 // Each actual snapshot checks Identity afresh before exposing any coordinates.
 func (s *Store) ProjectionOwners(ctx context.Context, after string) (wire.OwnersPage, error) {
+	out, err := s.projectionOwners(ctx, after, nil)
+	if err != nil {
+		return wire.OwnersPage{}, err
+	}
+	if len(out.Items) > wire.PageSize {
+		out.Items = out.Items[:wire.PageSize]
+		out.Next = out.Items[len(out.Items)-1].OwnerID
+	}
+	return out, nil
+}
+
+func (s *Store) projectionOwners(ctx context.Context, after string, buckets []int32) (wire.OwnersPage, error) {
 	out := wire.OwnersPage{Items: []wire.Revision{}}
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
 		if err := s.projectionBarrier(ctx, tx); err != nil {
@@ -33,7 +45,8 @@ func (s *Store) ProjectionOwners(ctx context.Context, after string) (wire.Owners
 		rows, err := tx.Query(ctx, `SELECT r.owner_id::text,s.generation,r.spatial_revision,s.tombstoned
    FROM app.owner_revisions r JOIN app.subjects s ON s.id=r.owner_id
    WHERE (nullif($1,'')::uuid IS NULL OR r.owner_id>nullif($1,'')::uuid)
-   ORDER BY r.owner_id LIMIT $2`, after, wire.PageSize+1)
+   AND ($3::integer[] IS NULL OR r.owner_bucket=ANY($3))
+   ORDER BY r.owner_id LIMIT $2`, after, wire.PageSize+1, buckets)
 		if err != nil {
 			return err
 		}
@@ -52,10 +65,6 @@ func (s *Store) ProjectionOwners(ctx context.Context, after string) (wire.Owners
 		}
 		if err = rows.Err(); err != nil {
 			return err
-		}
-		if len(out.Items) > wire.PageSize {
-			out.Items = out.Items[:wire.PageSize]
-			out.Next = out.Items[len(out.Items)-1].OwnerID
 		}
 		return nil
 	})
@@ -89,10 +98,11 @@ func (s *Store) ProjectionSnapshot(
 		if out.Generation != status.Generation {
 			return fault.New("version_conflict")
 		}
-		if err := tx.QueryRow(ctx, `SELECT spatial_revision FROM app.owner_revisions WHERE owner_id=$1 FOR SHARE`, status.ID).
-			Scan(&out.Revision.Revision); err != nil {
+		revision, err := readRevision(ctx, &Store{Pool: tx, Epoch: s.Epoch}, status.ID, -1)
+		if err != nil {
 			return err
 		}
+		out.Revision.Revision = revision
 		if q.Revision != 0 && q.Revision != out.Revision.Revision {
 			return fault.New("version_conflict")
 		}
