@@ -5,7 +5,6 @@ import (
 	"context"
 	"slices"
 
-	"golang.org/x/sync/errgroup"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/library"
 	"memoryplanet/platform/fault"
@@ -56,28 +55,16 @@ func (r *RoutedReads) ListLibrary(ctx context.Context, snapshot access.Snapshot,
 	if err != nil {
 		return empty, err
 	}
-	groups, err := r.router.Catalog().Groups(readable)
-	if err != nil {
-		return empty, fault.New("invalid_request")
-	}
+
 	merged := newBoundedMerge(limit+1, func(a, b library.Node) int { return cmp.Compare(a.ID, b.ID) })
-	work, workCtx := errgroup.WithContext(ctx)
-	work.SetLimit(4)
-	for _, group := range groups {
-		for start := 0; start < len(group.Owners); start += 200 {
-			batch := group.Owners[start:min(start+200, len(group.Owners))]
-			work.Go(func() error {
-				return r.withOwners(workCtx, snapshot, batch, func(store *Store) error {
-					nodes, err := store.libraryRows(workCtx, snapshot.Actor, kind, "", q, shared, batch)
-					if err == nil {
-						merged.add(nodes)
-					}
-					return err
-				})
-			})
+	err = r.visitOwnerBatches(ctx, snapshot, readable, func(ctx context.Context, store *Store, batch []string) error {
+		nodes, err := store.libraryRows(ctx, snapshot.Actor, kind, "", q, shared, batch)
+		if err == nil {
+			merged.add(nodes)
 		}
-	}
-	if err := work.Wait(); err != nil {
+		return err
+	})
+	if err != nil {
 		return empty, err
 	}
 	return libraryPage(keys, q, merged.items())

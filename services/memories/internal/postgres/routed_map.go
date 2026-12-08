@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/fault"
@@ -69,43 +67,10 @@ func (r *RoutedReads) MapMemories(ctx context.Context, snapshot access.Snapshot,
 	return nil, fault.New("dependency_unavailable")
 }
 
-// SQL batch size bounds locks and parameters, not the number of friends a
-// caller may read. Only four batch transactions run concurrently per request.
-func (r *RoutedReads) visitOwnerBatches(ctx context.Context, snapshot access.Snapshot, owners []string,
-	fn func(context.Context, *Store, []string) error) error {
-	groups, err := r.router.Catalog().Groups(owners)
-	if err != nil {
-		return fault.New("invalid_request")
-	}
-	work, workCtx := errgroup.WithContext(ctx)
-	work.SetLimit(4)
-	for _, group := range groups {
-		for start := 0; start < len(group.Owners); start += 200 {
-			batch := group.Owners[start:min(start+200, len(group.Owners))]
-			work.Go(func() error {
-				return r.withOwners(workCtx, snapshot, batch, func(store *Store) error { return fn(workCtx, store, batch) })
-			})
-		}
-	}
-	return work.Wait()
-}
-
-func (r *RoutedReads) mapRoute(owners []string) string {
-	owners = slices.Clone(owners)
-	slices.Sort(owners)
-	owners = slices.Compact(owners)
-	raw, _ := json.Marshal(struct {
-		Owners  []string `json:"owners"`
-		Epoch   string   `json:"epoch"`
-		Version int64    `json:"version"`
-	}{owners, r.router.Catalog().Epoch(), r.router.Catalog().Version()})
-	return security.HexHash(raw)
-}
-
 func (r *RoutedReads) mapItems(actor string, owners []string, filter memory.Filter, bounds memory.Bounds,
 	cells []mapCell, keys security.Keyring) ([]memory.MapItem, error) {
 	items := make([]memory.MapItem, 0, len(cells))
-	route := r.mapRoute(owners)
+	route := r.ownerRouteKey(owners)
 	for _, cell := range cells {
 		item := memory.MapItem{Type: "pin", Grid: &memory.GridCell{Size: cell.size, Column: cell.column, Row: cell.row},
 			ID: cell.id, OwnerID: cell.owner, Title: cell.title, Count: cell.count,
@@ -141,7 +106,7 @@ func (r *RoutedReads) clusterFilter(actor string, owners []string, token string,
 	}
 	var scope routedClusterScope
 	if json.Unmarshal([]byte(strings.TrimPrefix(signed.Filter, routedClusterPrefix)), &scope) != nil ||
-		scope.Route != r.mapRoute(owners) || !scope.Viewport.Valid() || !scope.Cell.Valid() {
+		scope.Route != r.ownerRouteKey(owners) || !scope.Viewport.Valid() || !scope.Cell.Valid() {
 		return memory.Filter{}, fault.New("invalid_cursor")
 	}
 	scope.Filter.Bounds, scope.Filter.ClusterCell, scope.Filter.PublishedOnly = &scope.Viewport, &scope.Cell, true

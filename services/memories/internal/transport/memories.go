@@ -13,7 +13,6 @@ import (
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/memories/internal/observability"
 	"memoryplanet/platform/fault"
-	"memoryplanet/platform/paging"
 	security "memoryplanet/platform/securetoken"
 )
 
@@ -154,15 +153,12 @@ func (s *Server) memoryRoutes() {
 		if err != nil {
 			return err
 		}
-		q, err := s.listQuery(r, p, nil)
+
+		limit, err := listLimit(r)
 		if err != nil {
 			return err
 		}
-		rows, err := p.Repository.MemoryActivity(r.Context(), p.Actor, id, q)
-		if err != nil {
-			return err
-		}
-		page, err := paging.Complete(s.Keys.Cursor, q, rows, func(item memory.Activity) string { return item.Key() })
+		page, err := p.Repository.ListMemoryActivity(r.Context(), p.Actor, id, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
 		if err != nil {
 			return err
 		}
@@ -172,24 +168,16 @@ func (s *Server) memoryRoutes() {
 	s.route(
 		"GET /api/v1/memory-filters",
 		s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
-			q, e := s.listQuery(r, p, nil)
-			if e != nil {
-				return e
+
+			limit, err := listLimit(r)
+			if err != nil {
+				return err
 			}
-			rows, e := p.Repository.MemoryFilters(r.Context(), p.Actor, q)
-			if e != nil {
-				return e
+			page, err := p.Repository.ListMemoryFilters(r.Context(), p.Actor, limit, r.URL.Query().Get("cursor"), s.Keys.Cursor)
+			if err != nil {
+				return err
 			}
-			page, e := paging.Complete(
-				s.Keys.Cursor,
-				q,
-				rows,
-				func(f memory.Facet) string { return f.Key() },
-			)
-			if e != nil {
-				return e
-			}
-			out := map[string]any{"next_cursor": page.NextCursor, "limit_per_facet": q.Limit}
+			out := map[string]any{"next_cursor": page.NextCursor, "limit_per_facet": limit}
 			grouped := map[string][]memory.Facet{
 				"authors":     {},
 				"categories":  {},

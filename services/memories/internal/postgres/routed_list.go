@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"golang.org/x/sync/errgroup"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/fault"
@@ -56,33 +55,16 @@ func (r *RoutedReads) ListMemories(ctx context.Context, snapshot access.Snapshot
 			return empty, fault.New("invalid_cursor")
 		}
 	}
-	groups, err := r.router.Catalog().Groups(readable)
-	if err != nil {
-		return empty, fault.New("invalid_request")
-	}
-	// WithOwners pins at most 200 distinct requested owners per SQL batch.
-	// Batches remain bounded even when many users happen to share one primary.
-	batches := [][]string{}
-	for _, group := range groups {
-		for start := 0; start < len(group.Owners); start += 200 {
-			batches = append(batches, group.Owners[start:min(start+200, len(group.Owners))])
-		}
-	}
+
 	merged := newSummaryMerge(limit + 1)
-	work, workCtx := errgroup.WithContext(ctx)
-	work.SetLimit(4)
-	for _, batch := range batches {
-		work.Go(func() error {
-			return r.withOwners(workCtx, snapshot, batch, func(store *Store) error {
-				items, err := store.summaryBatch(workCtx, snapshot.Actor, batch, filter, limit+1, position)
-				if err == nil {
-					merged.add(items)
-				}
-				return err
-			})
-		})
-	}
-	if err = work.Wait(); err != nil {
+	err = r.visitOwnerBatches(ctx, snapshot, readable, func(ctx context.Context, store *Store, batch []string) error {
+		items, err := store.summaryBatch(ctx, snapshot.Actor, batch, filter, limit+1, position)
+		if err == nil {
+			merged.add(items)
+		}
+		return err
+	})
+	if err != nil {
 		return empty, err
 	}
 	return summaryPage(merged.items(), limit, position, keys)
