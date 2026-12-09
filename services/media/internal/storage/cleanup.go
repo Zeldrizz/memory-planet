@@ -21,7 +21,7 @@ type CleanupRepository interface {
 	ClaimBlobDelete(context.Context, string, string) (DeleteClaim, error)
 	ConfirmBlobDeleted(context.Context, DeleteClaim) error
 	CompleteCleanup(context.Context, jobs.Job) error
-	ActionReceipt(context.Context, string) (wire.ActionReceipt, error)
+	ActionReceipt(context.Context, string, string) (wire.ActionReceipt, error)
 }
 type Cleaner struct {
 	Safety     DeletionSafety
@@ -80,7 +80,7 @@ func (c Cleaner) cleanup(ctx context.Context, job jobs.Job) error {
 	return c.Repository.CompleteCleanup(ctx, job)
 }
 func (c Cleaner) receipt(ctx context.Context, job jobs.Job) error {
-	receipt, err := c.Repository.ActionReceipt(ctx, job.AggregateID)
+	receipt, err := c.Repository.ActionReceipt(ctx, job.OwnerID, job.AggregateID)
 	if err != nil {
 		return err
 	}

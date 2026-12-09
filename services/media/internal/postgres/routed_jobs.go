@@ -147,6 +147,21 @@ func (r *RoutedRepository) withJob(ctx context.Context, job jobs.Job, fn func(co
 	})
 }
 
+// A failed outer COMMIT must not expose a plan or payload for external I/O.
+func ownedJobResult[T any](ctx context.Context, r *RoutedRepository, job jobs.Job, fn func(context.Context, *Store) (T, error)) (T, error) {
+	var result T
+	err := r.withJob(ctx, job, func(ctx context.Context, store *Store) error {
+		var err error
+		result, err = fn(ctx, store)
+		return err
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return result, nil
+}
+
 func (r *RoutedJobs) Heartbeat(ctx context.Context, job jobs.Job) (bool, error) {
 	var alive bool
 	err := r.repository.withJob(ctx, job, func(ctx context.Context, store *Store) error {

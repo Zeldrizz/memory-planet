@@ -304,13 +304,8 @@ func TestRoutedMediaJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	pending := prepare(b)
-	if _, err := admins[1].Exec(ctx, `CREATE TABLE app.media_jobs_fixture(upload_id uuid NOT NULL,owner_id uuid NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admins[1].Exec(ctx, `INSERT INTO app.media_jobs_fixture VALUES($1,$2)`, pending.Fence.UploadID, b); err != nil {
-		t.Fatal(err)
-	}
+	prepare(b)
+
 }
 
 func TestMediaJobsWithUnrelatedPausedPrimary(t *testing.T) {
