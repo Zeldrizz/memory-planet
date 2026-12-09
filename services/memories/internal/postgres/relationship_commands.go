@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +22,6 @@ import (
 // A public command and each of its 2PC attempts have distinct durable identities.
 type RoutedRelations struct {
 	*commandRuntime
-	cursor atomic.Uint64
 }
 
 type relationInput struct {

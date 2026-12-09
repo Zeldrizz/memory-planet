@@ -3,8 +3,6 @@ package events
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,21 +12,18 @@ import (
 
 type RoutedOutbox struct {
 	router  *shards.Router
-	windows []shards.BucketWindow
-	cursor  atomic.Uint64
+	scanner *shards.QueueScanner
 }
 
 func NewRoutedOutbox(router *shards.Router) (*RoutedOutbox, error) {
 	if router == nil || router.Catalog() == nil {
 		return nil, errors.New("outbox shard router required")
 	}
-	windows, err := router.Catalog().Windows(64)
+	scanner, err := shards.NewQueueScanner(router)
 	if err != nil {
 		return nil, err
 	}
-	out := &RoutedOutbox{router: router, windows: windows}
-	out.cursor.Store(rand.Uint64N(uint64(len(windows))))
-	return out, nil
+	return &RoutedOutbox{router: router, scanner: scanner}, nil
 }
 
 func (s *RoutedOutbox) Ready(ctx context.Context) error { return s.router.CheckOpen(ctx) }
@@ -36,11 +31,10 @@ func (s *RoutedOutbox) Ready(ctx context.Context) error { return s.router.CheckO
 func (s *RoutedOutbox) Claim(ctx context.Context) (Delivery, error) {
 	ctx, cancelClaim := context.WithTimeout(ctx, 2*time.Second)
 	defer cancelClaim()
-	window := s.windows[(s.cursor.Add(1)-1)%uint64(len(s.windows))]
 	var id, owner string
-	lead, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-	err := s.router.WithShard(lead, window.ShardID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT head.event_id::text,head.owner_id::text
+	found, err := s.scanner.Scan(ctx, func(ctx context.Context, window shards.BucketWindow) (bool, error) {
+		err := s.router.WithShard(ctx, window.ShardID, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT head.event_id::text,head.owner_id::text
    FROM runtime.current_buckets($1,$2,$3,$4,$5) AS active
    CROSS JOIN LATERAL (
     SELECT event_id,owner_id,available_at,created_at FROM runtime.outbox
@@ -48,14 +42,18 @@ func (s *RoutedOutbox) Claim(ctx context.Context) (Delivery, error) {
      AND dispatched_at IS NULL AND available_at<=now() AND (lease_until IS NULL OR lease_until<=now())
     ORDER BY available_at,created_at,event_id LIMIT 1
    ) AS head ORDER BY head.available_at,head.created_at,head.event_id LIMIT 1`,
-			s.router.Catalog().Service(), window.ShardID, s.router.Catalog().Epoch(), window.Buckets, window.Generations).Scan(&id, &owner)
+				s.router.Catalog().Service(), window.ShardID, s.router.Catalog().Epoch(), window.Buckets, window.Generations).Scan(&id, &owner)
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
 	})
-	cancel()
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Delivery{}, ErrNoEvent
-	}
 	if err != nil {
 		return Delivery{}, err
+	}
+	if !found {
+		return Delivery{}, ErrNoEvent
 	}
 	out := Delivery{Lease: uuid.NewString()}
 	err = s.router.WithOwner(ctx, owner, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
