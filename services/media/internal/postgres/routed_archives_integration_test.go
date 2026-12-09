@@ -26,14 +26,13 @@ func TestRoutedMediaArchives(t *testing.T) {
 	f := newMediaErasureFixture(t)
 	r, ctx := f.repository, t.Context()
 	other := f.account(t, "shard-b")
-	// Only the test setup seeds an owner-local reservation. Global deployment
-	// admission is a separate protocol; this case does not claim to verify it.
+	// Every new archive uses the deployment-wide permit before owner SQL.
 	reserve := func(status identity.AccountStatus, kind string) archive.Workflow {
 		t.Helper()
 		local := &postgres.Store{Pool: f.admins[1], Epoch: f.epoch}
 		q := archiveRequest(local, status, 1024)
 		q.Kind = kind
-		if _, err := local.ReserveArchive(ctx, q, status); err != nil {
+		if _, err := r.ReserveArchive(ctx, q, status); err != nil {
 			t.Fatal(err)
 		}
 		return q.Workflow
@@ -279,7 +278,7 @@ func TestRoutedMediaArchives(t *testing.T) {
 	if _, err := f.admins[1].Exec(ctx, `INSERT INTO public.media_archive_fixture VALUES($1,$2,$3)`, retained.OwnerID, retained.ID, retainedOutput.ID); err != nil {
 		t.Fatal(err)
 	}
-	t.Log("Owner-local archive SQL, write fences, pins, import sources, item quota, immutable publication and outer-COMMIT failure tested on two TLS primaries; no physical S3 or global capacity claim")
+	t.Log("Owner-local archive SQL, write fences, pins, import sources, item quota, immutable publication and outer-COMMIT failure tested on two TLS primaries; no physical S3 claim")
 }
 
 func TestMediaArchivesWithUnrelatedPausedPrimary(t *testing.T) {

@@ -27,7 +27,12 @@ import (
 
 func mediaRouter(t *testing.T, fixture testkit.SQLShardFixture) (*shards.Catalog, *shards.Router) {
 	t.Helper()
-	spec := shards.Spec{Format: 1, Service: "media", MapVersion: 1, RecoveryEpoch: fixture.Epoch,
+	return mediaRouterWithLimit(t, fixture, 1)
+}
+
+func mediaRouterWithLimit(t *testing.T, fixture testkit.SQLShardFixture, limit int32) (*shards.Catalog, *shards.Router) {
+	t.Helper()
+	spec := shards.Spec{Format: 1, Service: "media", MapVersion: 1, RecoveryEpoch: fixture.Epoch, ControlShard: "shard-a",
 		Shards:     []shards.Endpoint{{ID: "shard-a", DSNFile: "a.dsn"}, {ID: "shard-b", DSNFile: "b.dsn"}},
 		Placements: []shards.Placement{{First: 0, Last: 2047, ShardID: "shard-a", Generation: 1}, {First: 2048, Last: 4095, ShardID: "shard-b", Generation: 1}},
 	}
@@ -47,7 +52,7 @@ func mediaRouter(t *testing.T, fixture testkit.SQLShardFixture) (*shards.Catalog
 		t.Fatal(err)
 	}
 	options := shards.DefaultOptions()
-	options.MaxConnsPerShard = 1
+	options.MaxConnsPerShard = limit
 	router, err := shards.Open(t.Context(), catalog, directory, options)
 	if err != nil {
 		t.Fatal(err)

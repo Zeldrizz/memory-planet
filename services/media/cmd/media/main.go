@@ -47,6 +47,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return migrations.Apply(deadline, os.Getenv("MP_DATABASE_URL"))
 	}
+	if handled, err := shardCommand(ctx, os.Args[1:]); handled {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err

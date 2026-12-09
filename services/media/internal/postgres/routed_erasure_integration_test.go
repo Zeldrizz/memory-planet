@@ -37,7 +37,12 @@ type mediaErasureFixture struct {
 
 func newMediaErasureFixture(t *testing.T) mediaErasureFixture {
 	t.Helper()
-	sql := testkit.SQLShards(t, "mp_media_jobs")
+	return newMediaOwnedFixture(t, "mp_media_jobs", true)
+}
+
+func newMediaOwnedFixture(t *testing.T, database string, initialize bool) mediaErasureFixture {
+	t.Helper()
+	sql := testkit.SQLShards(t, database)
 	catalog, router := mediaRouter(t, sql)
 	repository, err := postgres.NewRoutedRepository(router)
 	if err != nil {
@@ -48,7 +53,9 @@ func newMediaErasureFixture(t *testing.T) mediaErasureFixture {
 		t.Fatal(err)
 	}
 	f := mediaErasureFixture{repository: repository, queue: queue, catalog: catalog, epoch: sql.Epoch}
+	dsns := map[string]string{}
 	for _, node := range sql.Nodes {
+		dsns[node.ID] = node.MigrationDSN
 		if err := migrations.Apply(t.Context(), node.MigrationDSN); err != nil {
 			t.Fatal(err)
 		}
@@ -61,6 +68,11 @@ func newMediaErasureFixture(t *testing.T) mediaErasureFixture {
 		}
 		t.Cleanup(func() { _ = db.Close(context.Background()) })
 		f.admins = append(f.admins, db)
+	}
+	if initialize {
+		if err := postgres.InitializeArchiveCapacity(t.Context(), catalog, dsns, 256<<30); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return f
 }
