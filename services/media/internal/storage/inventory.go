@@ -43,12 +43,44 @@ func (p InventoryPage) ValidContents(items []InventoryItem, next string) bool {
 		return false
 	}
 	for _, item := range items {
-		if item.Key == "" || len(item.Key) > 1024 || !utf8.ValidString(item.Key) ||
-			strings.ContainsRune(item.Key, 0) ||
+		if !validObjectKey(item.Key) ||
 			(p.Kind == "OBJECTS" && item.MultipartID != "") ||
 			(p.Kind == "MULTIPARTS" && item.MultipartID == "") {
 			return false
 		}
 	}
 	return true
+}
+
+// A database lead carries the owner even when a historical object key does not.
+// Its fields are rechecked on that owner's primary before any physical effect.
+type RetiredObject struct {
+	OwnerID, BlobID, Key string
+}
+
+func (o RetiredObject) Valid() bool {
+	return upload.ValidID(o.OwnerID) && upload.ValidID(o.BlobID) && validObjectKey(o.Key)
+}
+
+func validObjectKey(key string) bool {
+	return key != "" && len(key) <= 1024 && utf8.ValidString(key) && !strings.ContainsRune(key, 0)
+}
+
+// ListedObjectOwner extracts only a routing hint. A matching negative SQL row
+// and its permanent deletion authority are still required. Historical restore
+// keys have no owner; the owner-qualified database inventory handles those.
+func ListedObjectOwner(key string) (string, bool) {
+	parts := strings.Split(key, "/")
+	switch {
+	case len(parts) == 3 && (parts[0] == "originals" || parts[0] == "imports" || parts[0] == "exports"):
+	case len(parts) == 5 && parts[0] == "variants":
+	default:
+		return "", false
+	}
+	for _, part := range parts[1:] {
+		if !upload.ValidID(part) {
+			return "", false
+		}
+	}
+	return parts[1], true
 }

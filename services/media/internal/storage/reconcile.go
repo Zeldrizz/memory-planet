@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"memoryplanet/media/internal/blob"
@@ -17,7 +18,8 @@ type InventoryPages interface {
 
 type InventoryRepository interface {
 	InventoryPages
-	RetiredCandidates(context.Context) ([]string, error)
+	RetiredCandidates(context.Context) ([]RetiredObject, error)
+	ClaimRetired(context.Context, RetiredObject) (*DeleteClaim, error)
 	RetiredKey(context.Context, string) (*DeleteClaim, error)
 	ConfirmBlobDeleted(context.Context, DeleteClaim) error
 }
@@ -33,16 +35,7 @@ func (r Reconciler) Once(ctx context.Context, kind string) error {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	if kind == "RETIRED" {
-		keys, err := r.Repository.RetiredCandidates(ctx)
-		if err != nil {
-			return err
-		}
-		for _, key := range keys {
-			if err = r.deleteRetired(ctx, key); err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.reconcileRetired(ctx)
 	}
 	claim, err := r.Repository.ClaimInventory(ctx, kind)
 	if err != nil || claim == nil {
@@ -108,6 +101,72 @@ func (r Reconciler) reconcileItem(ctx context.Context, kind string, item Invento
 	return r.Blobs.Abort(ctx, item.Key, item.MultipartID)
 }
 
+func (r Reconciler) reconcileRetired(ctx context.Context) error {
+	objects, err := r.Repository.RetiredCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	var failure error
+	for _, object := range objects {
+		if ctx.Err() != nil {
+			return errors.Join(failure, ctx.Err())
+		}
+		deletion, err := r.Repository.ClaimRetired(ctx, object)
+		if err == nil && deletion != nil {
+			if deletion.Key != object.Key || deletion.OwnerID != object.OwnerID || deletion.BlobID != object.BlobID {
+				err = fault.New("state_conflict")
+			} else {
+				err = r.repairRetired(ctx, *deletion)
+			}
+		}
+		failure = errors.Join(failure, err)
+	}
+	return failure
+}
+
+func (r Reconciler) repairRetired(ctx context.Context, deletion DeleteClaim) error {
+	if r.Safety == nil {
+		return fault.New("dependency_unavailable")
+	}
+	uploads, err := r.Blobs.ExactMultiparts(ctx, deletion.Key)
+	if err != nil {
+		return err
+	}
+	if len(uploads) > InventoryMultipartLimit {
+		return fault.New("dependency_unavailable")
+	}
+	var failure error
+	for _, upload := range uploads {
+		if ctx.Err() != nil {
+			return errors.Join(failure, ctx.Err())
+		}
+		if upload.Key != deletion.Key || upload.ID == "" {
+			return fault.New("state_conflict")
+		}
+		failure = errors.Join(failure, r.Blobs.Abort(ctx, upload.Key, upload.ID))
+	}
+	if failure != nil {
+		return failure
+	}
+	// Do not settle storage while additional multipart attempts remain. The
+	// next pass resumes from the remaining first page after earlier aborts.
+	remaining, err := r.Blobs.ExactMultiparts(ctx, deletion.Key)
+	if err != nil {
+		return err
+	}
+	if len(remaining) != 0 {
+		return fault.New("dependency_unavailable")
+	}
+	return r.deleteClaim(ctx, deletion)
+}
+
+func (r Reconciler) deletionSafe(ctx context.Context, claim DeleteClaim) error {
+	if r.Safety == nil {
+		return fault.New("dependency_unavailable")
+	}
+	return r.Safety.CheckDeletion(ctx, claim)
+}
+
 func (r Reconciler) deleteRetired(ctx context.Context, key string) error {
 	deletion, err := r.Repository.RetiredKey(ctx, key)
 	if err != nil || deletion == nil {
@@ -116,21 +175,22 @@ func (r Reconciler) deleteRetired(ctx context.Context, key string) error {
 	if deletion.Key != key {
 		return fault.New("state_conflict")
 	}
-	if r.Safety == nil {
-		return fault.New("dependency_unavailable")
-	}
-	if err = r.Safety.CheckDeletion(ctx, *deletion); err != nil {
+	return r.deleteClaim(ctx, *deletion)
+}
+
+func (r Reconciler) deleteClaim(ctx context.Context, deletion DeleteClaim) error {
+	if err := r.deletionSafe(ctx, deletion); err != nil {
 		return err
 	}
-	if err = r.Blobs.Delete(ctx, key); err != nil {
+	if err := r.Blobs.Delete(ctx, deletion.Key); err != nil {
 		return err
 	}
-	_, err = r.Blobs.Head(ctx, key)
+	_, err := r.Blobs.Head(ctx, deletion.Key)
 	if fault.Code(err) != "resource_not_found" {
 		if err != nil {
 			return err
 		}
 		return fault.New("dependency_unavailable")
 	}
-	return r.Repository.ConfirmBlobDeleted(ctx, *deletion)
+	return r.Repository.ConfirmBlobDeleted(ctx, deletion)
 }

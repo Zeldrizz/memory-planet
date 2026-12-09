@@ -69,3 +69,25 @@ func (s *Store) MultipartPage(ctx context.Context, cursor string) (blob.Multipar
 	}
 	return out, nil
 }
+
+// A repair pass examines one bounded page for an exact object key. Successful
+// aborts remove entries, so a later pass reaches further uploads without an
+// in-memory accumulation of all historical multipart attempts.
+func (s *Store) ExactMultiparts(ctx context.Context, key string) ([]blob.Multipart, error) {
+	page, err := s.client.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{
+		Bucket: &s.bucket, Prefix: &key, MaxUploads: aws.Int32(storage.InventoryMultipartLimit),
+	})
+	if err != nil {
+		return nil, translate(err)
+	}
+	if len(page.Uploads) > storage.InventoryMultipartLimit {
+		return nil, fault.New("dependency_unavailable")
+	}
+	items := []blob.Multipart{}
+	for _, item := range page.Uploads {
+		if aws.ToString(item.Key) == key {
+			items = append(items, blob.Multipart{Key: key, ID: aws.ToString(item.UploadId), Initiated: aws.ToTime(item.Initiated)})
+		}
+	}
+	return items, nil
+}

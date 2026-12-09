@@ -36,3 +36,25 @@ func TestInventoryManifestRejectsAmbiguousOrUnboundedPages(t *testing.T) {
 		t.Fatal("unknown inventory kind accepted")
 	}
 }
+
+func TestListedObjectOwnerIsOnlyACanonicalRoutingHint(t *testing.T) {
+	owner, object, asset, lease := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	for _, key := range []string{"originals/" + owner + "/" + object, "imports/" + owner + "/" + object, "exports/" + owner + "/" + object, "variants/" + owner + "/" + asset + "/" + lease + "/" + object} {
+		if result, ok := ListedObjectOwner(key); !ok || result != owner {
+			t.Fatal("valid routing hint", key, result, ok)
+		}
+	}
+	for _, key := range []string{"", "unknown/" + owner + "/" + object, "restore/" + lease + "/blobs/" + object, "restore/" + lease + "/blobs/" + object + "/attempts/" + asset, "/originals/" + owner + "/" + object, "originals/" + strings.ToUpper(owner) + "/" + object, "originals/" + owner + "/..", "variants/" + owner + "/" + asset + "/" + object, "originals/" + owner + "/" + object + "/suffix"} {
+		if result, ok := ListedObjectOwner(key); ok || result != "" {
+			t.Fatal("untrusted key selected an owner", key, result, ok)
+		}
+	}
+	legacy := RetiredObject{OwnerID: owner, BlobID: object, Key: "restore/" + lease + "/blobs/" + object}
+	if !legacy.Valid() {
+		t.Fatal("explicit owner lead cannot represent historical key")
+	}
+	legacy.OwnerID = ""
+	if legacy.Valid() {
+		t.Fatal("ownerless lead accepted")
+	}
+}

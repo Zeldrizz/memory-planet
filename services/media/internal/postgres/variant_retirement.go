@@ -45,27 +45,3 @@ func completeReprocess(ctx context.Context, tx pgx.Tx, asset processing.Asset) e
         ON CONFLICT(dedupe_key) DO NOTHING`, asset.ID, asset.Generation, asset.OwnerID)
 	return err
 }
-
-func (s *Store) RetiredCandidates(ctx context.Context) ([]string, error) {
-	keys := []string{}
-	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT b.object_key FROM app.blob_objects b
-            WHERE b.state IN ('RETIRED','DELETE_CLAIMED') AND b.recovery_epoch=$1
-                AND NOT EXISTS(SELECT 1 FROM app.blob_pins p WHERE p.blob_id=b.id)
-                AND NOT EXISTS(SELECT 1 FROM app.storage_writes w WHERE w.blob_id=b.id AND w.state<>'SETTLED' AND w.not_before>clock_timestamp())
-            ORDER BY b.created_at,b.id LIMIT 32`, s.Epoch)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var key string
-			if err = rows.Scan(&key); err != nil {
-				return err
-			}
-			keys = append(keys, key)
-		}
-		return rows.Err()
-	})
-	return keys, err
-}
