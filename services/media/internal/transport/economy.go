@@ -17,11 +17,30 @@ type EconomyCommands interface {
 	Apply(context.Context, string, string) (wire.Receipt, error)
 }
 type EconomyQueries interface {
+	EconomyCommandReceipt(context.Context, string, string) (wire.Receipt, error)
 	EconomyApplication(context.Context, string, string) (wire.Application, error)
 	EconomyPreview(context.Context, identity.AccountStatus, wire.Query) (wire.Preview, error)
 }
 
 func (s Server) economyRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /internal/v1/economy-command-receipts/{id}", identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
+		if !upload.ValidID(r.PathValue("id")) {
+			return fault.New("invalid_request")
+		}
+		owner, err := requestOwner(r, "")
+		if err != nil {
+			return err
+		}
+		receipt, err := s.EconomyQueries.EconomyCommandReceipt(r.Context(), owner, r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if receipt.ID != r.PathValue("id") {
+			return fault.New("dependency_unavailable")
+		}
+		return servicehttp.JSON(w, 200, receipt)
+	}), "memories"))
+
 	mux.Handle(
 		"GET /internal/v1/economy-applications/{id}",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
