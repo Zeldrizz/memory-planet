@@ -47,11 +47,16 @@ func (d *socialDirectory) Statuses(ctx context.Context, ids []string) (identity.
 	defer cancel()
 	for _, db := range d.admins {
 		var open int
-		if err := db.QueryRow(probe, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND usename='mp_memories_runtime' AND xact_start IS NOT NULL`).Scan(&open); err != nil {
+		var activity string
+		if err := db.QueryRow(probe, `SELECT count(*),coalesce(jsonb_agg(jsonb_build_object(
+            'state',state,'wait_type',wait_event_type,'wait_event',wait_event,
+            'operation',split_part(query,' ',1),'blocking',cardinality(pg_blocking_pids(pid)))), '[]')::text
+            FROM pg_stat_activity WHERE datname=current_database() AND usename='mp_memories_runtime'
+                AND xact_start IS NOT NULL`).Scan(&open, &activity); err != nil {
 			return identity.StatusBatch{}, err
 		}
 		if open != 0 {
-			return identity.StatusBatch{}, fmt.Errorf("Identity RPC entered with %d open SQL roots", open)
+			return identity.StatusBatch{}, fmt.Errorf("Identity RPC entered with %d open SQL roots: %s", open, activity)
 		}
 	}
 	if hook != nil {
