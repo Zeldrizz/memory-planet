@@ -15,6 +15,9 @@ import (
 
 func lockMedia(ctx context.Context, tx pgx.Tx, job jobs.Job, epoch string) (processing.Asset, error) {
 	var out processing.Asset
+	if _, err := tx.Exec(ctx, `SELECT app.materialize_quota_accounts($1::uuid[])`, []string{job.OwnerID}); err != nil {
+		return out, err
+	}
 	var tombstoned bool
 	var ownerGeneration int64
 	if err := tx.QueryRow(ctx, `SELECT tombstoned,generation FROM app.storage_accounts WHERE owner_id=$1 FOR UPDATE`, job.OwnerID).

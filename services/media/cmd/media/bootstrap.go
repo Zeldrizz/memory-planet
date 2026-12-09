@@ -14,21 +14,32 @@ import (
 // Migration commands execute before application configuration and never mount
 // privileged credentials into the HTTP process. Control activation is explicit.
 func shardCommand(ctx context.Context, args []string) (bool, error) {
-	if len(args) == 0 || (args[0] != "initialize-shard" && args[0] != "initialize-archive-capacity") {
+	if len(args) == 0 {
 		return false, nil
 	}
-	if len(args) != 2 {
-		return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")
+	switch args[0] {
+	case "initialize-shard", "initialize-archive-capacity":
+		if len(args) != 2 {
+			return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")
+		}
+	case "initialize-quota-policy":
+		if len(args) != 1 {
+			return true, errors.New("initialize-quota-policy takes no arguments")
+		}
+	default:
+		return false, nil
 	}
 	path := os.Getenv("MP_SHARD_CATALOG_FILE")
 	var limit int64
+	if args[0] != "initialize-shard" {
+		path = os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE")
+	}
 	if args[0] == "initialize-archive-capacity" {
 		var err error
 		limit, err = strconv.ParseInt(args[1], 10, 64)
 		if err != nil || limit < 1 {
 			return true, errors.New("positive archive capacity in bytes required")
 		}
-		path = os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE")
 	}
 	catalog, directory, err := shards.Load(path)
 	if err != nil {
@@ -52,6 +63,9 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 			return true, err
 		}
 		dsns[endpoint.ID] = dsn
+	}
+	if args[0] == "initialize-quota-policy" {
+		return true, postgres.InitializeQuotaPolicy(deadline, catalog, dsns)
 	}
 	return true, postgres.InitializeArchiveCapacity(deadline, catalog, dsns, limit)
 }

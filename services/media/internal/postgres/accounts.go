@@ -21,21 +21,14 @@ func (s *Store) Provision(
 		return fault.New("state_conflict")
 	}
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		// Policy -> account is the global lock order, including bulk quota changes.
-		var limit int64
-		if err := tx.QueryRow(ctx, `SELECT default_limit_bytes FROM app.storage_policy WHERE singleton FOR SHARE`).
-			Scan(&limit); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(
-			ctx,
-			`INSERT INTO app.storage_accounts(owner_id,generation,identity_version,limit_bytes)
-            VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-			command.OwnerID,
-			command.Generation,
-			status.Version,
-			limit,
-		); err != nil {
+		// The helper pins policy lineage before account locks. New accounts
+		// start at today's policy; existing rows retain their historical marker.
+		if _, err := tx.Exec(ctx, `INSERT INTO app.storage_accounts
+            (owner_id,generation,identity_version,limit_bytes,policy_applied_version)
+            SELECT $1,$2,$3,policy.default_limit_bytes,
+                CASE WHEN policy.genesis_version IS NULL THEN NULL ELSE policy.version END
+            FROM app.current_quota_policy() AS policy ON CONFLICT DO NOTHING`,
+			command.OwnerID, command.Generation, status.Version); err != nil {
 			return err
 		}
 		var generation int64
@@ -76,6 +69,9 @@ func (s *Store) Provision(
 // lockAccount rejects old owner generations even if an earlier authority read
 // raced account deletion. It never creates an account or clears a tombstone.
 func lockAccount(ctx context.Context, tx pgx.Tx, status wire.AccountStatus) error {
+	if _, err := tx.Exec(ctx, `SELECT app.materialize_quota_accounts($1::uuid[])`, []string{status.ID}); err != nil {
+		return err
+	}
 	var generation, version int64
 	var tombstoned bool
 	if err := tx.QueryRow(ctx, `SELECT generation,identity_version,tombstoned FROM app.storage_accounts
