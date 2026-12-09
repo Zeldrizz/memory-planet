@@ -38,6 +38,15 @@ func (d ownerCommandData) validateUpload(scope string) error {
 
 func (r *RoutedCommands) StartUpload(ctx context.Context, snapshot access.Snapshot, owner string, c memory.Command,
 	memoryID string, input wire.Input, maximum int64) (memory.Mutation, error) {
+	if !canonicalID(memoryID) || c.Scope != "POST /api/v1/memories/"+memoryID+"/uploads" {
+		return memory.Mutation{}, fault.New("invalid_request")
+	}
+	if len(c.PublicRequest) != 0 {
+		previous, found, err := r.ReplayPublicCommand(ctx, snapshot, owner, c)
+		if err != nil || found {
+			return previous, err
+		}
+	}
 	if maximum <= 0 || maximum > wire.MaxBytes {
 		maximum = wire.MaxBytes
 	}

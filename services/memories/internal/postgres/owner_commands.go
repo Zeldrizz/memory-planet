@@ -78,7 +78,7 @@ func (r *RoutedCommands) mutate(ctx context.Context, snapshot access.Snapshot, o
 	replayed := false
 	err = r.reads.withOwners(ctx, snapshot, []string{c.Actor}, func(s *Store) error {
 		var err error
-		w, replayed, err = r.accept(ctx, s, candidate, raw)
+		w, replayed, err = r.accept(ctx, s, candidate, raw, c)
 		return err
 	})
 	if err != nil {
@@ -91,7 +91,7 @@ func (r *RoutedCommands) mutate(ctx context.Context, snapshot access.Snapshot, o
 	return outcome.response(replayed)
 }
 
-func (r *RoutedCommands) accept(ctx context.Context, s *Store, w ownerCommandWorkflow, raw []byte) (ownerCommandWorkflow, bool, error) {
+func (r *RoutedCommands) accept(ctx context.Context, s *Store, w ownerCommandWorkflow, raw []byte, public memory.Command) (ownerCommandWorkflow, bool, error) {
 	// The unique actor/scope/key tuple is the cross-owner serialization point.
 	// An advisory transaction lock avoids inserting and retaining ciphertext on replays.
 	if _, err := s.Pool.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, w.actor+"/"+w.scope+"/"+security.HexHash(w.keyHash)); err != nil {
@@ -102,7 +102,7 @@ func (r *RoutedCommands) accept(ctx context.Context, s *Store, w ownerCommandWor
 		if existing.epoch != w.epoch {
 			return ownerCommandWorkflow{}, false, fault.New("dependency_unavailable")
 		}
-		if !bytes.Equal(existing.binding, w.binding) {
+		if !bytes.Equal(existing.binding, w.binding) && !samePublicRequest(existing, w.target, public) {
 			return ownerCommandWorkflow{}, false, fault.New("idempotency_conflict")
 		}
 		return existing, true, nil

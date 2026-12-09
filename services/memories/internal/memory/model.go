@@ -249,7 +249,10 @@ type Mutation struct {
 type Command struct {
 	Actor, Scope, Key string
 	Hash              []byte
-	LockUsers         []string
+	// PublicRequest carries the canonical HTTP body/version frame that produced
+	// Hash. It is transient and never serialized into receipts or event payloads.
+	PublicRequest []byte `json:"-"`
+	LockUsers     []string
 	// LockParticipants serializes collaboration changes without requiring every
 	// related album creator to remain active when an author withdraws a record.
 	LockParticipants []string

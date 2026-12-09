@@ -57,10 +57,11 @@ func command(r *http.Request, p Principal, body any) (memory.Command, error) {
 		return memory.Command{}, e
 	}
 	return memory.Command{
-		Actor: p.Actor,
-		Scope: r.Method + " " + r.URL.Path,
-		Key:   key,
-		Hash:  security.Hash(string(encoded)),
+		Actor:         p.Actor,
+		Scope:         r.Method + " " + r.URL.Path,
+		Key:           key,
+		Hash:          security.Hash(string(encoded)),
+		PublicRequest: encoded,
 	}, nil
 }
 

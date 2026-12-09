@@ -155,6 +155,13 @@ func (s *Server) libraryRoutes() {
 				if e != nil {
 					return e
 				}
+				previous, replayed, e := p.Repository.ReplayPublicCommand(r.Context(), c)
+				if e != nil {
+					return e
+				}
+				if replayed {
+					return s.libraryResult(w, r, p, previous, kind)
+				}
 				old, e := p.Repository.Library(r.Context(), p.Actor, kind, id)
 				if e != nil {
 					return e

@@ -45,6 +45,16 @@ func (s *Server) mediaMetadataRoutes() {
 			if _, err = resourceID(input.AssetID); err != nil {
 				return err
 			}
+			replay, err := s.replayPublicCommand(w, r, input)
+			if err != nil {
+				return err
+			}
+			if replay.Found {
+				s.authenticated(func(w http.ResponseWriter, r *http.Request, p Principal) error {
+					return s.memoryResult(w, r, p, replay.Mutation)
+				}).ServeHTTP(w, r)
+				return nil
+			}
 			lookup := r.Clone(r.Context())
 			lookup.SetPathValue("id", input.AssetID)
 			logical, physical, err := s.inspectMedia(w, lookup, false)

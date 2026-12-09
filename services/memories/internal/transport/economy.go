@@ -113,27 +113,38 @@ func (s *Server) changeEconomy(w http.ResponseWriter, r *http.Request) error {
 			return fault.New("invalid_request")
 		}
 	}
-	logical, _, err := s.inspectMedia(w, r, false)
+	replay, err := s.replayPublicCommand(w, r, input)
 	if err != nil {
 		return err
 	}
-	actor := logical.Fence.OwnerID
-	cmd, err := command(r, Principal{Actor: actor}, input)
-	if err != nil {
-		return err
-	}
-	scope, err := s.requestScope(w, r, actor, nil)
-	if err != nil {
-		return err
-	}
-	var mutation memory.Mutation
-	err = s.Within(r.Context(), scope, func(repo Repository) error {
-		var err error
-		mutation, err = repo.AdmitEconomyCommand(r.Context(), cmd, id, expected, input.VariantID, cancel)
-		return err
-	})
-	if err != nil {
-		return err
+	mutation, scope := replay.Mutation, replay.Scope
+	if !replay.Found {
+		logical, _, err := s.inspectMedia(w, r, false)
+		if err != nil {
+			return err
+		}
+		actor := scope.Snapshot.Actor
+		if logical.Fence.OwnerID != actor {
+			return fault.New("operation_not_allowed")
+		}
+		cmd, err := command(r, Principal{Actor: actor}, input)
+		if err != nil {
+			return err
+		}
+		// Inspection may wait for a peer; refresh authority before admitting a
+		// new effect. A replay already carries the originally accepted payload.
+		scope, err = s.requestScope(w, r, actor, nil)
+		if err != nil {
+			return err
+		}
+		err = s.Within(r.Context(), scope, func(repo Repository) error {
+			var err error
+			mutation, err = repo.AdmitEconomyCommand(r.Context(), cmd, id, expected, input.VariantID, cancel)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 	}
 	coordinator, err := s.EconomyCoordinator(scope.Owner)
 	if err != nil {
