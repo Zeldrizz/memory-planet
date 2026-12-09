@@ -16,16 +16,15 @@ type Identity interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Repository interface {
-	ApplyQuota(context.Context, wire.Admission, *identity.AccountStatus) (wire.Receipt, error)
+	SubmitQuota(context.Context, wire.Admission) (wire.QuotaSubmission, error)
 }
 type Service struct {
-	Identity   Identity
 	Authority  servicehttp.RPC
 	Repository Repository
 }
 
-func (s Service) Apply(ctx context.Context, ref wire.CommandReference) (wire.Receipt, error) {
-	var out wire.Receipt
+func (s Service) Apply(ctx context.Context, ref wire.CommandReference) (wire.QuotaSubmission, error) {
+	var out wire.QuotaSubmission
 	actor, actorErr := uuid.Parse(ref.ActorID)
 	id, err := uuid.Parse(ref.ID)
 	if err != nil || id == uuid.Nil || id.String() != ref.ID || len(ref.BindingHash) != 32 ||
@@ -49,21 +48,12 @@ func (s Service) Apply(ctx context.Context, ref wire.CommandReference) (wire.Rec
 	if admission.Command.Action != "quota.override" && admission.Command.Action != "quota.default" {
 		return out, fault.New("operation_not_allowed")
 	}
-	var target *identity.AccountStatus
-	if admission.Command.Action == "quota.override" {
-		status, err := s.Identity.Status(ctx, admission.Command.TargetID)
-		if err != nil {
-			if fault.Code(err) != "resource_not_found" {
-				return out, err
-			}
-			// Absence is an authoritative command outcome, not a transient
-			// dependency failure. Persist its receipt for the Identity ledger.
-		} else {
-			if status.ID != admission.Command.TargetID {
-				return out, fault.New("dependency_unavailable")
-			}
-			target = &status
-		}
+	result, err := s.Repository.SubmitQuota(ctx, admission)
+	if err != nil {
+		return out, err
 	}
-	return s.Repository.ApplyQuota(ctx, admission, target)
+	if !result.ValidFor(ref) {
+		return out, fault.New("dependency_unavailable")
+	}
+	return result, nil
 }

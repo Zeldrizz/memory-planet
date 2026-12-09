@@ -1171,13 +1171,16 @@ paths:
   /internal/v1/admin/quota-commands:
     post:
       operationId: applyAdmittedQuotaCommand
-      summary: Выполнить принятое изменение квоты
+      summary: Принять команду изменения квоты
       description: >-
         BFF или Identity по mTLS передаёт ссылку на принятую команду.
         Media запрашивает описание команды у Identity с actor и сверяет автора,
         ID и хеш. Значения новой квоты из тела этого запроса не принимаются.
-        Результат и автор сохраняются вместе с изменением квоты и заданием
-        доставки подтверждения. Повтор возвращает прежний результат.
+        ACCEPTED подтверждает сохранение команды в устойчивой очереди Media:
+        дальнейшее выполнение не зависит от повторного запроса отправителя.
+        COMPLETE содержит окончательную квитанцию, сохранённую на шарде автора
+        вместе с заданием её доставки в Identity. Повтор возвращает состояние
+        той же команды; смена автора, хеша или параметров не допускается.
       security:
       - Workload: []
       x-scenarios: [SUPPORT]
@@ -1194,11 +1197,17 @@ paths:
               $ref: 'identity.openapi.yaml#/components/schemas/AdminCommandReference'
       responses:
         '200':
-          description: Сохранённое подтверждение успеха или отказа изменения квоты.
+          description: Окончательная квитанция сохранена на шарде автора.
           content:
             application/json:
               schema:
-                $ref: 'identity.openapi.yaml#/components/schemas/AdminReceipt'
+                $ref: '#/components/schemas/QuotaSubmission'
+        '202':
+          description: Команда сохранена; Media продолжает выполнение самостоятельно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuotaSubmission'
         default:
           $ref: '#/components/responses/Problem'
   /internal/v1/admin/quota-snapshots:
@@ -2061,6 +2070,25 @@ components:
       - kind
       - request_hash
       additionalProperties: false
+    QuotaSubmission:
+      type: object
+      additionalProperties: false
+      required: [command_id, actor_id, binding_hash, state]
+      properties:
+        command_id: {type: string, format: uuid}
+        actor_id: {type: string, format: uuid}
+        binding_hash: {type: string, contentEncoding: base64, minLength: 44, maxLength: 44}
+        state: {enum: [ACCEPTED, COMPLETE]}
+        receipt:
+          $ref: 'identity.openapi.yaml#/components/schemas/AdminReceipt'
+      oneOf:
+      - properties:
+          state: {const: ACCEPTED}
+        not: {required: [receipt]}
+      - properties:
+          state: {const: COMPLETE}
+        required: [receipt]
+      description: Принятие команды и окончательный результат различаются явно.
     PreparedReceipt:
       type: object
       properties:

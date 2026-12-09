@@ -1635,6 +1635,14 @@ components:
         error_code: {enum: [version_conflict, resource_not_found, state_conflict]}
         previous_limit_bytes: {type: integer, minimum: 0, maximum: 1125899906842624}
         limit_bytes: {type: integer, minimum: 0, maximum: 1125899906842624}
+      oneOf:
+      - required: [previous_limit_bytes, limit_bytes]
+        not: {required: [error_code]}
+      - required: [error_code]
+        not:
+          anyOf:
+          - required: [previous_limit_bytes]
+          - required: [limit_bytes]
       description: При успехе обязательны оба размера; при отказе указывается error_code.
     Problem:
       type: object

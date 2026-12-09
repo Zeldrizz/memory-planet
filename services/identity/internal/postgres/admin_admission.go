@@ -248,6 +248,9 @@ func (s *Store) AdminAdmission(ctx context.Context, id string) (wire.Admission, 
 }
 
 func (s *Store) AdminReceipt(ctx context.Context, receipt wire.Receipt) error {
+	if !receipt.Valid() {
+		return fault.New("invalid_request")
+	}
 	body, err := json.Marshal(receipt)
 	if err != nil {
 		return err

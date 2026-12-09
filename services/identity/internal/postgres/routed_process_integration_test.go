@@ -262,6 +262,7 @@ func TestIdentityRoutedAPIProcess(t *testing.T) {
 	workerEnv["MP_ENVIRONMENT"] = "development"
 	workerEnv["MP_MAIL_FROM"] = "noreply@example.test"
 	workerEnv["MP_NATS_URL"] = testkit.Endpoint(t, "MP_TEST_NATS_URL", "tls").String()
+	identityWorkerBroker(t, env["MP_RECOVERY_EPOCH"])
 	workerLog, workerDone := identityProcess(t, workerEnv, "worker")
 	base := "https://" + address
 	registration := identity.Registration{Email: "process_runtime@example.test", Handle: "process_runtime", DisplayName: "Actual process", Password: routedPassword, Locale: "ru"}

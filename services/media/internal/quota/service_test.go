@@ -27,8 +27,11 @@ func (s *quotaRepository) ApplyQuota(_ context.Context, in wire.Admission, targe
 	s.calls++
 	s.missingTarget = target == nil
 	out := wire.Receipt{CommandID: in.ID, BindingHash: in.BindingHash}
+	previous, limit := int64(1024), in.Command.Change.LimitBytes
+	out.PreviousLimitBytes, out.LimitBytes = &previous, &limit
 	if in.Command.Action == "quota.override" && target == nil {
 		out.ErrorCode = "resource_not_found"
+		out.PreviousLimitBytes, out.LimitBytes = nil, nil
 	}
 	return out, nil
 }
@@ -111,7 +114,7 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 			}
 			client := servicehttp.Client(tls)
 			t.Cleanup(client.CloseIdleConnections)
-			service := quota.Service{Identity: status, Repository: repo, Authority: servicehttp.RPC{HTTP: client, Endpoint: api.URL}}
+			service := quota.Service{Repository: quota.Immediate{Identity: status, Repository: repo}, Authority: servicehttp.RPC{HTTP: client, Endpoint: api.URL}}
 			out, err := service.Apply(context.Background(), ref)
 			wantCalls := 1
 			if expected != "" {
@@ -127,7 +130,7 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 			if repo.calls != wantCalls {
 				t.Fatalf("applications=%d expected=%d", repo.calls, wantCalls)
 			}
-			if scenario == "missing target" && (!repo.missingTarget || out.ErrorCode != "resource_not_found") {
+			if scenario == "missing target" && (!repo.missingTarget || out.Receipt == nil || out.Receipt.ErrorCode != "resource_not_found") {
 				t.Fatal("authoritative absence was not sent to durable quota application")
 			}
 			if expected != "" && (out.CommandID != "" || out.BindingHash != nil) {
@@ -139,6 +142,59 @@ func TestQuotaReferenceRequiresAuthorAndImmutableAuthorityBinding(t *testing.T) 
 			}
 			if requests.Load() != wantRequests {
 				t.Fatal("invalid reference reached authority", requests.Load())
+			}
+		})
+	}
+}
+
+type submissionRepository struct {
+	result wire.QuotaSubmission
+	err    error
+}
+
+func (r submissionRepository) SubmitQuota(context.Context, wire.Admission) (wire.QuotaSubmission, error) {
+	return r.result, r.err
+}
+
+func TestQuotaServiceKeepsPendingDistinctAndRejectsBrokenAcknowledgements(t *testing.T) {
+	ca := testkit.CA(t)
+	ref := wire.CommandReference{ActorID: uuid.NewString(), ID: uuid.NewString(), BindingHash: bytes.Repeat([]byte{3}, 32)}
+	in := wire.Admission{ID: ref.ID, BindingHash: ref.BindingHash, State: "ACCEPTED", Command: wire.Command{ActorID: ref.ActorID, Action: "quota.default"}}
+	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = servicehttp.JSON(w, 200, in) }))
+	var err error
+	api.TLS, err = identitytls.Server(ca.Issue(t, "identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.StartTLS()
+	t.Cleanup(api.Close)
+	tls, err := identitytls.Client(ca.Issue(t, "media"), "identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := servicehttp.Client(tls)
+	t.Cleanup(client.CloseIdleConnections)
+	for _, scenario := range []string{"accepted", "empty", "wrong-actor", "pending-receipt", "unknown-commit"} {
+		t.Run(scenario, func(t *testing.T) {
+			repository := submissionRepository{result: wire.AcceptedQuota(ref)}
+			switch scenario {
+			case "empty":
+				repository.result = wire.QuotaSubmission{}
+			case "wrong-actor":
+				repository.result.ActorID = uuid.NewString()
+			case "pending-receipt":
+				repository.result.Receipt = &wire.Receipt{}
+			case "unknown-commit":
+				repository.err = fault.New("dependency_unavailable")
+			}
+			service := quota.Service{Repository: repository, Authority: servicehttp.RPC{HTTP: client, Endpoint: api.URL}}
+			out, err := service.Apply(t.Context(), ref)
+			if scenario == "accepted" {
+				if err != nil || out.State != "ACCEPTED" || out.Receipt != nil {
+					t.Fatal(out, err)
+				}
+			} else if fault.Code(err) != "dependency_unavailable" || out.CommandID != "" {
+				t.Fatal("unconfirmed/invalid acknowledgement escaped", out, err)
 			}
 		})
 	}

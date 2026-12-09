@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
 	"github.com/prometheus/client_golang/prometheus"
 	"io"
 	"log/slog"
 	adminwire "memoryplanet/contracts/administration"
+	"memoryplanet/platform/events"
 	"mime/quotedprintable"
 	"net"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,6 +45,10 @@ func fixtureTLS(role string) identitytls.Files {
 }
 
 func workerPeer(t *testing.T, role string, quotas chan<- adminwire.CommandReference) string {
+	return workerPeerWithQuotaMode(t, role, quotas, &atomic.Bool{})
+}
+
+func workerPeerWithQuotaMode(t *testing.T, role string, quotas chan<- adminwire.CommandReference, acceptOnly *atomic.Bool) string {
 	t.Helper()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller, err := identitytls.Identity(r.TLS)
@@ -66,8 +73,12 @@ func workerPeer(t *testing.T, role string, quotas chan<- adminwire.CommandRefere
 			case quotas <- ref:
 			default:
 			}
+			if acceptOnly.Load() {
+				_ = servicehttp.JSON(w, 202, adminwire.AcceptedQuota(ref))
+				return
+			}
 			previous, current := int64(1<<30), int64(2<<30)
-			_ = servicehttp.JSON(w, 200, adminwire.Receipt{CommandID: ref.ID, BindingHash: ref.BindingHash, PreviousLimitBytes: &previous, LimitBytes: &current})
+			_ = servicehttp.JSON(w, 200, adminwire.CompletedQuota(ref, adminwire.Receipt{CommandID: ref.ID, BindingHash: ref.BindingHash, PreviousLimitBytes: &previous, LimitBytes: &current}))
 			return
 		}
 		if (role == "memories" || role == "media") && r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/provision") {
@@ -155,8 +166,27 @@ func smtpFixture(t *testing.T) (string, <-chan string) {
 	return listener.Addr().String(), messages
 }
 
+// Every standalone worker fixture must provision operator-owned stream topology.
+// Depending on an earlier Discovery test hides missing deployment prerequisites.
+func identityWorkerBroker(t *testing.T, epoch string) {
+	t.Helper()
+	transport, err := identitytls.Client(fixtureTLS("operator"), "nats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, js, err := events.Connect(testkit.Endpoint(t, "MP_TEST_NATS_URL", "tls").String(), nats.Secure(transport), nats.CustomInboxPrefix("_INBOX.operator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(connection.Close)
+	if _, err = events.ConfigureStream(t.Context(), js, epoch, events.StreamPolicy{Replicas: 1, MaxBytes: 128 << 20}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	f := registrationDatabaseWithPoolSize(t, "mp_identity_worker", shards.DefaultOptions().MaxConnsPerShard)
+	identityWorkerBroker(t, f.epoch)
 	windows, err := f.catalog.Windows(64)
 	if err != nil {
 		t.Fatal(err)
@@ -166,8 +196,9 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 	// not an HTTP latency/SLO assertion or a change to worker timeouts.
 	scanBudget := time.Duration(len(windows)) * 400 * time.Millisecond
 	quotaReferences := make(chan adminwire.CommandReference, 1)
+	var acceptOnly atomic.Bool
 	for role, variable := range map[string]string{"memories": "MP_MEMORIES_URL", "media": "MP_MEDIA_URL", "archives": "MP_ARCHIVES_URL", "discovery": "MP_DISCOVERY_URL", "privacy-journal": "MP_JOURNAL_URL"} {
-		t.Setenv(variable, workerPeer(t, role, quotaReferences))
+		t.Setenv(variable, workerPeerWithQuotaMode(t, role, quotaReferences, &acceptOnly))
 	}
 	address, messages := smtpFixture(t)
 	t.Setenv("MP_SMTP_ADDR", address)
@@ -324,6 +355,63 @@ func TestIdentityRoutedWorkerRuntime(t *testing.T) {
 		case <-finished:
 			t.Fatal("worker exited", runtimeErr)
 		}
+	}
+	// A durable Media acknowledgement finishes dispatch, not the canonical
+	// administrative command. No repeated polling consumes delivery attempts.
+	acceptOnly.Store(true)
+	pending := quotaCommand(session.User.ID, session.ID, "")
+	pending.Action, pending.RouteScope = "quota.default", "PUT /api/v1/admin/storage-policy"
+	pending.AuthVersion = session.User.AuthVersion
+	pendingAdmission, err := apiRepo.AdmitAdmin(f.ctx, pending)
+	if err != nil {
+		t.Fatal("could not admit pending quota", err)
+	}
+	select {
+	case ref := <-quotaReferences:
+		if ref.ID != pendingAdmission.ID || ref.ActorID != session.User.ID || !bytes.Equal(ref.BindingHash, pendingAdmission.BindingHash) {
+			t.Fatal("pending handoff lost binding")
+		}
+	case <-finished:
+		t.Fatal("worker stopped before pending handoff", runtimeErr)
+	case <-time.After(scanBudget + 4*time.Second):
+		t.Fatal("pending handoff not delivered")
+	}
+	deadline = time.Now().Add(scanBudget + 5*time.Second)
+	for {
+		var ready bool
+		err := admin.QueryRow(f.ctx, `SELECT
+          EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND aggregate_id=$2 AND kind='ADMIN_QUOTA' AND state='SUCCEEDED' AND attempt_count=1 AND last_error_code IS NULL)
+          AND EXISTS(SELECT 1 FROM app.admin_commands WHERE actor_id=$1 AND id=$2 AND state='ACCEPTED' AND receipt_hash IS NULL)
+          AND (SELECT count(*)=1 FROM app.account_admin_audit WHERE actor_id=$1 AND action='quota.default')`, session.User.ID, pendingAdmission.ID).Scan(&ready)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("dispatch completion confused with business completion")
+		}
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-finished:
+			t.Fatal("worker exited", runtimeErr)
+		}
+	}
+	previous, current := int64(1<<30), int64(2<<30)
+	final := adminwire.Receipt{CommandID: pendingAdmission.ID, BindingHash: pendingAdmission.BindingHash, PreviousLimitBytes: &previous, LimitBytes: &current}
+	for range 2 {
+		if err := apiRepo.AdminReceiptFor(f.ctx, session.User.ID, final); err != nil {
+			t.Fatal("final quota receipt", err)
+		}
+	}
+	var finalOnce bool
+	err = admin.QueryRow(f.ctx, `SELECT
+      EXISTS(SELECT 1 FROM app.admin_commands WHERE actor_id=$1 AND id=$2 AND state='SUCCEEDED' AND receipt_hash IS NOT NULL)
+      AND (SELECT count(*)=2 FROM app.account_admin_audit WHERE actor_id=$1 AND action='quota.default')
+      AND EXISTS(SELECT 1 FROM app.jobs WHERE owner_id=$1 AND aggregate_id=$2 AND kind='ADMIN_QUOTA' AND state='SUCCEEDED' AND attempt_count=1)`, session.User.ID, pendingAdmission.ID).Scan(&finalOnce)
+	if err != nil || !finalOnce {
+		t.Fatal("final receipt was not applied exactly once", err)
 	}
 	// Leave an accepted account command behind an unavailable target, revoke
 	// the author's session, then let the actual runner resume durable work.
