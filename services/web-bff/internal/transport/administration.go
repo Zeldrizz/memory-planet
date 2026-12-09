@@ -251,7 +251,7 @@ func (s *Server) adminChange(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if admission.State == "ACCEPTED" && (action == "quota.default" || action == "quota.override") {
-		var receipt wire.Receipt
+		var submission wire.QuotaSubmission
 		if err = s.Clients["media"].JSON(
 			r.Context(),
 			"POST",
@@ -262,9 +262,13 @@ func (s *Server) adminChange(w http.ResponseWriter, r *http.Request) error {
 				ID:          admission.ID,
 				BindingHash: admission.BindingHash,
 			},
-			&receipt,
+			&submission,
 		); err != nil {
 			return err
+		}
+		ref := wire.CommandReference{ActorID: admission.Command.ActorID, ID: admission.ID, BindingHash: admission.BindingHash}
+		if !submission.ValidFor(ref) {
+			return fault.New("dependency_unavailable")
 		}
 	}
 	// Public success waits for the canonical Identity ledger for both account

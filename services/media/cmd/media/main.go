@@ -220,9 +220,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				},
 				QuotaQueries: store,
 				QuotaCommands: quota.Service{
-					Identity:   authority,
 					Authority:  authority.RPC,
-					Repository: store,
+					Repository: quota.Immediate{Identity: authority, Repository: store},
 				},
 				Contents:       store,
 				ContentAccess:  transport.MemoryAccess{RPC: memoryClient.RPC},

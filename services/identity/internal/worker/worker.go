@@ -140,7 +140,7 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 				if admission.State != "ACCEPTED" {
 					return nil
 				}
-				var receipt adminwire.Receipt
+				var submission adminwire.QuotaSubmission
 				err = mediaRPC.Call(
 					ctx,
 					"POST",
@@ -151,15 +151,21 @@ func run(ctx context.Context, cfg config.Config, rt runtime, logger *slog.Logger
 						ID:          admission.ID,
 						BindingHash: admission.BindingHash,
 					},
-					&receipt,
+					&submission,
 				)
 				if err != nil {
 					return err
 				}
-				if receipt.CommandID != admission.ID {
-					return errors.New("quota receipt identity mismatch")
+				ref := adminwire.CommandReference{ActorID: admission.Command.ActorID, ID: admission.ID, BindingHash: admission.BindingHash}
+				if !submission.ValidFor(ref) {
+					return errors.New("invalid quota submission acknowledgement")
 				}
-				return store.AdminReceiptFor(ctx, job.OwnerID, receipt)
+				if submission.State == "ACCEPTED" {
+					// This job delivers the command. Media has durably accepted
+					// independent recovery; the canonical command stays pending.
+					return nil
+				}
+				return store.AdminReceiptFor(ctx, job.OwnerID, *submission.Receipt)
 			},
 		},
 	}

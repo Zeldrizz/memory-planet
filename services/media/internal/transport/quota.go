@@ -13,7 +13,7 @@ import (
 )
 
 type QuotaCommands interface {
-	Apply(context.Context, wire.CommandReference) (wire.Receipt, error)
+	Apply(context.Context, wire.CommandReference) (wire.QuotaSubmission, error)
 }
 type QuotaQueries interface {
 	Quotas(context.Context, []string) ([]wire.Quota, error)
@@ -50,7 +50,14 @@ func (s Server) quotaRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			return servicehttp.JSON(w, 200, out)
+			if !out.ValidFor(ref) {
+				return fault.New("dependency_unavailable")
+			}
+			status := http.StatusOK
+			if out.State == "ACCEPTED" {
+				status = http.StatusAccepted
+			}
+			return servicehttp.JSON(w, status, out)
 		}), "web-bff", "identity"),
 	)
 	mux.Handle(
