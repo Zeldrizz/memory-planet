@@ -31,7 +31,14 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return migrations.Apply(deadline, os.Getenv("MP_DATABASE_URL"))
 	}
-	if len(os.Args) != 1 && !(len(os.Args) == 2 && os.Args[1] == "worker") {
+	if handled, err := initializeShard(ctx, os.Args[1:]); handled {
+		return err
+	}
+	role := "api"
+	if len(os.Args) > 1 {
+		role = os.Args[1]
+	}
+	if len(os.Args) > 2 || role != "api" && role != "worker" {
 		return errors.New("unknown Memories command")
 	}
 	cfg, err := config.Load()
@@ -61,7 +68,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	return runtimehealth.Run(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), router.CheckOpen, func(ctx context.Context) error {
-		if len(os.Args) == 2 && os.Args[1] == "worker" {
+		if role == "worker" {
 			return worker.Run(ctx, cfg, repositories, clients, logger)
 		}
 		tlsConfig, err := identitytls.Server(cfg.TLS)
