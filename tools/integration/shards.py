@@ -30,30 +30,40 @@ from redis_cluster import local_docker_only
 ROOT = Path(__file__).resolve().parents[2]
 LABEL = "memoryplanet.test.sql-shards"
 
-MEMORIES_CASES = (
-    "TestRoutedMemoryReads",
-    "TestRoutedMemoryCommands",
-    "TestRoutedLibraryCommands",
-    "TestRoutedPrivacyOperations",
-    "TestRoutedLibraryReads",
-    "TestRoutedRelations",
-    "TestRoutedSocialReads",
-    "TestRoutedMapReads",
-    "TestRoutedProjectionPages",
-    "TestRoutedMapIndex",
-    "TestRoutedAttachments",
-    "TestRoutedUploads",
-    "TestRoutedMaterialCommands",
-    "TestRoutedPublicReplays",
-    "TestRoutedEconomy",
-    "TestRoutedAttachmentActions",
-    "TestRoutedArchives",
-    "TestRoutedOwnerServices",
-    "TestRoutedJobs",
-    "TestRoutedOwnerDeletion",
-    "TestRoutedRequestRepository",
-    "TestRoutedPublicHTTPRequests",
-)
+# Each feature group has its own existing 90-second test deadline. A deadline
+# shared by every unrelated feature measures their cumulative runtime rather
+# than whether one scenario is stuck. Application/request limits stay separate.
+MEMORIES_CASE_GROUPS = {
+    "reads": (
+        "TestRoutedMemoryReads",
+        "TestRoutedLibraryReads",
+        "TestRoutedSocialReads",
+        "TestRoutedMapReads",
+        "TestRoutedProjectionPages",
+        "TestRoutedMapIndex",
+        "TestRoutedOwnerServices",
+    ),
+    "content": (
+        "TestRoutedMemoryCommands",
+        "TestRoutedLibraryCommands",
+        "TestRoutedAttachments",
+        "TestRoutedUploads",
+        "TestRoutedMaterialCommands",
+        "TestRoutedEconomy",
+        "TestRoutedAttachmentActions",
+        "TestRoutedArchives",
+    ),
+    "workflows": (
+        "TestRoutedPrivacyOperations",
+        "TestRoutedRelations",
+        "TestRoutedPublicReplays",
+        "TestRoutedJobs",
+        "TestRoutedOwnerDeletion",
+        "TestRoutedRequestRepository",
+        "TestRoutedPublicHTTPRequests",
+    ),
+}
+MEMORIES_CASES = tuple(case for group in MEMORIES_CASE_GROUPS.values() for case in group)
 
 MEMORIES_PAUSED_CASES = (
     "TestPublicReplayWithUnrelatedPausedPrimary",
@@ -1162,7 +1172,9 @@ def run(image: str) -> None:
             sql(node["container"], "DROP DATABASE mp_media_policy;")
         print("Released completed quota-policy cohort after its physical-failure checks.", flush=True)
         checkpoint_fixture(nodes, token)
-        verify(binaries[3], "|".join(MEMORIES_CASES))
+        for group, cases in MEMORIES_CASE_GROUPS.items():
+            print(f"Checking Memories {group} cases.", flush=True)
+            verify(binaries[3], "|".join(cases))
         checkpoint_fixture(nodes, token)
         verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle|TestRoutedMediaQuotas")
         verify_media_control_cli(state, media_application, epoch, nodes, token)
