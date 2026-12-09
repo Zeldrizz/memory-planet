@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,14 +45,15 @@ type shard struct {
 }
 
 type Router struct {
-	catalog   *Catalog
-	shards    map[string]*shard
-	active    chan struct{}
-	pending   chan struct{}
-	wait      time.Duration
-	closed    atomic.Bool
-	metrics   *routerMetrics
-	queueScan chan struct{}
+	catalog       *Catalog
+	shards        map[string]*shard
+	active        chan struct{}
+	pending       chan struct{}
+	wait          time.Duration
+	closed        atomic.Bool
+	metrics       *routerMetrics
+	queueScan     chan struct{}
+	queueFailures sync.Map // physical shard -> scanFailure; shared by technical queues
 }
 
 // Open validates every endpoint but does not eagerly connect to every shard.

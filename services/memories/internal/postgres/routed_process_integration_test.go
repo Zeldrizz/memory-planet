@@ -483,13 +483,22 @@ func exerciseMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, dire
 		t.Fatal("accepted command and target effect were not retained", commandState, err)
 	}
 	rejectOwnerAck(t, db, false)
+	var recoveryState string
+	var cleared bool
+	var leaseRemaining, availableIn, longestLease float64
+	defer func() {
+		if t.Failed() {
+			t.Logf("Retained command recovery: state=%s input_cleared=%t lease_remaining_seconds=%.3f available_in_seconds=%.3f longest_observed_lease_seconds=%.3f", recoveryState, cleared, leaseRemaining, availableIn, longestLease)
+		}
+	}()
 	memoryProcessEventually(t, 10*time.Second, func() bool {
-		var complete bool
-		if err := db.QueryRow(t.Context(), `SELECT state='SUCCEEDED' AND payload_encrypted IS NULL AND payload_key_id IS NULL
-			FROM app.owner_commands WHERE actor_id=$1 AND id=$2`, owner, commandID).Scan(&complete); err != nil {
+		if err := db.QueryRow(t.Context(), `SELECT state,payload_encrypted IS NULL AND payload_key_id IS NULL,
+            coalesce(extract(epoch FROM lease_until-clock_timestamp()),0),extract(epoch FROM available_at-clock_timestamp())
+            FROM app.owner_commands WHERE actor_id=$1 AND id=$2`, owner, commandID).Scan(&recoveryState, &cleared, &leaseRemaining, &availableIn); err != nil {
 			t.Fatal("could not inspect command recovery", err)
 		}
-		return complete
+		longestLease = max(longestLease, leaseRemaining)
+		return recoveryState == "SUCCEEDED" && cleared
 	}, apiLog, workerLog)
 	replayed := call("POST", "/api/v1/memories", recoveryInput, http.Header{"Idempotency-Key": []string{recoveryKey}})
 	var recoveryRecord memory.Record
