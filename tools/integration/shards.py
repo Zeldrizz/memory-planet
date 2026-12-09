@@ -1229,6 +1229,7 @@ def run(image: str) -> None:
         # These processes publish genuine Memories events. Run them after the
         # projection consumer's isolated message cohort so events from distinct
         # test databases cannot be mistaken for that cohort's single delivery.
+        verify(binaries[3], "TestMemoriesShardBootstrapProcess")
         verify(binaries[3], "TestMemoriesRoutedAPIWorkerProcess")
         owned(name, token)
         command("docker", "pause", name)
