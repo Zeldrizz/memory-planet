@@ -238,6 +238,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
     )
     memories_runtime, memories_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     media_runtime, media_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    archives_runtime, archives_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     bootstrap_database(
         name,
         {
@@ -258,6 +259,10 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
                 "media": {
                     "runtime_password": media_runtime,
                     "migration_password": media_migration,
+                },
+                "archives": {
+                    "runtime_password": archives_runtime,
+                    "migration_password": archives_migration,
                 },
             },
         },
@@ -800,6 +805,15 @@ CREATE EXTENSION postgis;
             state / f"node-{index}.media.{kind}.dsn",
             f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_media?{query}",
         )
+    for kind, user, secret in (
+        ("admin", "fixture_operator", password),
+        ("migration", "mp_archives_migration", archives_migration),
+        ("runtime", "mp_archives_runtime", archives_runtime),
+    ):
+        private_write(
+            state / f"node-{index}.archives.{kind}.dsn",
+            f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_archives?{query}",
+        )
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
@@ -931,6 +945,7 @@ def run(image: str) -> None:
             ("./services/identity/internal/postgres", "identity.test"),
             ("./services/memories/internal/postgres", "memories.test"),
             ("./services/media/internal/postgres", "media.test"),
+            ("./services/archives/internal/postgres", "archives.test"),
         ):
             output = state / filename
             command(
@@ -1056,6 +1071,16 @@ def run(image: str) -> None:
         release_completed_discovery(nodes, token)
         checkpoint_fixture(nodes, token)
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
+        verify(binaries[5], "TestRoutedArchiveRepository")
+        owned(nodes[0]["container"], token)
+        command("docker", "pause", nodes[0]["container"])
+        try:
+            verify(binaries[5], "TestArchivesWithUnavailablePrimary")
+        finally:
+            command("docker", "unpause", nodes[0]["container"])
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_archives;")
         verify(binaries[4], "TestMediaRuntimeActivation")
         owned(name, token)
         command("docker", "pause", name)
