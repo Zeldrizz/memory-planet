@@ -12,6 +12,7 @@ import (
 	"memoryplanet/media/internal/storage"
 	"memoryplanet/media/migrations"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
 
@@ -19,7 +20,18 @@ func TestMediaInventoryCommitResponseLoss(t *testing.T) {
 	ctx := t.Context()
 	sql := testkit.SQLShards(t, "mp_media_repairs")
 	node := sql.Nodes[0]
-	if err := migrations.Apply(ctx, node.MigrationDSN); err != nil {
+	catalog, router := mediaRouterWithLimit(t, sql, 4)
+	dsns := map[string]string{}
+	for _, node := range sql.Nodes {
+		if err := migrations.Apply(ctx, node.MigrationDSN); err != nil {
+			t.Fatal(err)
+		}
+		if err := shards.Initialize(ctx, node.MigrationDSN, catalog, node.ID); err != nil {
+			t.Fatal(err)
+		}
+		dsns[node.ID] = node.MigrationDSN
+	}
+	if err := shards.InitializeControl(ctx, catalog, dsns, func(context.Context, pgx.Tx) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	admin, err := pgx.Connect(ctx, node.AdminDSN)
@@ -27,12 +39,10 @@ func TestMediaInventoryCommitResponseLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close(context.Background())
-	runtime, err := pgx.Connect(ctx, node.RuntimeDSN)
+	store, err := postgres.NewRoutedRepository(router)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer runtime.Close(context.Background())
-	store := &postgres.Store{Pool: runtime, Epoch: sql.Epoch}
 	items := []storage.InventoryItem{{Key: "known/first"}}
 	expire := func() {
 		t.Helper()
@@ -73,12 +83,14 @@ func TestMediaInventoryCommitResponseLoss(t *testing.T) {
 				}
 			}
 			proxy := testkit.CutCommitACK(t, node.RuntimeDSN, stage.statement)
-			connection, err := pgx.Connect(ctx, proxy.DSN)
+			changed := sql
+			changed.Nodes = append([]testkit.SQLShardNode(nil), sql.Nodes...)
+			changed.Nodes[0].RuntimeDSN = proxy.DSN
+			_, cutRouter := mediaRouterWithLimit(t, changed, 4)
+			uncertain, err := postgres.NewRoutedRepository(cutRouter)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer connection.Close(context.Background())
-			uncertain := &postgres.Store{Pool: connection, Epoch: sql.Epoch}
 			proxy.Arm()
 			switch stage.name {
 			case "claim":
@@ -128,5 +140,51 @@ func TestMediaInventoryCommitResponseLoss(t *testing.T) {
 				}
 			}
 		})
+	}
+	foreign, err := pgx.Connect(ctx, sql.Nodes[1].AdminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer foreign.Close(context.Background())
+	var count int
+	if err := foreign.QueryRow(ctx, `SELECT count(*) FROM app.inventory_cursors`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("control progress written to owner primary", count, err)
+	}
+	if _, err := foreign.Exec(ctx, `INSERT INTO app.inventory_cursors(kind,cursor,recovery_epoch) VALUES('OBJECTS','retained-foreign-copy',$1)`, sql.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, `UPDATE runtime.control_placement SET ready=false WHERE singleton`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec(context.Background(), `UPDATE runtime.control_placement SET ready=true WHERE singleton`); err != nil {
+			t.Error(err)
+		}
+	}()
+	if result, err := store.ClaimInventory(ctx, "MULTIPARTS"); fault.Code(err) != "dependency_unavailable" || result != nil {
+		t.Fatal("unready control granted an inventory lease", result, err)
+	}
+}
+
+func TestMediaInventoryControlWithUnavailablePrimary(t *testing.T) {
+	ctx := t.Context()
+	fixture := testkit.SQLShards(t, "mp_media_repairs")
+	_, router := mediaRouterWithLimit(t, fixture, 4)
+	repository, err := postgres.NewRoutedRepository(router)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := repository.ClaimInventory(ctx, "OBJECTS"); fault.Code(err) != "dependency_unavailable" || result != nil {
+		t.Fatal("unavailable control fell back to owner primary", result, err)
+	}
+	db, err := pgx.Connect(ctx, fixture.Nodes[1].RuntimeDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	var untouched bool
+	if err := db.QueryRow(ctx, `SELECT cursor='retained-foreign-copy' AND lease_token IS NULL AND pending_page IS NULL
+        FROM app.inventory_cursors WHERE kind='OBJECTS'`).Scan(&untouched); err != nil || !untouched {
+		t.Fatal("foreign cursor used during control outage", untouched, err)
 	}
 }

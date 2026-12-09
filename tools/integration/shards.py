@@ -1003,11 +1003,16 @@ def run(image: str) -> None:
         # Policy genesis/projection has its own nonempty cohort. Finish its
         # physical-failure phase before releasing this database: retaining all
         # completed schemas would exceed the fixed PostgreSQL tmpfs budget.
-        verify(binaries[4], "TestRoutedMediaRepairs|TestMediaInventoryCommitResponseLoss")
+        verify(
+            binaries[4], "TestRoutedMediaRepairs|TestMediaInventoryCommitResponseLoss"
+        )
         owned(name, token)
         command("docker", "pause", name)
         try:
-            verify(binaries[4], "TestMediaRepairsWithUnavailablePrimary")
+            verify(
+                binaries[4],
+                "TestMediaRepairsWithUnavailablePrimary|TestMediaInventoryControlWithUnavailablePrimary",
+            )
         finally:
             owned(name, token)
             command("docker", "unpause", name)
