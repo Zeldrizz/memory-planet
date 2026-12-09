@@ -281,6 +281,24 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         name,
         r"""
 \connect postgres
+CREATE DATABASE mp_archives_runtime OWNER mp_archives_owner;
+REVOKE ALL ON DATABASE mp_archives_runtime FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_archives_runtime TO mp_archives_runtime,mp_archives_migration;
+\connect mp_archives_runtime
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_archives_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_archives_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_archives_runtime;
+\connect postgres
+CREATE DATABASE mp_archives_process OWNER mp_archives_owner;
+REVOKE ALL ON DATABASE mp_archives_process FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_archives_process TO mp_archives_runtime,mp_archives_migration;
+\connect mp_archives_process
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_archives_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_archives_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_archives_runtime;
+\connect postgres
 CREATE DATABASE mp_media_policy OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_policy FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_policy TO mp_media_runtime,mp_media_migration;
@@ -982,6 +1000,10 @@ def run(image: str) -> None:
             env=os.environ | {"GOMAXPROCS": "2"},
             timeout=180,
         )
+        archives_application = state / "archives"
+        command("go", "build", "-race", "-o", str(archives_application), "./services/archives/cmd/archives", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
+        archive_parser = state / "archive-inspect"
+        command("go", "build", "-o", str(archive_parser), "./services/archives/cmd/archive-inspect", env=os.environ | {"GOMAXPROCS": "2", "CGO_ENABLED": "0"}, timeout=180)
         certificates(state, key_algorithm="ec-p256")
         token = secrets.token_hex(8)
         nodes = [start(stack, state, image, token, index) for index in range(2)]
@@ -1031,6 +1053,8 @@ def run(image: str) -> None:
         )
         env = os.environ | {
             "MP_TEST_SQL_SHARDS": str(state / "shards.json"),
+            "MP_TEST_ARCHIVES_BINARY": str(archives_application),
+            "MP_TEST_ARCHIVE_INSPECTOR": str(archive_parser),
             "GOMAXPROCS": "2",
             "MP_TEST_NATS_URL": f"tls://127.0.0.1:{published_port(broker,4222)}",
             "MP_FIXTURE_DIR": str(state),
@@ -1081,16 +1105,16 @@ def run(image: str) -> None:
         release_completed_discovery(nodes, token)
         checkpoint_fixture(nodes, token)
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
-        verify(binaries[5], "TestRoutedArchiveRepository")
+        verify(binaries[5], "TestRoutedArchiveRepository|TestArchivesRuntimeActivation|TestArchivesRuntimeProcesses")
         owned(nodes[0]["container"], token)
         command("docker", "pause", nodes[0]["container"])
         try:
-            verify(binaries[5], "TestArchivesWithUnavailablePrimary")
+            verify(binaries[5], "TestArchivesWithUnavailablePrimary|TestArchivesRuntimeWithUnavailablePrimary|TestArchivesProcessesWithUnavailablePrimary")
         finally:
             command("docker", "unpause", nodes[0]["container"])
         for node in nodes:
             owned(node["container"], token)
-            sql(node["container"], "DROP DATABASE mp_archives;")
+            sql(node["container"], "DROP DATABASE mp_archives;\nDROP DATABASE mp_archives_runtime;\nDROP DATABASE mp_archives_process;")
         verify(binaries[4], "TestMediaRuntimeActivation")
         owned(name, token)
         command("docker", "pause", name)
