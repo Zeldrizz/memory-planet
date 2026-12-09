@@ -265,6 +265,15 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         name,
         r"""
 \connect postgres
+CREATE DATABASE mp_media_policy OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_policy FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_policy TO mp_media_runtime,mp_media_migration;
+\connect mp_media_policy
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_quotas OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_quotas FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_quotas TO mp_media_runtime,mp_media_migration;
@@ -751,6 +760,24 @@ def verify_media_control_cli(state: Path, application: Path, epoch: str, nodes: 
         command(str(application), "initialize-shard", node["id"], env=env | {"MP_DATABASE_URL": dsn}, timeout=70)
     for _ in range(2):
         command(str(application), "initialize-archive-capacity", str(256 << 30), env=env, timeout=70)
+    for _ in range(2):
+        command(str(application), "initialize-quota-policy", env=env, timeout=70)
+    for node in nodes:
+        owned(node["container"], token)
+        sql(node["container"], r"""
+\connect mp_media_capacity
+DO $$BEGIN
+    IF NOT EXISTS(SELECT FROM app.quota_policy_genesis AS seed
+        JOIN runtime.shard_identity AS identity ON identity.singleton AND identity.shard_id=seed.shard_id
+        WHERE seed.singleton AND seed.control_shard='shard-a'
+          AND seed.recovery_epoch=identity.recovery_epoch
+          AND seed.ready=(identity.shard_id='shard-a'))
+       OR EXISTS(SELECT FROM app.storage_accounts WHERE policy_applied_version IS NOT NULL)
+       OR EXISTS(SELECT FROM app.quota_policy_revisions) THEN
+        RAISE EXCEPTION 'quota CLI reset data or skipped feature genesis';
+    END IF;
+END;$$;
+""")
     owned(nodes[0]["container"], token)
     sql(nodes[0]["container"], r"""
 \connect mp_media_capacity
@@ -763,7 +790,7 @@ DO $$BEGIN
     END IF;
 END;$$;
 """)
-    print("Actual Media migration/control CLI repeated without resetting retained reservations.", flush=True)
+    print("Actual Media migration/archive/quota CLI repeated without resetting retained data.", flush=True)
 
 
 def release_completed_discovery(nodes: list[dict], token: str) -> None:
@@ -950,6 +977,22 @@ def run(image: str) -> None:
         release_completed_discovery(nodes, token)
         checkpoint_fixture(nodes, token)
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
+        # Policy genesis/projection has its own nonempty cohort. Finish its
+        # physical-failure phase before releasing this database: retaining all
+        # completed schemas would exceed the fixed PostgreSQL tmpfs budget.
+        verify(binaries[4], "TestRoutedMediaPolicy")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[4], "TestMediaPolicyWithUnavailableControl")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_media_policy;")
+        print("Released completed quota-policy cohort after its physical-failure checks.", flush=True)
+        checkpoint_fixture(nodes, token)
         verify(binaries[3], "|".join(MEMORIES_CASES))
         checkpoint_fixture(nodes, token)
         verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle|TestRoutedMediaQuotas")

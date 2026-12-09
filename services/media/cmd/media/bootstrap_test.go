@@ -12,7 +12,7 @@ import (
 )
 
 func TestShardCommandsDoNotFallThroughToApplicationStartup(t *testing.T) {
-	for _, args := range [][]string{{"initialize-shard"}, {"initialize-archive-capacity"}, {"initialize-archive-capacity", "0"}, {"initialize-archive-capacity", "-1"}, {"initialize-archive-capacity", "9223372036854775808"}, {"initialize-archive-capacity", "not-bytes"}} {
+	for _, args := range [][]string{{"initialize-shard"}, {"initialize-quota-policy", "unexpected"}, {"initialize-archive-capacity"}, {"initialize-archive-capacity", "0"}, {"initialize-archive-capacity", "-1"}, {"initialize-archive-capacity", "9223372036854775808"}, {"initialize-archive-capacity", "not-bytes"}} {
 		if handled, err := shardCommand(t.Context(), args); !handled || err == nil {
 			t.Fatal(args, handled, err)
 		}
@@ -47,13 +47,15 @@ func TestArchiveBootstrapRejectsWrongServiceEpochAndMissingControlBeforeConnecti
 				t.Fatal(err)
 			}
 			t.Setenv("MP_MIGRATION_SHARD_CATALOG_FILE", file)
-			handled, err := shardCommand(context.Background(), []string{"initialize-archive-capacity", "512"})
-			want := "Media migration catalogue lineage mismatch"
-			if scenario == "missing-control" {
-				want = "explicit Media control primary required"
-			}
-			if !handled || err == nil || err.Error() != want {
-				t.Fatal("wrong lineage reached credentials", handled, err)
+			for _, args := range [][]string{{"initialize-archive-capacity", "512"}, {"initialize-quota-policy"}} {
+				handled, err := shardCommand(context.Background(), args)
+				want := "Media migration catalogue lineage mismatch"
+				if scenario == "missing-control" {
+					want = "explicit Media control primary required"
+				}
+				if !handled || err == nil || err.Error() != want {
+					t.Fatal("wrong lineage reached credentials", args, handled, err)
+				}
 			}
 		})
 	}

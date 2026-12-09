@@ -72,6 +72,15 @@ func (s *Store) ApplyQuota(
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		// The retained receipt above remains readable after genesis. New
+		// mutations must use the routed coordinator instead of a local bulk update.
+		var projected bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.quota_policy_genesis)`).Scan(&projected); err != nil {
+			return err
+		}
+		if projected {
+			return fault.New("operation_not_allowed")
+		}
 		if in.State != "ACCEPTED" {
 			return fault.New("state_conflict")
 		}
@@ -229,6 +238,9 @@ func (s *Store) Quotas(ctx context.Context, ids []string) ([]wire.Quota, error) 
 		return out, fault.New("invalid_request")
 	}
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT app.materialize_quota_accounts($1::uuid[])`, ids); err != nil {
+			return err
+		}
 		rows, err := tx.Query(
 			ctx,
 			`SELECT owner_id::text,limit_bytes,committed_bytes,reserved_bytes,override_bytes IS NULL,version FROM app.storage_accounts WHERE owner_id=ANY($1::uuid[]) ORDER BY owner_id`,
