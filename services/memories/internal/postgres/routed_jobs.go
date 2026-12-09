@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,8 +17,7 @@ import (
 // inside its owner's authoritative transaction. A lead never grants a lease.
 type RoutedJobs struct {
 	reads   *RoutedReads
-	windows []shards.BucketWindow
-	cursor  atomic.Uint64
+	scanner *shards.QueueScanner
 }
 
 func NewRoutedJobs(router *shards.Router) (*RoutedJobs, error) {
@@ -27,11 +25,11 @@ func NewRoutedJobs(router *shards.Router) (*RoutedJobs, error) {
 	if err != nil {
 		return nil, err
 	}
-	windows, err := router.Catalog().Windows(64)
-	if err != nil || len(windows) == 0 {
+	scanner, err := shards.NewQueueScanner(router)
+	if err != nil {
 		return nil, errors.New("Memories queue windows required")
 	}
-	return &RoutedJobs{reads: reads, windows: windows}, nil
+	return &RoutedJobs{reads: reads, scanner: scanner}, nil
 }
 
 func backgroundAggregate(kind string) string {
@@ -72,47 +70,34 @@ func (r *RoutedJobs) Claim(ctx context.Context, kinds []string, role string) (*j
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	failed := map[string]bool{}
-	var unavailable error
-	for range r.windows {
-		if err := ctx.Err(); err != nil {
-			return nil, routedError(err)
-		}
-		window := r.windows[(r.cursor.Add(1)-1)%uint64(len(r.windows))]
-		if failed[window.ShardID] {
-			continue
-		}
-		owner, id, err := r.lead(ctx, window, kinds)
+	var owner, id string
+	found, err := r.scanner.Scan(ctx, func(ctx context.Context, window shards.BucketWindow) (bool, error) {
+		var err error
+		owner, id, err = r.lead(ctx, window, kinds)
 		if errors.Is(err, pgx.ErrNoRows) {
-			continue
+			return false, nil
 		}
-		if err != nil {
-			failed[window.ShardID] = true
-			if unavailable == nil {
-				unavailable = routedError(err)
-			}
-			continue
-		}
-		var job *jobs.Job
-		err = r.reads.ownedSQL(ctx, owner, func(ctx context.Context, store *Store, _ pgx.Tx) error {
-			var err error
-			job, err = store.claimOwnedJob(ctx, owner, id, kinds, role)
-			if err == nil && job != nil && (!validOwnedJob(*job) || job.OwnerID != owner || job.ID != id || !slices.Contains(kinds, job.Kind)) {
-				return fault.New("dependency_unavailable")
-			}
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-		if job != nil {
-			return job, nil
-		}
-	}
-	if err := ctx.Err(); err != nil {
+		return err == nil, err
+	})
+	if err != nil {
 		return nil, routedError(err)
 	}
-	return nil, unavailable
+	if !found {
+		return nil, nil
+	}
+	var job *jobs.Job
+	err = r.reads.ownedSQL(ctx, owner, func(ctx context.Context, store *Store, _ pgx.Tx) error {
+		var err error
+		job, err = store.claimOwnedJob(ctx, owner, id, kinds, role)
+		if err == nil && job != nil && (!validOwnedJob(*job) || job.OwnerID != owner || job.ID != id || !slices.Contains(kinds, job.Kind)) {
+			return fault.New("dependency_unavailable")
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return job, nil
 }
 
 func (r *RoutedJobs) lead(ctx context.Context, window shards.BucketWindow, kinds []string) (string, string, error) {

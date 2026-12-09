@@ -18,7 +18,7 @@ type commandRuntime struct {
 	reads   *RoutedReads
 	access  access.Service
 	keys    security.Keyring
-	windows []shards.BucketWindow
+	scanner *shards.QueueScanner
 }
 
 func newCommandRuntime(router *shards.Router, source access.Service, keys security.Keyring) (*commandRuntime, error) {
@@ -32,11 +32,11 @@ func newCommandRuntime(router *shards.Router, source access.Service, keys securi
 	if _, err = keys.Key(keys.Current); err != nil {
 		return nil, err
 	}
-	windows, err := router.Catalog().Windows(64)
+	scanner, err := shards.NewQueueScanner(router)
 	if err != nil {
 		return nil, err
 	}
-	return &commandRuntime{router: router, reads: reads, access: source, keys: keys, windows: windows}, nil
+	return &commandRuntime{router: router, reads: reads, access: source, keys: keys, scanner: scanner}, nil
 }
 
 func (r *commandRuntime) owner(ctx context.Context, owner string, fn func(context.Context, *Store) error) error {

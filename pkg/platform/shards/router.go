@@ -44,13 +44,14 @@ type shard struct {
 }
 
 type Router struct {
-	catalog *Catalog
-	shards  map[string]*shard
-	active  chan struct{}
-	pending chan struct{}
-	wait    time.Duration
-	closed  atomic.Bool
-	metrics *routerMetrics
+	catalog   *Catalog
+	shards    map[string]*shard
+	active    chan struct{}
+	pending   chan struct{}
+	wait      time.Duration
+	closed    atomic.Bool
+	metrics   *routerMetrics
+	queueScan chan struct{}
 }
 
 // Open validates every endpoint but does not eagerly connect to every shard.
@@ -60,12 +61,13 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		return nil, errors.New("invalid database shard pool or admission limits")
 	}
 	r := &Router{
-		catalog: catalog,
-		shards:  make(map[string]*shard),
-		active:  make(chan struct{}, options.MaxInFlight),
-		pending: make(chan struct{}, options.MaxPending),
-		wait:    options.QueueWait,
-		metrics: newRouterMetrics(),
+		catalog:   catalog,
+		shards:    make(map[string]*shard),
+		active:    make(chan struct{}, options.MaxInFlight),
+		pending:   make(chan struct{}, options.MaxPending),
+		wait:      options.QueueWait,
+		metrics:   newRouterMetrics(),
+		queueScan: make(chan struct{}, 1),
 	}
 	complete := false
 	defer func() {

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,7 +20,6 @@ import (
 
 type RoutedCommands struct {
 	*commandRuntime
-	cursor atomic.Uint64
 }
 
 type ownerCommandWorkflow struct {
