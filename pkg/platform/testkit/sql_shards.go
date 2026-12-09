@@ -42,6 +42,8 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 		"mp_memories_materials", "mp_memories_economy", "mp_memories_actions", "mp_memories_archives",
 		"mp_memories_owner_services", "mp_memories_jobs", "mp_memories_deletions", "mp_memories_requests", "mp_memories_http", "mp_memories_process", "mp_memories_replays":
 		databaseOwner = "memories"
+	case "mp_media":
+		databaseOwner = "media"
 	case "mp_identity", "mp_identity_registration", "mp_identity_background", "mp_identity_outbox",
 		"mp_identity_worker", "mp_identity_admin", "mp_identity_directory", "mp_identity_operator",
 		"mp_identity_genesis", "mp_identity_genesis_reject", "mp_identity_genesis_resume", "mp_identity_api":

@@ -42,7 +42,7 @@ func (s *Store) Content(ctx context.Context, permission wire.Permission) (proces
 			out.Attachment = true
 			return tx.QueryRow(ctx, `SELECT object_key,coalesce(mime,'application/octet-stream'),sha256,actual_bytes
                 FROM app.blob_objects WHERE id=$1 AND state='AVAILABLE' AND sha256 IS NOT NULL AND actual_bytes IS NOT NULL
-                AND recovery_epoch=$2 FOR SHARE`, original, s.Epoch).
+                AND recovery_epoch=$2 AND owner_id=$3 AND asset_id=$4 FOR SHARE`, original, s.Epoch, f.OwnerID, f.AssetID).
 				Scan(&out.Key, &out.Mime, &out.SHA256, &out.Bytes)
 		}
 		v := permission.Variant
@@ -53,8 +53,8 @@ func (s *Store) Content(ctx context.Context, permission wire.Permission) (proces
             FROM app.physical_variants v JOIN app.blob_objects b ON b.id=v.blob_id JOIN app.physical_assets a ON a.id=v.asset_id
             WHERE v.id=$1 AND v.asset_id=$2 AND v.generation=$3 AND v.manifest_id=$4 AND v.blob_id=$5
                 AND v.sha256=$6 AND b.sha256=v.sha256 AND b.actual_bytes=v.bytes AND v.bytes=$7 AND b.state='AVAILABLE'
-                AND b.recovery_epoch=$8 AND ($9 OR v.metadata_sanitized OR (a.kind='ATTACHMENT' AND v.role='DOWNLOAD'))
-            FOR SHARE OF v,b`, v.ID, f.AssetID, f.AssetGeneration, permission.ManifestID, v.BlobID, v.SHA256, v.Bytes, s.Epoch, permission.Owner).
+                AND b.recovery_epoch=$8 AND b.owner_id=$10 AND b.asset_id=$2 AND ($9 OR v.metadata_sanitized OR (a.kind='ATTACHMENT' AND v.role='DOWNLOAD'))
+            FOR SHARE OF v,b`, v.ID, f.AssetID, f.AssetGeneration, permission.ManifestID, v.BlobID, v.SHA256, v.Bytes, s.Epoch, permission.Owner, f.OwnerID).
 			Scan(&out.Key, &out.Mime, &out.SHA256, &out.Bytes, &out.Attachment)
 		return err
 	})
