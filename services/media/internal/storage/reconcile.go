@@ -8,12 +8,16 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-type InventoryRepository interface {
-	RetiredCandidates(context.Context) ([]string, error)
+type InventoryPages interface {
 	ClaimInventory(context.Context, string) (*InventoryPage, error)
 	StoreInventoryPage(context.Context, InventoryPage, []InventoryItem, string) error
 	AdvanceInventoryItem(context.Context, InventoryPage) error
 	AdvanceInventory(context.Context, InventoryPage, string) error
+}
+
+type InventoryRepository interface {
+	InventoryPages
+	RetiredCandidates(context.Context) ([]string, error)
 	RetiredKey(context.Context, string) (*DeleteClaim, error)
 	ConfirmBlobDeleted(context.Context, DeleteClaim) error
 }
