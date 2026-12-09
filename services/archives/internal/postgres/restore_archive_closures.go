@@ -111,7 +111,7 @@ func FinalizeRestoredArchive(
 	if err = checkArchiveRestoreAccounts(ctx, tx, c.Stamp); err != nil {
 		return out, err
 	}
-	current, err := readWorkflow(ctx, tx, c.Workflow.ID)
+	current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: c.Workflow.OwnerID, ID: c.Workflow.ID})
 	if err != nil {
 		return out, err
 	}

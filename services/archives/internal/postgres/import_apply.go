@@ -36,7 +36,7 @@ func (s *Store) ApplyImport(
 			Scan(&own); err != nil {
 			return err
 		}
-		current, err := readWorkflow(ctx, tx, id)
+		current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		if err != nil {
 			return err
 		}

@@ -42,7 +42,7 @@ func (s *Store) RenewImport(
 		if !owned {
 			return fault.New("resource_not_found")
 		}
-		current, err := readWorkflow(ctx, tx, id)
+		current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		if err != nil {
 			return err
 		}

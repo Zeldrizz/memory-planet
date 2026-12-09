@@ -51,11 +51,11 @@ func lockOwner(ctx context.Context, tx pgx.Tx, status identity.AccountStatus) er
 	}
 	return nil
 }
-func readWorkflow(ctx context.Context, tx pgx.Tx, id string) (workflow.Record, error) {
+func readWorkflow(ctx context.Context, tx pgx.Tx, ref workflow.Reference) (workflow.Record, error) {
 	var out workflow.Record
 	err := tx.QueryRow(ctx, `SELECT id::text,owner_id::text,kind,generation,owner_generation,recovery_epoch::text,state,closed,expires_at,
         admitted,phase,checkpoint,reservation_bytes,coalesce(error_code,''),cleanup_complete,correlation_id::text
-        FROM app.workflows WHERE id=$1 FOR UPDATE`, id).
+        FROM app.workflows WHERE owner_id=$1 AND id=$2 FOR UPDATE`, ref.OwnerID, ref.ID).
 		Scan(&out.ID, &out.OwnerID, &out.Kind, &out.Generation, &out.OwnerGeneration, &out.RecoveryEpoch,
 			&out.State, &out.Closed, &out.ExpiresAt, &out.Admitted, &out.Phase, &out.Checkpoint, &out.ReservationBytes, &out.ErrorCode, &out.CleanupComplete, &out.CorrelationID)
 	return out, err
@@ -84,7 +84,7 @@ func (s *Store) BeginExport(
 			if !bytes.Equal(previous, command.Hash) {
 				return fault.New("idempotency_conflict")
 			}
-			out, err = readWorkflow(ctx, tx, id)
+			out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -121,22 +121,30 @@ func (s *Store) BeginExport(
 		); err != nil {
 			return err
 		}
-		out, err = readWorkflow(ctx, tx, id)
+		out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		return err
 	})
 	return out, err
 }
-func (s *Store) Workflow(ctx context.Context, id string) (workflow.Record, error) {
-	var out workflow.Record
-	if !workflow.ValidID(id) {
-		return out, fault.New("invalid_request")
+func (s *Store) Workflow(ctx context.Context, ref workflow.Reference) (workflow.Record, error) {
+	if !ref.Valid() {
+		return workflow.Record{}, fault.New("invalid_request")
 	}
-	err := s.InTx(
-		ctx,
-		func(tx pgx.Tx) error { var err error; out, err = readWorkflow(ctx, tx, id); return err },
-	)
-	return out, err
+	var out workflow.Record
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		if _, err := lockWorkflowOwner(ctx, tx, ref.OwnerID); err != nil {
+			return err
+		}
+		var err error
+		out, err = readWorkflow(ctx, tx, ref)
+		return err
+	})
+	if err != nil {
+		return workflow.Record{}, err
+	}
+	return out, nil
 }
+
 func (s *Store) Proof(ctx context.Context, owner, id string) (wire.Proof, error) {
 	if !workflow.ValidID(owner) || !workflow.ValidID(id) {
 		return wire.Proof{}, fault.New("invalid_request")

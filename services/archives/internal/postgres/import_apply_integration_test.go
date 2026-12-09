@@ -40,7 +40,7 @@ func validatedImport(
 	if err != nil {
 		t.Fatal(err)
 	}
-	j := claim(t, s, record.ID)
+	j := claim(t, s, record.OwnerID, record.ID)
 	if err = s.ImportReserved(
 		ctx,
 		j,
@@ -48,7 +48,7 @@ func validatedImport(
 	); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	source, err := s.ImportPreparation(ctx, j)
 	if err != nil {
 		t.Fatal(err)
@@ -63,13 +63,13 @@ func validatedImport(
 	if err = s.ImportPrepared(ctx, j, upload); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	upload.State = "STORED"
 	upload.SHA256 = strings.Repeat("a", 64)
 	if err = s.ImportUploaded(ctx, j, upload); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	if err = s.StageImportPage(ctx, j, items, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestImportApplyPartialRetryAndTerminalFences(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	j := claim(t, s, id)
+	j := claim(t, s, owner.ID, id)
 	page, err := s.ImportApplyPage(ctx, j, 0)
 	if err != nil || len(page) != 1 || page[0].Key != items[0].Key {
 		t.Fatal("bounded page", page, err)
@@ -128,11 +128,11 @@ func TestImportApplyPartialRetryAndTerminalFences(t *testing.T) {
 	if err = s.ImportApplyFinished(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	record, err := s.Workflow(ctx, id)
+	record, err := s.Workflow(ctx, workflow.Reference{OwnerID: owner.ID, ID: id})
 	if err != nil || record.State != "PARTIAL" || record.Generation != 1 {
 		t.Fatal(record, err)
 	}
-	retained := claim(t, s, id)
+	retained := claim(t, s, owner.ID, id)
 	if err = s.ImportRetained(
 		ctx,
 		retained,
@@ -144,14 +144,14 @@ func TestImportApplyPartialRetryAndTerminalFences(t *testing.T) {
 	if err = s.ApplyImport(ctx, command, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.Claim(ctx, id); err != nil || next != nil {
+	if next, err := s.Claim(ctx, workflow.Reference{OwnerID: owner.ID, ID: id}); err != nil || next != nil {
 		t.Fatal("duplicate command restarted partial import", next, err)
 	}
 	command.Key = uuid.NewString()
 	if err = s.ApplyImport(ctx, command, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	retry := claim(t, s, id)
+	retry := claim(t, s, owner.ID, id)
 	if retry.Workflow != j.Workflow {
 		t.Fatal("retry changed destination fences")
 	}
@@ -215,7 +215,7 @@ func TestImportFileDeliverySurvivesPartialRetryButRequiresCurrentLease(t *testin
 	if err := s.ApplyImport(ctx, command, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	first := claim(t, s, id)
+	first := claim(t, s, owner.ID, id)
 	memory := wire.ImportMemoryReceipt{
 		Workflow:         first.Workflow,
 		Key:              item.Key,
@@ -267,7 +267,7 @@ func TestImportFileDeliverySurvivesPartialRetryButRequiresCurrentLease(t *testin
 	if err := s.ImportApplyFinished(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	retained := claim(t, s, id)
+	retained := claim(t, s, owner.ID, id)
 	if err := s.ImportRetained(
 		ctx,
 		retained,
@@ -279,7 +279,7 @@ func TestImportFileDeliverySurvivesPartialRetryButRequiresCurrentLease(t *testin
 	if err := s.ApplyImport(ctx, command, owner, id); err != nil {
 		t.Fatal(err)
 	}
-	retry := claim(t, s, id)
+	retry := claim(t, s, owner.ID, id)
 	if _, err := s.ImportFileDelivered(
 		ctx,
 		first,

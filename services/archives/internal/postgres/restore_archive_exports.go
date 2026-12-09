@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"memoryplanet/archives/internal/workflow"
 	"memoryplanet/contracts/archives"
 	"memoryplanet/contracts/discovery"
 	wire "memoryplanet/contracts/recovery"
@@ -94,7 +95,7 @@ func FinalizeRestoredExport(
 	if err = checkArchiveRestoreAccounts(ctx, tx, e.Stamp); err != nil {
 		return out, err
 	}
-	current, err := readWorkflow(ctx, tx, e.Workflow.ID)
+	current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: e.Workflow.OwnerID, ID: e.Workflow.ID})
 	if err != nil {
 		return out, err
 	}

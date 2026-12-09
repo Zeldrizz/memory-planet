@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"memoryplanet/archives/internal/workflow"
 	"memoryplanet/contracts/archives"
 	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/platform/recovery"
@@ -46,7 +47,7 @@ func VerifyRestoredArchiveGraph(
 	}
 	verifiers := restorearchives.FinalVerifiers{
 		Closure: func(ctx context.Context, tx pgx.Tx, c wire.ArchiveClosure) error {
-			current, err := readWorkflow(ctx, tx, c.Workflow.ID)
+			current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: c.Workflow.OwnerID, ID: c.Workflow.ID})
 			if err != nil {
 				return err
 			}
@@ -56,7 +57,7 @@ func VerifyRestoredArchiveGraph(
 			return nil
 		},
 		Export: func(ctx context.Context, tx pgx.Tx, c wire.ArchiveExport) error {
-			current, err := readWorkflow(ctx, tx, c.Workflow.ID)
+			current, err := readWorkflow(ctx, tx, workflow.Reference{OwnerID: c.Workflow.OwnerID, ID: c.Workflow.ID})
 			if err != nil {
 				return err
 			}

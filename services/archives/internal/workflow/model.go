@@ -11,6 +11,15 @@ import (
 	wire "memoryplanet/contracts/archives"
 )
 
+// Reference carries placement information for a private workflow. A bare ID
+// must never trigger discovery across owner shards.
+type Reference struct {
+	OwnerID string
+	ID      string
+}
+
+func (r Reference) Valid() bool { return ValidID(r.OwnerID) && ValidID(r.ID) }
+
 type Record struct {
 	wire.Proof
 	CorrelationID    string
@@ -22,6 +31,9 @@ type Record struct {
 	ErrorCode        string
 	CleanupComplete  bool
 }
+
+func (r Record) Reference() Reference { return Reference{OwnerID: r.OwnerID, ID: r.ID} }
+
 type Lease struct {
 	Record
 	Token string

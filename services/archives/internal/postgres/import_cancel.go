@@ -47,7 +47,7 @@ func (s *Store) CancelImport(
    WHERE id=$1 AND owner_id=$2 AND kind='IMPORT' AND admitted`, id, status.ID).Scan(&previousID); err != nil {
 			return err
 		}
-		out, err = readWorkflow(ctx, tx, id)
+		out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (s *Store) CancelImport(
 		}
 		// Per-item status is projected from the terminal workflow by ImportItems.
 		// Avoid an unbounded UPDATE of up to 100,000 items inside this command.
-		out, err = readWorkflow(ctx, tx, id)
+		out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		if err != nil {
 			return err
 		}

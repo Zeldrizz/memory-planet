@@ -32,7 +32,7 @@ func (s Service) Renew(ctx context.Context, owner, uploadID, key string) error {
 	if err != nil {
 		return err
 	}
-	record, err := s.Repository.Workflow(ctx, id)
+	record, err := s.Repository.Workflow(ctx, workflow.Reference{OwnerID: owner, ID: id})
 	if err != nil {
 		return err
 	}

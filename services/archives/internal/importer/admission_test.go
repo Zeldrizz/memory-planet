@@ -32,7 +32,7 @@ func (r *admissionRepository) BeginImport(
 ) (workflow.Record, error) {
 	return r.record, nil
 }
-func (r *admissionRepository) Workflow(context.Context, string) (workflow.Record, error) {
+func (r *admissionRepository) Workflow(context.Context, workflow.Reference) (workflow.Record, error) {
 	r.reads++
 	r.record.Admitted = r.reads == r.admitAfter
 	return r.record, nil
@@ -91,7 +91,7 @@ func TestImportAdmissionObservesWorkerAndLastSynchronousStep(t *testing.T) {
 				context.Background(),
 				workflow.Command{},
 				uploads.Input{},
-				func(context.Context, string) (bool, error) { return advanced, nil },
+				func(context.Context, workflow.Reference) (bool, error) { return advanced, nil },
 			)
 			if err != nil || out.Upload.ID != "upload" || repo.reads != reads || calls != 1 ||
 				!json.Valid(out.Import) {
@@ -115,7 +115,7 @@ func TestImportAdmissionLeaseWaitIsBoundedAndCancelable(t *testing.T) {
 				ctx,
 				workflow.Command{},
 				uploads.Input{},
-				func(context.Context, string) (bool, error) { return false, nil },
+				func(context.Context, workflow.Reference) (bool, error) { return false, nil },
 			)
 			expected := context.DeadlineExceeded
 			if cancelEarly {

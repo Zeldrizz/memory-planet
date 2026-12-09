@@ -46,7 +46,7 @@ func (s *Store) BeginImport(
 			if !bytes.Equal(previous, c.Hash) {
 				return fault.New("idempotency_conflict")
 			}
-			out, err = readWorkflow(ctx, tx, id)
+			out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -92,7 +92,7 @@ func (s *Store) BeginImport(
 		); err != nil {
 			return err
 		}
-		out, err = readWorkflow(ctx, tx, id)
+		out, err = readWorkflow(ctx, tx, workflow.Reference{OwnerID: status.ID, ID: id})
 		return err
 	})
 	return out, err

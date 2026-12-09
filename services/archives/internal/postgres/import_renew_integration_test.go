@@ -30,7 +30,7 @@ func TestImportRenewalUsesDurableMediaExpiryWithoutReopening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j := claim(t, s, record.ID)
+	j := claim(t, s, record.OwnerID, record.ID)
 	if err = s.ImportReserved(
 		ctx,
 		j,
@@ -38,7 +38,7 @@ func TestImportRenewalUsesDurableMediaExpiryWithoutReopening(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	input, err := s.ImportPreparation(ctx, j)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestImportRenewalUsesDurableMediaExpiryWithoutReopening(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	current, err := s.Workflow(ctx, j.ID)
+	current, err := s.Workflow(ctx, j.Reference())
 	if err != nil || !current.ExpiresAt.Equal(source.ExpiresAt) {
 		t.Fatal("different participant expiries", current.ExpiresAt, source.ExpiresAt, err)
 	}
@@ -68,7 +68,7 @@ func TestImportRenewalUsesDurableMediaExpiryWithoutReopening(t *testing.T) {
 	if err = s.RenewImport(ctx, command, status, j.ID, source); err != nil {
 		t.Fatal(err)
 	}
-	current, err = s.Workflow(ctx, j.ID)
+	current, err = s.Workflow(ctx, j.Reference())
 	if err != nil || !current.ExpiresAt.Equal(source.ExpiresAt.Add(-time.Hour)) {
 		t.Fatal("retry extended again", err)
 	}

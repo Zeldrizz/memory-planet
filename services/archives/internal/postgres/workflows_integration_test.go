@@ -61,9 +61,9 @@ func begin(
 	}
 	return r, c
 }
-func claim(t *testing.T, s *postgres.Store, id string) workflow.Lease {
+func claim(t *testing.T, s *postgres.Store, owner, id string) workflow.Lease {
 	t.Helper()
-	j, err := s.Claim(context.Background(), id)
+	j, err := s.Claim(context.Background(), workflow.Reference{OwnerID: owner, ID: id})
 	if err != nil || j == nil {
 		t.Fatal("missing lease", err)
 	}
@@ -71,7 +71,7 @@ func claim(t *testing.T, s *postgres.Store, id string) workflow.Lease {
 }
 func snapshot(t *testing.T, s *postgres.Store, r workflow.Record, count int64) {
 	t.Helper()
-	j := claim(t, s, r.ID)
+	j := claim(t, s, r.OwnerID, r.ID)
 	in := wire.Snapshot{
 		Workflow: r.Workflow,
 		At:       time.Now().UTC(),
@@ -115,7 +115,7 @@ func TestAdmissionConcurrencyCheckpointAndReplay(t *testing.T) {
 		t.Fatal("unadmitted status leaked", err)
 	}
 	snapshot(t, s, record, 2)
-	j := claim(t, s, record.ID)
+	j := claim(t, s, record.OwnerID, record.ID)
 	first := wire.SnapshotItem{
 		Ordinal:  1,
 		MemoryID: uuid.NewString(),
@@ -128,7 +128,7 @@ func TestAdmissionConcurrencyCheckpointAndReplay(t *testing.T) {
 	if err := s.PageSaved(ctx, j, page, 100); fault.Code(err) != "state_conflict" {
 		t.Fatal("old lease double counted", err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	if j.Checkpoint != 1 || j.ReservationBytes != 603979876 {
 		t.Fatal("checkpoint", j.Checkpoint, j.ReservationBytes)
 	}
@@ -140,7 +140,7 @@ func TestAdmissionConcurrencyCheckpointAndReplay(t *testing.T) {
 	if err := s.PageSaved(ctx, j, wire.SnapshotPage{Items: []wire.SnapshotItem{second}}, 200); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	if j.Phase != "RESERVE" {
 		t.Fatal("wrong phase", j.Phase)
 	}
@@ -167,7 +167,7 @@ func TestExpiredWorkflowRevokesLeaseAndCleansOnlyAfterBothReceipts(t *testing.T)
 	s, status := fixture(t)
 	r, _ := begin(t, s, status)
 	snapshot(t, s, r, 1)
-	j := claim(t, s, r.ID)
+	j := claim(t, s, r.OwnerID, r.ID)
 	item := wire.SnapshotItem{
 		Ordinal:  1,
 		MemoryID: uuid.NewString(),
@@ -176,7 +176,7 @@ func TestExpiredWorkflowRevokesLeaseAndCleansOnlyAfterBothReceipts(t *testing.T)
 	if err := s.PageSaved(ctx, j, wire.SnapshotPage{Items: []wire.SnapshotItem{item}}, 100); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, r.ID)
+	j = claim(t, s, r.OwnerID, r.ID)
 	if _, err := s.Pool.Exec(
 		ctx,
 		`UPDATE app.workflows SET expires_at=now()-interval '1 second' WHERE id=$1`,
@@ -196,7 +196,7 @@ func TestExpiredWorkflowRevokesLeaseAndCleansOnlyAfterBothReceipts(t *testing.T)
 	) != "state_conflict" {
 		t.Fatal("late reservation acknowledgement", err)
 	}
-	cleanup := claim(t, s, r.ID)
+	cleanup := claim(t, s, r.OwnerID, r.ID)
 	if !cleanup.Closed || cleanup.Generation != r.Generation+1 {
 		t.Fatal("close fence missing")
 	}
@@ -212,7 +212,7 @@ func TestExpiredWorkflowRevokesLeaseAndCleansOnlyAfterBothReceipts(t *testing.T)
 	if err := s.Closed(ctx, cleanup, complete, complete); err != nil {
 		t.Fatal(err)
 	}
-	current, err := s.Workflow(ctx, r.ID)
+	current, err := s.Workflow(ctx, r.Reference())
 	if err != nil || !current.CleanupComplete || current.State != "EXPIRED" || !current.Closed {
 		t.Fatal("negative receipt lost", current, err)
 	}
@@ -232,6 +232,7 @@ func TestOwnerTombstoneAndBoundedAdmission(t *testing.T) {
 	begin(t, s, status)
 	other := c
 	other.Key = uuid.NewString()
+	j := claim(t, s, r.OwnerID, r.ID)
 	if _, err := s.BeginExport(ctx, other, status); fault.Code(err) != "archive_capacity_exceeded" {
 		t.Fatal("unbounded preadmissions", err)
 	}
@@ -245,7 +246,6 @@ func TestOwnerTombstoneAndBoundedAdmission(t *testing.T) {
 	if _, err := s.BeginExport(ctx, c, status); fault.Code(err) != "state_conflict" {
 		t.Fatal("stale status revived deleted owner", err)
 	}
-	j := claim(t, s, r.ID)
 	if err := s.SnapshotSaved(
 		ctx,
 		j,

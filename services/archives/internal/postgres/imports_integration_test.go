@@ -36,7 +36,7 @@ func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 	if _, err = s.ImportStatus(ctx, status, record.ID); fault.Code(err) != "resource_not_found" {
 		t.Fatal("unreserved workflow visible", err)
 	}
-	j := claim(t, s, record.ID)
+	j := claim(t, s, record.OwnerID, record.ID)
 	if err = s.ImportReserved(
 		ctx,
 		j,
@@ -44,7 +44,7 @@ func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	source, err := s.ImportPreparation(ctx, j)
 	if err != nil {
 		t.Fatal(err)
@@ -70,13 +70,13 @@ func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 		t.Fatal("admitted import list missing", listed, err)
 	}
 	assertValidationObject(t, listed[0])
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	upload.State = "STORED"
 	upload.SHA256 = hex.EncodeToString(sum[:])
 	if err = s.ImportUploaded(ctx, j, upload); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	category := uuid.NewString()
 	item := format.Item{
 		Key:         uuid.NewString(),
@@ -105,7 +105,7 @@ func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	resumed := claim(t, s, record.ID)
+	resumed := claim(t, s, record.OwnerID, record.ID)
 	if err = s.StageImportPage(ctx, j, []format.Item{item}, 0); fault.Code(err) != "state_conflict" {
 		t.Fatal("stale lease staged", err)
 	}
@@ -145,7 +145,7 @@ func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 	if err = s.ImportValidated(ctx, resumed, report, library, status); err != nil {
 		t.Fatal(err)
 	}
-	ready, err := s.Workflow(ctx, record.ID)
+	ready, err := s.Workflow(ctx, record.Reference())
 	if err != nil || ready.State != "READY_TO_APPLY" || ready.Phase != "IMPORT_READY" {
 		t.Fatal(ready, err)
 	}

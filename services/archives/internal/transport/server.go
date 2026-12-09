@@ -35,7 +35,7 @@ type Server struct {
 	Audit         AuditQueries
 	Imports       ImportCommands
 	ImportQueries ImportQueries
-	Step          func(context.Context, string) (bool, error)
+	Step          func(context.Context, workflow.Reference) (bool, error)
 	Queries       Queries
 	Stream        *http.Client
 	Streams       chan struct{}

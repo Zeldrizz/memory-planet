@@ -20,7 +20,7 @@ func Run(ctx context.Context, c workflow.Coordinator, logger *slog.Logger) error
 			step, cancel := context.WithTimeout(ctx, 30*time.Minute)
 			err := c.Repository.Expire(step)
 			if err == nil {
-				_, err = c.Step(step, "")
+				_, err = c.Once(step)
 			}
 			cancel()
 			if err != nil && ctx.Err() == nil {

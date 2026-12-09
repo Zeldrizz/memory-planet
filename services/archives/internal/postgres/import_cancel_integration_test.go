@@ -33,7 +33,7 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j := claim(t, s, record.ID)
+	j := claim(t, s, record.OwnerID, record.ID)
 	if err = s.ImportReserved(
 		ctx,
 		j,
@@ -41,7 +41,7 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	source, err := s.ImportPreparation(ctx, j)
 	if err != nil {
 		t.Fatal(err)
@@ -56,13 +56,13 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 	if err = s.ImportPrepared(ctx, j, upload); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	upload.State = "STORED"
 	upload.SHA256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	if err = s.ImportUploaded(ctx, j, upload); err != nil {
 		t.Fatal(err)
 	}
-	j = claim(t, s, record.ID)
+	j = claim(t, s, record.OwnerID, record.ID)
 	item := format.Item{
 		Key:      uuid.NewString(),
 		Version:  1,
@@ -131,7 +131,7 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 		decoded.Items[0].Error != "import_cancelled" {
 		t.Fatal("cancel report", string(raw))
 	}
-	closeJob := claim(t, s, record.ID)
+	closeJob := claim(t, s, record.OwnerID, record.ID)
 	receipt := wire.CloseReceipt{Workflow: closeJob.Workflow, Closed: true, Complete: true}
 	if err = s.Closed(ctx, closeJob, receipt, receipt); err != nil {
 		t.Fatal(err)
@@ -166,7 +166,7 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 	if err != nil || result.Complete {
 		t.Fatal("report not included in deletion", result, err)
 	}
-	closeJob = claim(t, s, record.ID)
+	closeJob = claim(t, s, record.OwnerID, record.ID)
 	receipt = wire.CloseReceipt{Workflow: closeJob.Workflow, Closed: true, Complete: true}
 	if err = s.Closed(ctx, closeJob, receipt, receipt); err != nil {
 		t.Fatal(err)
