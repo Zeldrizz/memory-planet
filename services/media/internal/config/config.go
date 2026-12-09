@@ -13,12 +13,16 @@ import (
 	"memoryplanet/media/internal/s3store"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/securetoken"
+	"memoryplanet/platform/shards"
 )
 
 type Keys struct {
 	Journal securetoken.Keyring `json:"journal"`
 }
 type Config struct {
+	ShardCatalogFile                             string
+	ShardOptions                                 shards.Options
+	NATSURL                                      string
 	Keys                                         Keys
 	JournalURL, ArchivesURL                      string
 	Storage                                      s3store.Config
@@ -29,8 +33,11 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		JournalURL:  os.Getenv("MP_JOURNAL_URL"),
-		ArchivesURL: os.Getenv("MP_ARCHIVES_URL"),
+		ShardCatalogFile: os.Getenv("MP_SHARD_CATALOG_FILE"),
+		ShardOptions:     shards.DefaultOptions(),
+		NATSURL:          os.Getenv("MP_NATS_URL"),
+		JournalURL:       os.Getenv("MP_JOURNAL_URL"),
+		ArchivesURL:      os.Getenv("MP_ARCHIVES_URL"),
 		Storage: s3store.Config{
 			S3Region:         os.Getenv("MP_S3_REGION"),
 			S3Endpoint:       os.Getenv("MP_S3_ENDPOINT"),
@@ -59,8 +66,15 @@ func Load() (Config, error) {
 		cfg.MaxFileBytes = size
 	}
 	epoch, err := uuid.Parse(cfg.Epoch)
-	if err != nil || epoch == uuid.Nil || epoch.String() != cfg.Epoch || cfg.Listen == "" || cfg.DSN == "" {
+	if err != nil || epoch == uuid.Nil || epoch.String() != cfg.Epoch || cfg.Listen == "" || cfg.ShardCatalogFile == "" || cfg.DSN != "" {
 		return cfg, errors.New("media configuration incomplete")
+	}
+	if raw := os.Getenv("MP_DATABASE_MAX_CONNS_PER_SHARD"); raw != "" {
+		count, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || count < 1 || count > 200 {
+			return cfg, errors.New("invalid Media shard connection limit")
+		}
+		cfg.ShardOptions.MaxConnsPerShard = int32(count)
 	}
 	for _, endpoint := range []string{cfg.IdentityURL, cfg.MemoriesURL, cfg.JournalURL, cfg.ArchivesURL} {
 		if _, err := identitytls.ParseEndpoint(endpoint); err != nil {

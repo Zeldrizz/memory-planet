@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	wire "memoryplanet/contracts/administration"
@@ -168,16 +169,20 @@ func (r *RoutedRepository) ReleaseQuota(ctx context.Context, token string) error
 	if !upload.ValidID(token) {
 		return fault.New("invalid_request")
 	}
-	return r.withControl(ctx, func(ctx context.Context, s *Store) error {
-		var current *string
-		if err := s.Pool.QueryRow(ctx, `SELECT lease_token::text FROM app.quota_coordinator_state WHERE singleton FOR UPDATE`).Scan(&current); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return shards.RetryAdmission(ctx, func(ctx context.Context) error {
+		return r.withControl(ctx, func(ctx context.Context, s *Store) error {
+			var current *string
+			if err := s.Pool.QueryRow(ctx, `SELECT lease_token::text FROM app.quota_coordinator_state WHERE singleton FOR UPDATE`).Scan(&current); err != nil {
+				return err
+			}
+			if current == nil || *current != token {
+				return nil
+			}
+			_, err := s.Pool.Exec(ctx, `UPDATE app.quota_coordinator_state SET lease_token=NULL,lease_until=NULL WHERE singleton AND lease_token=$1`, token)
 			return err
-		}
-		if current == nil || *current != token {
-			return nil
-		}
-		_, err := s.Pool.Exec(ctx, `UPDATE app.quota_coordinator_state SET lease_token=NULL,lease_until=NULL WHERE singleton AND lease_token=$1`, token)
-		return err
+		})
 	})
 }
 func (r *RoutedRepository) ClaimQuota(ctx context.Context, token string) (*quota.Work, error) {

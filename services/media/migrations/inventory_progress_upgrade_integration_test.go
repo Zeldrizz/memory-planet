@@ -37,7 +37,7 @@ func TestInventoryProgressMigrationPreservesNonemptyCursorWithoutRewrite(t *test
 		migration.Migration{Name: "900002_shard_batch.sql", SQL: shards.BatchSchema},
 		migration.Migration{Name: "900006_shard_control.sql", SQL: shards.ControlSchema},
 		migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema})
-	if err := migration.Apply(ctx, cfg.MigrationDSN, "media", steps, runtimePolicy); err != nil {
+	if err := migration.Apply(ctx, cfg.MigrationDSN, "media", steps, policyBeforeRuntimeActivation()); err != nil {
 		t.Fatal(err)
 	}
 	db, err := pgx.Connect(ctx, cfg.RuntimeDSN)

@@ -27,7 +27,12 @@ func (c Coordinator) Run(ctx context.Context, logger *slog.Logger) error {
 		}
 		interval := time.Second
 		if err != nil {
-			logger.With(diagnostics.Cause(err)).Warn("media quota step failed")
+			event := logger.With(diagnostics.Cause(err))
+			var step *stepFailure
+			if errors.As(err, &step) {
+				event = event.With("phase", step.phase, "operation_failed", step.operation != nil, "lease_release_failed", step.release != nil)
+			}
+			event.Warn("media quota step failed")
 			interval = 2 * time.Second
 		}
 		timer := time.NewTimer(interval)

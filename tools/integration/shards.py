@@ -284,6 +284,24 @@ CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
+CREATE DATABASE mp_media_runtime OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_runtime FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_runtime TO mp_media_runtime,mp_media_migration;
+\connect mp_media_runtime
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
+CREATE DATABASE mp_media_process OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_process FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_process TO mp_media_runtime,mp_media_migration;
+\connect mp_media_process
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_inventory OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_inventory FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_inventory TO mp_media_runtime,mp_media_migration;
@@ -976,6 +994,7 @@ def run(image: str) -> None:
         env["MP_TEST_MEMORIES_BINARY"] = str(memories_application)
         media_application = state / "media"
         command("go", "build", "-race", "-o", str(media_application), "./services/media/cmd/media", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
+        env["MP_TEST_MEDIA_BINARY"] = str(media_application)
 
         def verify(binary: Path, test: str) -> None:
             listed = command(str(binary), f"-test.list=^({test})$", env=env)
@@ -1010,6 +1029,17 @@ def run(image: str) -> None:
         release_completed_discovery(nodes, token)
         checkpoint_fixture(nodes, token)
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
+        verify(binaries[4], "TestMediaRuntimeActivation")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[4], "TestMediaRuntimeWithUnavailableControl")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_media_runtime;")
         verify(binaries[4], "TestRoutedMediaObjectInventory")
         owned(name, token)
         command("docker", "pause", name)
@@ -1022,11 +1052,19 @@ def run(image: str) -> None:
             env["MP_TEST_OBJECT_STORE"] = str(start_object_store(object_stack, state / "objects"))
             try:
                 verify(binaries[4], "TestRoutedMediaInventoryWithObjectStore")
+                verify(binaries[4], "TestMediaRuntimeProcesses")
+                owned(name, token)
+                command("docker", "pause", name)
+                try:
+                    verify(binaries[4], "TestMediaAPIWithUnavailableControl")
+                finally:
+                    owned(name, token)
+                    command("docker", "unpause", name)
             finally:
                 env.pop("MP_TEST_OBJECT_STORE", None)
         for node in nodes:
             owned(node["container"], token)
-            sql(node["container"], "DROP DATABASE mp_media_inventory;")
+            sql(node["container"], "DROP DATABASE mp_media_inventory;\nDROP DATABASE mp_media_process;")
         # Policy genesis/projection has its own nonempty cohort. Finish its
         # physical-failure phase before releasing this database: retaining all
         # completed schemas would exceed the fixed PostgreSQL tmpfs budget.
