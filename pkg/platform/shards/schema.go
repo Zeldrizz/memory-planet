@@ -34,3 +34,12 @@ const RequireBucketsSignature = "runtime.require_buckets(requested_buckets integ
 var PreparedSchema string
 
 const PreparedIdentitySignature = "runtime.require_prepared_identity(requested_service text, requested_shard text, requested_epoch uuid)"
+
+// ControlSchema is an opt-in capability for deployment-wide service ledgers.
+// A service installs it as a new immutable migration before selecting a control
+// primary in its catalogue.
+//
+//go:embed control.sql
+var ControlSchema string
+
+const RequireControlSignature = "runtime.require_control(requested_service text, requested_shard text, requested_epoch uuid, requested_version bigint, requested_commitment bytea)"

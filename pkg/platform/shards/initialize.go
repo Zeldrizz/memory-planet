@@ -106,5 +106,10 @@ func Initialize(ctx context.Context, dsn string, catalog *Catalog, shardID strin
       WHERE singleton AND recovery_epoch IS NULL AND NOT restore_required`, catalog.epoch); err != nil {
 		return err
 	}
+	if catalog.control != "" {
+		if err = declareControl(ctx, tx, catalog); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }

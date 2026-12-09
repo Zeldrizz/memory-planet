@@ -34,7 +34,7 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 	}
 	var databaseOwner string
 	switch database {
-	case "routing_core", "routing_prepared", "mp_discovery", "mp_discovery_events", "mp_discovery_api", "mp_discovery_jobs":
+	case "routing_core", "routing_prepared", "routing_control", "mp_discovery", "mp_discovery_events", "mp_discovery_api", "mp_discovery_jobs":
 		databaseOwner = "discovery"
 	case "mp_memories", "mp_memories_commands", "mp_memories_library", "mp_memories_operations",
 		"mp_memories_library_reads", "mp_memories_relations", "mp_memories_social", "mp_memories_map",

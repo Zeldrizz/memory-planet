@@ -88,6 +88,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.schema_migrations",
 	},
 	Denied: []string{
+		"runtime.control_placement",
 		"runtime.shard_identity",
 		"runtime.bucket_routes",
 		"runtime.restore_history",
@@ -99,6 +100,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		shards.ShardSignature,
 		shards.CurrentBucketsSignature,
 		shards.RequireBucketsSignature,
+		shards.RequireControlSignature,
 		"app.advance_usage_from_blob()",
 		"app.advance_usage_from_quota()",
 	},

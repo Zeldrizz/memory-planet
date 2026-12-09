@@ -595,6 +595,15 @@ CREATE SCHEMA app AUTHORIZATION mp_identity_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_identity_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime;
 \connect postgres
+CREATE DATABASE routing_control OWNER mp_discovery_owner;
+REVOKE ALL ON DATABASE routing_control FROM PUBLIC;
+GRANT CONNECT ON DATABASE routing_control TO mp_discovery_runtime,mp_discovery_migration;
+\connect routing_control
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
+\connect postgres
 CREATE DATABASE routing_prepared OWNER mp_discovery_owner;
 REVOKE ALL ON DATABASE routing_prepared FROM PUBLIC;
 GRANT CONNECT ON DATABASE routing_prepared TO mp_discovery_runtime,mp_discovery_migration;
@@ -692,6 +701,17 @@ CREATE EXTENSION postgis;
             f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_media?{query}",
         )
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
+
+
+def release_completed_discovery(nodes: list[dict], token: str) -> None:
+    """Release Discovery cohorts only after both normal and paused assertions."""
+    # Later SDK, Identity, Media and Memories cases have their own databases.
+    # Their controlled peer fixtures do not use these completed projections.
+    for node in nodes:
+        name = node["container"]
+        owned(name, token)
+        sql(name, "DROP DATABASE mp_discovery;\nDROP DATABASE mp_discovery_events;\nDROP DATABASE mp_discovery_api;\nDROP DATABASE mp_discovery_jobs;")
+    print("Released completed Discovery databases; later service cohorts retained.", flush=True)
 
 
 def release_completed_genesis(nodes: list[dict], token: str) -> None:
@@ -850,7 +870,17 @@ def run(image: str) -> None:
             binaries[1],
             "TestRoutedCandidateProjection|TestRoutedProjectionConsumer|TestRoutedDiscoveryAPI|TestRoutedProjectionJobs",
         )
-        verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
+        name = nodes[0]["container"]
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        release_completed_discovery(nodes, token)
+        checkpoint_fixture(nodes, token)
+        verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
         verify(binaries[3], "|".join(MEMORIES_CASES))
         checkpoint_fixture(nodes, token)
         verify(binaries[4], "TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
@@ -866,10 +896,9 @@ def run(image: str) -> None:
                 "One fixture primary paused; checking the independent healthy shard.",
                 flush=True,
             )
-            verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
+            verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary|TestControlWithUnavailablePrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
             verify(binaries[4], "TestMediaArchivesWithUnrelatedPausedPrimary|TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
-            verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
                 "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary|TestIdentityAPIProcessWithUnrelatedPausedPrimary",

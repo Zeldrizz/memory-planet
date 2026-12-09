@@ -34,6 +34,7 @@ type Spec struct {
 	MapVersion    int64       `json:"map_version"`
 	Service       string      `json:"service"`
 	RecoveryEpoch string      `json:"recovery_epoch"`
+	ControlShard  string      `json:"control_shard,omitempty"`
 	Shards        []Endpoint  `json:"shards"`
 	Placements    []Placement `json:"placements"`
 }
@@ -50,11 +51,13 @@ type Group struct {
 }
 
 type Catalog struct {
-	service   string
-	epoch     string
-	version   int64
-	endpoints []Endpoint
-	routes    [BucketCount]Route
+	service     string
+	epoch       string
+	version     int64
+	control     string
+	controlHash [32]byte
+	endpoints   []Endpoint
+	routes      [BucketCount]Route
 }
 
 var shardName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -108,13 +111,16 @@ func NewCatalog(spec Spec) (*Catalog, error) {
 	if !validService || err != nil || epoch == uuid.Nil || epoch.String() != spec.RecoveryEpoch {
 		return nil, errors.New("invalid shard service or recovery epoch")
 	}
-	c := &Catalog{service: spec.Service, epoch: spec.RecoveryEpoch, version: spec.MapVersion, endpoints: append([]Endpoint(nil), spec.Shards...)}
+	c := &Catalog{service: spec.Service, epoch: spec.RecoveryEpoch, version: spec.MapVersion, control: spec.ControlShard, endpoints: append([]Endpoint(nil), spec.Shards...)}
 	known, files, used := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, e := range c.endpoints {
 		if !shardName.MatchString(e.ID) || !secretFilename.MatchString(e.DSNFile) || known[e.ID] || files[e.DSNFile] {
 			return nil, errors.New("invalid or duplicate shard endpoint")
 		}
 		known[e.ID], files[e.DSNFile] = true, true
+	}
+	if spec.ControlShard != "" && !known[spec.ControlShard] {
+		return nil, errors.New("control placement must name an existing shard")
 	}
 	placements := append([]Placement(nil), spec.Placements...)
 	sort.Slice(placements, func(i, j int) bool { return placements[i].First < placements[j].First })
@@ -133,6 +139,7 @@ func NewCatalog(spec Spec) (*Catalog, error) {
 		return nil, errors.New("unassigned bucket or unused shard endpoint")
 	}
 	sort.Slice(c.endpoints, func(i, j int) bool { return c.endpoints[i].ID < c.endpoints[j].ID })
+	c.controlHash = c.controlCommitment()
 	return c, nil
 }
 
@@ -176,3 +183,23 @@ func (c *Catalog) Service() string       { return c.service }
 func (c *Catalog) Epoch() string         { return c.epoch }
 func (c *Catalog) Version() int64        { return c.version }
 func (c *Catalog) Endpoints() []Endpoint { return append([]Endpoint(nil), c.endpoints...) }
+
+// ControlShard is explicit. No live-node selection can substitute a new global
+// ledger when the configured control primary is unavailable.
+func (c *Catalog) ControlShard() string { return c.control }
+
+// ControlCommitment binds control placement and every owner route. Credential
+// filenames are excluded, so rotating a secret does not change data authority.
+func (c *Catalog) ControlCommitment() [32]byte { return c.controlHash }
+
+func (c *Catalog) controlCommitment() [32]byte {
+	raw, _ := json.Marshal(struct {
+		Purpose string
+		Service string
+		Epoch   string
+		Version int64
+		Control string
+		Routes  [BucketCount]Route
+	}{"memoryplanet/control-placement/v1", c.service, c.epoch, c.version, c.control, c.routes})
+	return sha256.Sum256(raw)
+}
