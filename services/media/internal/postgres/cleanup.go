@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/attachments"
+	"memoryplanet/media/internal/attachment"
 	"memoryplanet/media/internal/storage"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/jobs"
@@ -28,6 +29,9 @@ func (s *Store) PlanCleanup(ctx context.Context, job jobs.Job) (storage.CleanupP
 		}
 		if err := json.Unmarshal(raw, &out.Action); err != nil {
 			return err
+		}
+		if out.Action.ID != job.AggregateID || out.Action.Fence.OwnerID != owner || attachment.Validate(out.Action, s.Epoch) != nil {
+			return fault.New("state_conflict")
 		}
 		if out.State == "COMPLETE" || out.State == "OBSOLETE" {
 			return nil
@@ -58,7 +62,7 @@ func (s *Store) PlanCleanup(ctx context.Context, job jobs.Job) (storage.CleanupP
 		if err := jobFence(ctx, tx, job); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT object_key FROM app.blob_objects WHERE id=$1`, original).
+		if err := tx.QueryRow(ctx, `SELECT object_key FROM app.blob_objects WHERE id=$1 AND owner_id=$2 AND asset_id=$3 AND recovery_epoch=$4`, original, owner, out.Action.Fence.AssetID, s.Epoch).
 			Scan(&out.OriginalKey); err != nil {
 			return err
 		}
@@ -106,7 +110,8 @@ func (s *Store) CompleteCleanup(ctx context.Context, job jobs.Job) error {
 		if err := json.Unmarshal(raw, &action); err != nil {
 			return err
 		}
-		if state != "ACCEPTED" || action.Fence.RecoveryEpoch != s.Epoch {
+		if action.ID != job.AggregateID || action.Fence.OwnerID != owner || attachment.Validate(action, s.Epoch) != nil ||
+			state != "ACCEPTED" || (action.Kind != "CANCEL_UPLOAD" && action.Kind != "DETACH") {
 			return fault.New("state_conflict")
 		}
 		var remaining bool
@@ -158,11 +163,17 @@ func finishCleanupAction(ctx context.Context, tx pgx.Tx, owner, actionID, state 
 	return err
 }
 
-func (s *Store) ActionReceipt(ctx context.Context, id string) (wire.ActionReceipt, error) {
+func (s *Store) ActionReceipt(ctx context.Context, owner, id string) (wire.ActionReceipt, error) {
 	var out wire.ActionReceipt
 	var hash []byte
-	err := s.Pool.QueryRow(ctx, `SELECT id::text,action_hash,state FROM app.attachment_actions WHERE id=$1`, id).
+	err := s.Pool.QueryRow(ctx, `SELECT id::text,action_hash,state FROM app.attachment_actions WHERE id=$1 AND owner_id=$2`, id, owner).
 		Scan(&out.ID, &hash, &out.State)
+	if err != nil {
+		return wire.ActionReceipt{}, Translate(err)
+	}
 	out.ActionHash = hex.EncodeToString(hash)
-	return out, Translate(err)
+	if !out.Valid() {
+		return wire.ActionReceipt{}, fault.New("state_conflict")
+	}
+	return out, nil
 }

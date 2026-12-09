@@ -133,7 +133,7 @@ func TestCleanupSettlesReservationOnceAfterPhysicalConfirmation(t *testing.T) {
 		}
 		assertUsage(t, store, status.ID, 0)
 	}
-	receipt, err := store.ActionReceipt(ctx, action.ID)
+	receipt, err := store.ActionReceipt(ctx, action.Fence.OwnerID, action.ID)
 	if err != nil || receipt.State != "COMPLETE" {
 		t.Fatal("terminal receipt", receipt, err)
 	}

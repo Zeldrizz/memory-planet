@@ -80,7 +80,7 @@ func TestCleanupSupersededActionPreservesLatestGeneration(t *testing.T) {
 					t.Fatal("obsolete cleanup must not delete", plan.State, err)
 				}
 			}
-			receipt, err := store.ActionReceipt(ctx, cancel.ID)
+			receipt, err := store.ActionReceipt(ctx, cancel.Fence.OwnerID, cancel.ID)
 			if err != nil || receipt.State != "OBSOLETE" || receipt.ActionHash == "" {
 				t.Fatal("terminal receipt", err)
 			}

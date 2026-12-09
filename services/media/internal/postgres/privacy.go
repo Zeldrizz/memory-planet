@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"time"
@@ -60,18 +61,32 @@ func privacyIntent(
 
 func (s *Store) JournalEnvelope(ctx context.Context, job jobs.Job) ([]byte, error) {
 	var raw []byte
-	err := s.Pool.QueryRow(ctx, `SELECT p.envelope FROM app.privacy_intents p JOIN app.jobs j ON j.aggregate_id=p.id
+	var hash string
+	err := s.Pool.QueryRow(ctx, `SELECT p.envelope,p.envelope_hash FROM app.privacy_intents p JOIN app.jobs j ON j.aggregate_id=p.id
   WHERE j.id=$1 AND j.owner_id=$2 AND j.aggregate_generation=$3 AND j.lease_token=$4
-  AND j.state='RUNNING' AND j.lease_until>clock_timestamp()`,
-		job.ID, job.OwnerID, job.Generation, job.LeaseToken).
-		Scan(&raw)
+  AND j.state='RUNNING' AND j.lease_until>clock_timestamp()
+  AND p.owner_id=j.owner_id AND j.kind='PRIVACY_JOURNAL' AND j.aggregate_type='privacy_intent' AND j.aggregate_id=$5`,
+		job.ID, job.OwnerID, job.Generation, job.LeaseToken, job.AggregateID).
+		Scan(&raw, &hash)
 	if err != nil {
 		return nil, Translate(err)
 	}
-	if len(raw) == 0 {
+	if !validJournalPayload(raw, job.AggregateID, hash) {
 		return nil, fault.New("state_conflict")
 	}
 	return raw, nil
+}
+
+// A receipt is for the exact persisted bytes, not a fresh encryption of the
+// same intent. Only canonical service-qualified envelopes can be delivered.
+func validJournalPayload(raw []byte, id, hash string) bool {
+	var envelope wire.Envelope
+	if wire.HexHash(raw) != hash || json.Unmarshal(raw, &envelope) != nil || envelope.ID != id ||
+		envelope.Producer != "media" || envelope.SchemaVersion != 2 {
+		return false
+	}
+	canonical, err := envelope.Encode()
+	return err == nil && bytes.Equal(canonical, raw)
 }
 
 func (s *Store) AcknowledgePrivacy(ctx context.Context, job jobs.Job, receipt wire.Receipt) error {
@@ -83,6 +98,15 @@ func (s *Store) AcknowledgePrivacy(ctx context.Context, job jobs.Job, receipt wi
 			return err
 		}
 		if !valid {
+			return fault.New("state_conflict")
+		}
+		var raw []byte
+		var hash string
+		if err := tx.QueryRow(ctx, `SELECT envelope,envelope_hash FROM app.privacy_intents
+            WHERE id=$1 AND owner_id=$2 FOR UPDATE`, receipt.ID, job.OwnerID).Scan(&raw, &hash); err != nil {
+			return err
+		}
+		if receipt.Reference != hash || !validJournalPayload(raw, receipt.ID, hash) {
 			return fault.New("state_conflict")
 		}
 		tag, err := tx.Exec(
