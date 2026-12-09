@@ -265,6 +265,15 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         name,
         r"""
 \connect postgres
+CREATE DATABASE mp_media_quotas OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_quotas FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_quotas TO mp_media_runtime,mp_media_migration;
+\connect mp_media_quotas
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_capacity OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_capacity FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_capacity TO mp_media_runtime,mp_media_migration;
@@ -783,11 +792,11 @@ def release_completed_runtime_cohorts(nodes: list[dict], token: str) -> None:
     """Keep the next process rehearsal isolated from completed data cohorts."""
     # All normal and paused-primary assertions for these databases have already
     # finished. Memories process tests use only mp_memories_process and controlled
-    # HTTP peers; no state from these four cohorts is an input to that rehearsal.
+    # HTTP peers; no state from these completed cohorts is an input to that rehearsal.
     for node in nodes:
         name = node["container"]
         owned(name, token)
-        sql(name, "DROP DATABASE mp_media_capacity;\nDROP DATABASE mp_media;\nDROP DATABASE mp_media_jobs;\nDROP DATABASE mp_identity_worker;\nDROP DATABASE mp_identity_api;")
+        sql(name, "DROP DATABASE mp_media_capacity;\nDROP DATABASE mp_media;\nDROP DATABASE mp_media_jobs;\nDROP DATABASE mp_media_quotas;\nDROP DATABASE mp_identity_worker;\nDROP DATABASE mp_identity_api;")
     print("Released completed Media/Identity runtime cohorts; Memories process data retained.", flush=True)
 
 
@@ -943,7 +952,7 @@ def run(image: str) -> None:
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
         verify(binaries[3], "|".join(MEMORIES_CASES))
         checkpoint_fixture(nodes, token)
-        verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
+        verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle|TestRoutedMediaQuotas")
         verify_media_control_cli(state, media_application, epoch, nodes, token)
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         release_completed_genesis(nodes, token)
@@ -959,7 +968,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary|TestControlWithUnavailablePrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
-            verify(binaries[4], "TestArchiveCapacityWithUnavailableControl|TestMediaArchivesWithUnrelatedPausedPrimary|TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
+            verify(binaries[4], "TestArchiveCapacityWithUnavailableControl|TestMediaArchivesWithUnrelatedPausedPrimary|TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary|TestMediaQuotasWithUnavailablePrimary")
             verify(
                 binaries[2],
                 "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary|TestIdentityAPIProcessWithUnrelatedPausedPrimary",
