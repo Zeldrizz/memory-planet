@@ -361,6 +361,50 @@ func TestRoutedMemoryCommands(t *testing.T) {
 			t.Fatal("late write survived actor deletion", err)
 		}
 	})
+	t.Run("transient_release_failure_does_not_leave_a_failed_worker_lease", func(t *testing.T) {
+		c := ownerMutation(f.b, "POST /api/v1/memories")
+		input := createInput("Retry only the exact owner lease release")
+		rejectOwnerAck(t, f.admins[1], true)
+		if _, err := commands.CreateMemory(ctx, actorSnapshot(f, f.b), f.b, c, input); fault.Code(err) != "dependency_unavailable" {
+			t.Fatal("missing injected acknowledgement failure", err)
+		}
+		id := ownerWorkflowID(t, f.admins[1], c)
+		if _, err := f.admins[1].Exec(ctx, `CREATE SEQUENCE public.fixture_owner_release_attempts;
+            GRANT USAGE ON SEQUENCE public.fixture_owner_release_attempts TO mp_memories_runtime;
+            CREATE FUNCTION app.fixture_owner_release_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                IF OLD.lease_token IS NOT NULL AND NEW.lease_token IS NULL AND NEW.state='ACCEPTED'
+                    AND nextval('public.fixture_owner_release_attempts')=1 THEN
+                    RAISE EXCEPTION 'fixture transient release failure' USING ERRCODE='40001';
+                END IF;
+                RETURN NEW;
+            END; $$;
+            CREATE TRIGGER fixture_owner_release_failure BEFORE UPDATE ON app.owner_commands
+                FOR EACH ROW EXECUTE FUNCTION app.fixture_owner_release_failure()`); err != nil {
+			t.Fatal(err)
+		}
+		work, err := commands.Once(ctx)
+		if !work || fault.Code(err) != "dependency_unavailable" {
+			t.Fatal("worker did not exercise the failed acknowledgement", work, err)
+		}
+		var released bool
+		var attempts int
+		if err := f.admins[1].QueryRow(ctx, `SELECT state='ACCEPTED' AND lease_token IS NULL AND lease_until IS NULL,
+            (SELECT last_value FROM public.fixture_owner_release_attempts) FROM app.owner_commands WHERE id=$1`, id).Scan(&released, &attempts); err != nil || !released || attempts != 2 {
+			t.Fatal("transient failure retained the worker's 15-second lease", released, attempts, err)
+		}
+		if _, err := f.admins[1].Exec(ctx, `DROP TRIGGER fixture_owner_release_failure ON app.owner_commands;
+            DROP FUNCTION app.fixture_owner_release_failure();DROP SEQUENCE public.fixture_owner_release_attempts`); err != nil {
+			t.Fatal(err)
+		}
+		rejectOwnerAck(t, f.admins[1], false)
+		if err := commands.Execute(ctx, f.b, id); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := f.admins[1].QueryRow(ctx, `SELECT count(*) FROM app.memories WHERE owner_id=$1 AND title=$2`, f.b, input.Title).Scan(&count); err != nil || count != 1 {
+			t.Fatal("lease cleanup repeated a business effect", count, err)
+		}
+	})
 	t.Run("immutable_receipts_and_bindings", func(t *testing.T) {
 		for _, statement := range []string{`UPDATE app.owner_commands SET target_id=actor_id WHERE target_id<>actor_id`, `DELETE FROM app.owner_commands`, `UPDATE app.owner_command_receipts SET outcome='{}'::jsonb`, `DELETE FROM app.owner_command_receipts`} {
 			db := f.admins[0]
