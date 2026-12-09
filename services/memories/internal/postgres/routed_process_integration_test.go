@@ -426,6 +426,22 @@ func exerciseMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, dire
 	}
 	defer db.Close(context.Background())
 	var journals, actions, published int
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		diagnostic, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		var rows []byte
+		err := db.QueryRow(diagnostic, `SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'state',state,'attempt',attempt_count,'error',last_error_code,
+          'lease_remaining',extract(epoch FROM lease_until-clock_timestamp()),'available_in',extract(epoch FROM available_at-clock_timestamp()))),'[]')
+          FROM app.jobs WHERE owner_id=$1 AND (aggregate_id IN($2::uuid,$3::uuid) OR aggregate_id IN(SELECT id FROM app.attachment_actions WHERE owner_id=$1 AND privacy_intent_id=$2))`, owner, operation.ID, upload.ID).Scan(&rows)
+		t.Log("Durable job acknowledgement diagnostic", string(rows), err)
+		err = db.QueryRow(diagnostic, `SELECT coalesce(jsonb_agg(jsonb_build_object('state',state,'wait_type',wait_event_type,'wait',wait_event,'blocked',cardinality(pg_blocking_pids(pid)),
+          'query_kind',CASE WHEN query LIKE '%current_buckets%' THEN 'queue' WHEN query LIKE '%app.jobs%' THEN 'job' ELSE 'other' END)),'[]')
+          FROM pg_stat_activity WHERE usename='mp_memories_runtime' AND datname=current_database()`).Scan(&rows)
+		t.Log("Healthy primary runtime diagnostic", string(rows), err)
+	}()
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("New operation effects: journals=%d actions=%d published=%d", journals, actions, published)

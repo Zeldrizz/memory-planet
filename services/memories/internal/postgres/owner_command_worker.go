@@ -78,7 +78,7 @@ func retryOwnerAdmission(ctx context.Context, execute func(context.Context) erro
 			return fault.Wrap("dependency_unavailable", err)
 		}
 		err := execute(ctx)
-		if !errors.Is(err, shards.ErrBusy) {
+		if !shards.IsAdmissionRejected(err) {
 			return err
 		}
 		timer := time.NewTimer(25 * time.Millisecond)

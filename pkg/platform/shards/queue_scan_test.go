@@ -14,7 +14,7 @@ func queueScanner(t *testing.T) *QueueScanner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewQueueScanner(&Router{catalog: catalog, queueScan: make(chan struct{}, 1)})
+	s, err := NewQueueScanner(&Router{catalog: catalog, queueScan: &queueAdmission{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestQueueScanSharesPhysicalPrimaryBackoffAcrossIndependentQueues(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := &Router{catalog: catalog, queueScan: make(chan struct{}, 1)}
+	router := &Router{catalog: catalog, queueScan: &queueAdmission{}}
 	failedCalls := 0
 	for range 4 {
 		scanner, err := NewQueueScanner(router)

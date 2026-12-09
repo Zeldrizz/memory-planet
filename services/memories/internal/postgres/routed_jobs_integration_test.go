@@ -430,6 +430,8 @@ func TestRoutedJobs(t *testing.T) {
 	})
 	// Leave a fresh B job for the phase with the unrelated physical primary paused.
 	enqueueOwnedJob(t, f.admins[1], f.b, 5)
+	t.Run("acknowledgement_survives_known_admission_without_repeating_the_handler", func(t *testing.T) { testOwnedJobAcknowledgementPressure(t, f, repository, router) })
+
 }
 
 func TestJobsWithUnrelatedPausedPrimary(t *testing.T) {
