@@ -52,7 +52,7 @@ type Router struct {
 	wait          time.Duration
 	closed        atomic.Bool
 	metrics       *routerMetrics
-	queueScan     chan struct{}
+	queueScan     *queueAdmission
 	queueFailures sync.Map // physical shard -> scanFailure; shared by technical queues
 }
 
@@ -69,7 +69,7 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		pending:   make(chan struct{}, options.MaxPending),
 		wait:      options.QueueWait,
 		metrics:   newRouterMetrics(),
-		queueScan: make(chan struct{}, 1),
+		queueScan: &queueAdmission{},
 	}
 	complete := false
 	defer func() {
@@ -281,6 +281,9 @@ func (r *Router) withRoute(ctx context.Context, route Route, fn func(context.Con
 	target := r.shards[route.ShardID]
 	release, err := r.acquire(ctx, target)
 	if err != nil {
+		if err == ErrBusy {
+			return ErrAdmissionRejected
+		}
 		return err
 	}
 	defer release()

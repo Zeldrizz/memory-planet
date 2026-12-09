@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"memoryplanet/platform/fault"
@@ -46,7 +47,7 @@ func TestOwnerAdmissionRetriesOnlyRejectedRoots(t *testing.T) {
 	err := retryOwnerAdmission(t.Context(), func(context.Context) error {
 		attempts++
 		if attempts == 1 {
-			return fault.Wrap("dependency_unavailable", shards.ErrBusy)
+			return fault.Wrap("dependency_unavailable", shards.ErrAdmissionRejected)
 		}
 		return nil
 	})
@@ -70,9 +71,20 @@ func TestOwnerAdmissionRetryUsesTheExistingCancellation(t *testing.T) {
 	err := retryOwnerAdmission(ctx, func(context.Context) error {
 		attempts++
 		cancel()
-		return fault.Wrap("dependency_unavailable", shards.ErrBusy)
+		return fault.Wrap("dependency_unavailable", shards.ErrAdmissionRejected)
 	})
 	if attempts != 1 || !errors.Is(err, context.Canceled) || fault.Code(err) != "dependency_unavailable" {
 		t.Fatal(attempts, err)
+	}
+}
+
+func TestOwnerAdmissionDoesNotRetryMixedUnknownWriteOutcome(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	unknown := errors.Join(shards.ErrAdmissionRejected, io.EOF)
+	calls := 0
+	err := retryOwnerAdmission(ctx, func(context.Context) error { calls++; return fault.Wrap("dependency_unavailable", unknown) })
+	if calls != 1 || !errors.Is(err, unknown) {
+		t.Fatal("mixed uncertain write was retried", calls, err)
 	}
 }

@@ -22,6 +22,7 @@ type QueueScanner struct {
 	cursor  atomic.Uint64
 	failed  *sync.Map
 	gate    chan struct{}
+	slots   *queueAdmission
 }
 
 func NewQueueScanner(router *Router) (*QueueScanner, error) {
@@ -32,7 +33,12 @@ func NewQueueScanner(router *Router) (*QueueScanner, error) {
 	if err != nil || len(windows) == 0 {
 		return nil, errors.New("queue bucket windows required")
 	}
-	s := &QueueScanner{windows: windows, failed: &router.queueFailures, gate: router.queueScan}
+	s := &QueueScanner{
+		windows: windows,
+		failed:  &router.queueFailures,
+		gate:    make(chan struct{}, 1),
+		slots:   router.queueScan,
+	}
 	s.cursor.Store(rand.Uint64N(uint64(len(windows))))
 	return s, nil
 }
@@ -47,9 +53,8 @@ func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, Buc
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	// Technical queue rounds share one slot per router. Their short SQL leads
-	// must not saturate a small runtime pool or starve acknowledgement writes.
-	// This slot is released before any caller executes a job or contacts a peer.
+	// One round per queue protects its cursor. Other queues do not wait for
+	// this whole round: each primary has a separate short SQL lead slot.
 	select {
 	case <-ctx.Done():
 		return false, ctx.Err()
@@ -79,9 +84,7 @@ func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, Buc
 			}
 			continue
 		}
-		lead, stop := context.WithTimeout(ctx, 200*time.Millisecond)
-		found, err := visit(lead, window)
-		stop()
+		found, err := s.visit(ctx, window, visit)
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
@@ -102,4 +105,36 @@ func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, Buc
 		}
 	}
 	return false, unavailable
+}
+
+// A slow scan on one primary must not keep an unrelated primary idle. Slots
+// are shared across queues and bounded to one technical lead per primary;
+// the ordinary router still enforces the process and pool admission limits.
+type queueAdmission struct{ slots sync.Map }
+
+func (a *queueAdmission) acquire(ctx context.Context, id string) (func(), error) {
+	saved, _ := a.slots.LoadOrStore(id, make(chan struct{}, 1))
+	slot := saved.(chan struct{})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	}
+}
+
+func (s *QueueScanner) visit(ctx context.Context, w BucketWindow, visit func(context.Context, BucketWindow) (bool, error)) (bool, error) {
+	lead, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer stop()
+	release, err := s.slots.acquire(lead, w.ShardID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		// Waiting behind another local scan says nothing about the primary's
+		// availability and must not enter the shared failure cache.
+		return false, ErrBusy
+	}
+	defer release()
+	return visit(lead, w)
 }

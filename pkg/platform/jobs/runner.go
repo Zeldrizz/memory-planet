@@ -14,6 +14,7 @@ import (
 	"memoryplanet/platform/correlation"
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/shards"
 	"memoryplanet/platform/telemetry"
 )
 
@@ -178,7 +179,12 @@ func (r *Runner) maintainLease(
 			return
 		case <-ticker.C:
 			heartbeatCtx, cancelHeartbeat := context.WithTimeout(ctx, 5*time.Second)
-			alive, err := r.Repo.Heartbeat(heartbeatCtx, job)
+			var alive bool
+			err := shards.RetryAdmission(heartbeatCtx, func(ctx context.Context) error {
+				var err error
+				alive, err = r.Repo.Heartbeat(ctx, job)
+				return err
+			})
 			cancelHeartbeat()
 			if err != nil || !alive {
 				if err != nil {
@@ -205,10 +211,17 @@ func (r *Runner) recordAttempt(
 ) (outcome string) {
 	if handlerErr == nil {
 		outcome = "succeeded"
-		if finishErr := r.Repo.Finish(ackCtx, job, "SUCCEEDED"); finishErr != nil {
+		finishErr := shards.RetryAdmission(ackCtx, func(ctx context.Context) error {
+			return r.Repo.Finish(ctx, job, "SUCCEEDED")
+		})
+		if finishErr != nil {
 			outcome = "unacknowledged"
 			logger.With(diagnostics.Cause(finishErr)).
-				Warn("job completion not acknowledged", "kind", job.Kind, "job_id", job.ID)
+				Warn("job completion not acknowledged",
+					"kind", job.Kind, "job_id", job.ID,
+					"admission_busy", errors.Is(finishErr, shards.ErrBusy),
+					"route_unavailable", errors.Is(finishErr, shards.ErrRouteUnavailable),
+				)
 		} else {
 			logger.Info(
 				"job completed",
@@ -227,10 +240,17 @@ func (r *Runner) recordAttempt(
 	if permanent || job.Attempt >= job.MaxAttempts {
 		outcome = "failed"
 	}
-	if failErr := r.Repo.Fail(ackCtx, job, code, permanent, delay); failErr != nil {
+	failErr := shards.RetryAdmission(ackCtx, func(ctx context.Context) error {
+		return r.Repo.Fail(ctx, job, code, permanent, delay)
+	})
+	if failErr != nil {
 		outcome = "unacknowledged"
 		logger.With(diagnostics.Cause(failErr)).
-			Warn("job failure update not acknowledged", "kind", job.Kind, "job_id", job.ID)
+			Warn("job failure update not acknowledged",
+				"kind", job.Kind, "job_id", job.ID,
+				"admission_busy", errors.Is(failErr, shards.ErrBusy),
+				"route_unavailable", errors.Is(failErr, shards.ErrRouteUnavailable),
+			)
 	}
 	logger.With(diagnostics.Cause(handlerErr)).Warn(
 		"job attempt failed",
