@@ -161,6 +161,12 @@ func (r *RoutedRelations) mutate(ctx context.Context, snapshot access.Snapshot, 
 	if err != nil {
 		return memory.Mutation{}, err
 	}
+	if replay && w.state != "ACCEPTED" {
+		// The owner-scoped read already validated the binding, final receipt
+		// and current fences, and its outer COMMIT has succeeded. Reclaiming
+		// an execution lease adds no authority or state to a terminal result.
+		return w.outcome.response(true)
+	}
 	outcome, err := r.execute(ctx, w.actor, w.id)
 	if err != nil {
 		return memory.Mutation{}, routedRelationError(err)

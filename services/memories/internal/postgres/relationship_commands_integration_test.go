@@ -19,6 +19,7 @@ import (
 	"memoryplanet/memories/internal/postgres"
 	"memoryplanet/platform/fault"
 	security "memoryplanet/platform/securetoken"
+	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
 
@@ -328,7 +329,7 @@ func TestRoutedRelations(t *testing.T) {
 		}
 		replay, err := r.FriendRequest(ctx, f.fresh(), c, f.b)
 		if err != nil || replay.ID != resource || !replay.Replayed {
-			t.Fatal("recovered result", replay, err)
+			t.Fatalf("recovered result=%+v error=%v admission_busy=%t route_unavailable=%t", replay, err, errors.Is(err, shards.ErrBusy), errors.Is(err, shards.ErrRouteUnavailable))
 		}
 	})
 
@@ -448,6 +449,68 @@ func TestRoutedRelations(t *testing.T) {
 			if _, err := db.Exec(ctx, query); err == nil {
 				t.Fatal("runtime could alter retained authority", query)
 			}
+		}
+	})
+	t.Run("terminal_replay_requires_its_read_guard_but_no_new_execution_claim", func(t *testing.T) {
+		clearPair(t, f.a)
+		c := ownerMutation(f.actor, "POST /api/v1/friend-requests")
+		created, err := r.FriendRequest(ctx, f.fresh(), c, f.a)
+		if err != nil || created.Status != 201 {
+			t.Fatal(created, err)
+		}
+		proxy := testkit.CutCommitACK(t, f.source.Nodes[0].RuntimeDSN, "FROM app.relationship_commands")
+		source := f.source
+		source.Nodes = append([]testkit.SQLShardNode(nil), f.source.Nodes...)
+		source.Nodes[0].RuntimeDSN = proxy.DSN
+		_, cutRouter := memoryReadRouterWithLimit(t, source, 1, 1)
+		cut, err := postgres.NewRoutedRelations(cutRouter, access.Service{Directory: directory}, memoryReadKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy.Arm()
+		if result, err := cut.FriendRequest(ctx, f.fresh(), c, f.a); fault.Code(err) != "dependency_unavailable" || result.ID != "" {
+			t.Fatal("unconfirmed terminal read escaped failed COMMIT", result, err)
+		}
+		select {
+		case <-proxy.Dropped:
+		default:
+			t.Fatal("terminal read COMMIT response was not cut")
+		}
+		// The request's batch read still pins all actor buckets through its
+		// SECURITY DEFINER guard. Remove only the runtime's direct claim capability:
+		// a terminal replay has no execution work that needs another owner root.
+		revoke := `REVOKE EXECUTE ON FUNCTION runtime.require_bucket(integer,text,text,bigint,uuid) FROM mp_memories_runtime`
+		grant := `GRANT EXECUTE ON FUNCTION runtime.require_bucket(integer,text,text,bigint,uuid) TO mp_memories_runtime`
+		if _, err := f.admins[0].Exec(ctx, revoke); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := f.admins[0].Exec(context.Background(), grant); err != nil {
+				t.Error(err)
+			}
+		}()
+		replay, err := r.FriendRequest(ctx, f.fresh(), c, f.a)
+		if err != nil || replay.ID != created.ID || !replay.Replayed {
+			var pg *pgconn.PgError
+			code := ""
+			if errors.As(err, &pg) {
+				code = pg.Code
+			}
+			t.Fatalf("terminal replay required execution again: result=%+v error=%v sqlstate=%s", replay, err, code)
+		}
+		changed := c
+		changed.Hash = append([]byte(nil), c.Hash...)
+		changed.Hash[0] ^= 1
+		if _, err := r.FriendRequest(ctx, f.fresh(), changed, f.a); fault.Code(err) != "idempotency_conflict" {
+			t.Fatal("terminal replay ignored input binding", err)
+		}
+		bucket, _ := shards.OwnerBucket(f.actor)
+		if _, err := f.admins[0].Exec(ctx, `UPDATE runtime.bucket_routes SET state='FENCED' WHERE bucket=$1`, bucket); err != nil {
+			t.Fatal(err)
+		}
+		defer f.admins[0].Exec(context.Background(), `UPDATE runtime.bucket_routes SET state='ACTIVE' WHERE bucket=$1`, bucket)
+		if result, err := r.FriendRequest(ctx, f.fresh(), c, f.a); fault.Code(err) != "dependency_unavailable" || result.ID != "" {
+			t.Fatal("terminal read bypassed current owner fence", result, err)
 		}
 	})
 	// This peer is reserved for the following physical-A-paused phase. It has no
