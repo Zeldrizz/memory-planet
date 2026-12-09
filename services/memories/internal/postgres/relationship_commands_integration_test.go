@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	identity "memoryplanet/contracts/identity"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/postgres"
@@ -336,8 +338,18 @@ func TestRoutedRelations(t *testing.T) {
 			t.Fatal(err)
 		}
 		accept := ownerMutation(f.b, "POST /api/v1/friend-requests/"+resource+"/accept")
-		if _, err := r.RequestAction(ctx, actorSnapshot(f, f.b), accept, resource, 1, true); err != nil {
-			t.Fatal(err)
+		stopWatching := watchSlowRelation(t, f)
+		_, acceptErr := r.RequestAction(ctx, actorSnapshot(f, f.b), accept, resource, 1, true)
+		stopWatching()
+		if acceptErr != nil {
+			for cause := acceptErr; cause != nil; cause = errors.Unwrap(cause) {
+				var databaseError *pgconn.PgError
+				if errors.As(cause, &databaseError) {
+					t.Logf("relation SQLSTATE=%s", databaseError.Code)
+				}
+				t.Logf("relation cause type=%T deadline=%t", cause, errors.Is(cause, context.DeadlineExceeded))
+			}
+			t.Fatal(acceptErr)
 		}
 		blocker, err := pgx.Connect(ctx, f.source.Nodes[0].AdminDSN)
 		if err != nil {
@@ -509,4 +521,44 @@ func TestRelationsWithUnrelatedPausedPrimary(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	t.Logf("Healthy B request, accept and block with A physically paused: %s", time.Since(started))
+}
+
+// Report lock metadata only if the ordinary accept exceeds two seconds. The
+// diagnostic never prints SQL text, DSNs, command payloads or credentials.
+func watchSlowRelation(t *testing.T, f memoryReadFixture) func() {
+	t.Helper()
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-stop:
+			return
+		case <-timer.C:
+		}
+		for index, node := range f.source.Nodes {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			db, err := pgx.Connect(ctx, node.AdminDSN)
+			if err == nil {
+				var state string
+				err = db.QueryRow(ctx, `SELECT jsonb_build_object(
+                    'prepared',(SELECT count(*) FROM pg_prepared_xacts WHERE database=current_database()),
+                    'waits',(SELECT coalesce(jsonb_agg(jsonb_build_object('type',wait_event_type,'event',wait_event,
+                        'blockers',pg_blocking_pids(pid),'operation',split_part(query,' ',1))), '[]')
+                        FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'),
+                    'commands',(SELECT coalesce(jsonb_agg(jsonb_build_object('state',state,'attempt',attempt_id IS NOT NULL)), '[]')
+                        FROM app.relationship_commands WHERE state='ACCEPTED'))::text`).Scan(&state)
+				if err == nil {
+					t.Logf("slow relation primary=%d %s", index, state)
+				}
+				_ = db.Close(context.Background())
+			}
+			if err != nil {
+				t.Logf("relation diagnostic primary=%d unavailable type=%T", index, err)
+			}
+			cancel()
+		}
+	}()
+	return func() { close(stop); <-done }
 }
