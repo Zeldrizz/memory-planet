@@ -103,6 +103,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.advance_usage_from_quota()",
 	},
 	DeniedFunctions: []string{
+		"app.guard_media_job_binding()",
 		"app.guard_quota_command()",
 		"runtime.bind_event_owner()",
 		"runtime.guard_inbox_identity()",

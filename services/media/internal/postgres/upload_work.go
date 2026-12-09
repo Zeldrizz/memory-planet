@@ -16,8 +16,10 @@ import (
 const uploadColumns = `u.id::text,u.owner_id::text,a.memory_id::text,a.id::text,u.blob_id::text,b.object_key,
     coalesce(u.storage_id,''),u.state,u.expected_bytes,u.expected_sha256,u.reservation_bytes,
     u.part_size,u.part_count,u.expires_at,u.generation,a.memory_generation,a.kind,a.filename`
-const uploadJoins = ` FROM app.upload_sessions u JOIN app.physical_assets a ON a.id=u.asset_id
-    JOIN app.blob_objects b ON b.id=u.blob_id JOIN app.storage_accounts q ON q.owner_id=u.owner_id `
+const uploadJoins = ` FROM app.upload_sessions u JOIN app.physical_assets a ON a.id=u.asset_id AND a.owner_id=u.owner_id AND a.upload_id=u.id
+    JOIN app.blob_objects b ON b.id=u.blob_id AND b.owner_id=u.owner_id AND b.asset_id=a.id
+      AND b.id=a.original_blob_id AND b.recovery_epoch=a.recovery_epoch
+    JOIN app.storage_accounts q ON q.owner_id=u.owner_id `
 
 func scanUpload(row pgx.Row) (processing.Upload, error) {
 	out := processing.Upload{Purpose: "MEDIA", Parts: []blob.Part{}}

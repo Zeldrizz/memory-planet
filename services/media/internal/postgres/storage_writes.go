@@ -43,7 +43,8 @@ func (s *Store) BeginStorageWrite(ctx context.Context, job jobs.Job, key string)
 			}
 		} else {
 			if err := tx.QueryRow(ctx, `SELECT b.id::text FROM app.blob_objects b
-            JOIN app.physical_assets a ON a.id=b.asset_id JOIN app.upload_sessions u ON u.id=a.upload_id
+            JOIN app.physical_assets a ON a.id=b.asset_id AND a.owner_id=b.owner_id AND a.recovery_epoch=b.recovery_epoch
+            JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
             WHERE b.object_key=$1 AND b.owner_id=$2 AND b.state IN ('RESERVED','AVAILABLE') AND b.recovery_epoch=$3
                 AND a.owner_generation=$4 AND a.state NOT IN ('PURGING','PURGED','CANCELLED','FAILED')
                 AND (($5='asset' AND a.id=$6 AND a.generation=$7 AND b.write_job_id=$8 AND b.write_lease_token=$9)

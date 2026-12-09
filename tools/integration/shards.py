@@ -264,6 +264,15 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
     sql(
         name,
         r"""
+\connect postgres
+CREATE DATABASE mp_media_jobs OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_jobs FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_jobs TO mp_media_runtime,mp_media_migration;
+\connect mp_media_jobs
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect mp_memories
 CREATE EXTENSION postgis;
 \connect postgres
@@ -685,6 +694,40 @@ CREATE EXTENSION postgis;
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
+def release_completed_genesis(nodes: list[dict], token: str) -> None:
+    """Release verified genesis-only cohorts before the runtime process phase."""
+    # These three databases are used only by the preceding normal genesis
+    # tests. Paused-primary and real API/worker cases have separate databases.
+    for node in nodes:
+        name = node["container"]
+        owned(name, token)
+        sql(name, "DROP DATABASE mp_identity_genesis;\nDROP DATABASE mp_identity_genesis_reject;\nDROP DATABASE mp_identity_genesis_resume;")
+    print("Released completed genesis-only fixture databases; runtime and paused-primary cohorts retained.", flush=True)
+
+
+def release_completed_runtime_cohorts(nodes: list[dict], token: str) -> None:
+    """Keep the next process rehearsal isolated from completed data cohorts."""
+    # All normal and paused-primary assertions for these databases have already
+    # finished. Memories process tests use only mp_memories_process and controlled
+    # HTTP peers; no state from these four cohorts is an input to that rehearsal.
+    for node in nodes:
+        name = node["container"]
+        owned(name, token)
+        sql(name, "DROP DATABASE mp_media;\nDROP DATABASE mp_media_jobs;\nDROP DATABASE mp_identity_worker;\nDROP DATABASE mp_identity_api;")
+    print("Released completed Media/Identity runtime cohorts; Memories process data retained.", flush=True)
+
+
+def checkpoint_fixture(nodes: list[dict], token: str) -> None:
+    """Recycle fixture WAL between schema-heavy phases within the fixed tmpfs."""
+    for node in nodes:
+        name = node["container"]
+        owned(name, token)
+        before = command("docker", "exec", "--user", "26:26", name, "du", "-sk", "/var/lib/postgresql/data/base", "/var/lib/postgresql/data/pg_wal")
+        sql(name, "CHECKPOINT;")
+        after = command("docker", "exec", "--user", "26:26", name, "du", "-sk", "/var/lib/postgresql/data/base", "/var/lib/postgresql/data/pg_wal")
+        print(f"Fixture checkpoint {node['id']} (KiB base/WAL): before={before.splitlines()} after={after.splitlines()}", flush=True)
+
+
 def run(image: str) -> None:
     local_docker_only()
     command("docker", "image", "inspect", image)
@@ -809,8 +852,11 @@ def run(image: str) -> None:
         )
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
         verify(binaries[3], "|".join(MEMORIES_CASES))
-        verify(binaries[4], "TestRoutedMediaUploads")
+        checkpoint_fixture(nodes, token)
+        verify(binaries[4], "TestRoutedMediaUploads|TestRoutedMediaJobs")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
+        release_completed_genesis(nodes, token)
+        checkpoint_fixture(nodes, token)
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
         owned(name, token)
@@ -822,7 +868,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
-            verify(binaries[4], "TestMediaUploadsWithUnrelatedPausedPrimary")
+            verify(binaries[4], "TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
@@ -831,6 +877,8 @@ def run(image: str) -> None:
         finally:
             owned(name, token)
             command("docker", "unpause", name)
+        release_completed_runtime_cohorts(nodes, token)
+        checkpoint_fixture(nodes, token)
         # These processes publish genuine Memories events. Run them after the
         # projection consumer's isolated message cohort so events from distinct
         # test databases cannot be mistaken for that cohort's single delivery.
