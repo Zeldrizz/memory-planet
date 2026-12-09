@@ -24,6 +24,7 @@ from check import (
     start_redis,
 )
 from pki import certificates, private_write
+from object_store import start_object_store
 from redis_cluster import local_docker_only
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -278,6 +279,15 @@ CREATE DATABASE mp_media_workflows OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_workflows FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_workflows TO mp_media_runtime,mp_media_migration;
 \connect mp_media_workflows
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
+CREATE DATABASE mp_media_inventory OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_inventory FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_inventory TO mp_media_runtime,mp_media_migration;
+\connect mp_media_inventory
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
@@ -1000,6 +1010,23 @@ def run(image: str) -> None:
         release_completed_discovery(nodes, token)
         checkpoint_fixture(nodes, token)
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
+        verify(binaries[4], "TestRoutedMediaObjectInventory")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[4], "TestMediaObjectInventoryWithUnavailablePrimary")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        with ExitStack() as object_stack:
+            env["MP_TEST_OBJECT_STORE"] = str(start_object_store(object_stack, state / "objects"))
+            try:
+                verify(binaries[4], "TestRoutedMediaInventoryWithObjectStore")
+            finally:
+                env.pop("MP_TEST_OBJECT_STORE", None)
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_media_inventory;")
         # Policy genesis/projection has its own nonempty cohort. Finish its
         # physical-failure phase before releasing this database: retaining all
         # completed schemas would exceed the fixed PostgreSQL tmpfs budget.

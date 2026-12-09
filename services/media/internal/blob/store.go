@@ -47,6 +47,7 @@ type Store interface {
 	Objects(context.Context, string) (ObjectPage, error)
 	MultipartPage(context.Context, string) (MultipartPage, error)
 	Multiparts(context.Context, string) ([]Multipart, error)
+	ExactMultiparts(context.Context, string) ([]Multipart, error)
 	CreateMultipart(context.Context, string, string) (string, error)
 	PresignPart(context.Context, string, string, Part) (SignedPart, error)
 	ListParts(context.Context, string, string) ([]Part, error)

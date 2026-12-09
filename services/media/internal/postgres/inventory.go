@@ -113,27 +113,17 @@ func inventoryChanged(rows int64, err error) error {
 	return nil
 }
 
+// The single-database store uses its local key index. Routed callers must
+// provide an owner through the canonical hint or a typed database lead.
 func (s *Store) RetiredKey(ctx context.Context, key string) (*storage.DeleteClaim, error) {
-	var id, owner string
-	err := s.Pool.QueryRow(ctx, `SELECT id::text,owner_id::text FROM app.blob_objects WHERE object_key=$1
-        AND state IN ('RETIRED','DELETE_CLAIMED','DELETED') AND recovery_epoch=$2`, key, s.Epoch).Scan(&id, &owner)
+	var owner string
+	err := s.Pool.QueryRow(ctx, `SELECT owner_id::text FROM app.blob_objects WHERE object_key=$1
+        AND state IN ('RETIRED','DELETE_CLAIMED','DELETED') AND recovery_epoch=$2`, key, s.Epoch).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, Translate(err)
 	}
-	claim, err := s.ClaimBlobDelete(ctx, owner, id)
-	// Pins or admitted writes retain the object until a later pass. A failed
-	// dependency never grants deletion; only an exact persisted claim does.
-	if fault.Code(err) == "state_conflict" {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if claim.Key != key {
-		return nil, fault.New("state_conflict")
-	}
-	return &claim, nil
+	return s.retiredKeyFor(ctx, owner, key)
 }
