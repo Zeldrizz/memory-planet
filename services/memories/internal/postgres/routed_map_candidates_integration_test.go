@@ -384,8 +384,11 @@ func TestRoutedMapIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		started := time.Now()
-		items, err := f.reads.MapCandidates(ctx, f.fresh(), []string{f.b}, filter, memory.Bounds{West: -180, South: -90, East: 180, North: 90}, 25, keys, &proof)
+		call, roots := countMapRoots(ctx)
+		items, err := f.reads.MapCandidates(call, f.fresh(), []string{f.b}, filter, memory.Bounds{West: -180, South: -90, East: 180, North: 90}, 25, keys, &proof)
+		t.Log("dense map owner SQL roots", roots.Load(), "elapsed", time.Since(started))
 		if err != nil || mapPointCount(items) != 555 {
+			logMapReadFailure(t, started, err)
 			t.Fatal("coarsening clipped complete hinted points", mapPointCount(items), err)
 		}
 		raw, _ := json.Marshal(items)

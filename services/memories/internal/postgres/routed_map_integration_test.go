@@ -256,8 +256,11 @@ func TestRoutedMapReads(t *testing.T) {
 			t.Fatal(err)
 		}
 		started := time.Now()
-		items, err := f.reads.MapMemories(ctx, f.fresh(), owners, filter, memory.Bounds{West: -180, South: -90, East: 180, North: 90}, 25, keys)
+		call, roots := countMapRoots(ctx)
+		items, err := f.reads.MapMemories(call, f.fresh(), owners, filter, memory.Bounds{West: -180, South: -90, East: 180, North: 90}, 25, keys)
+		t.Log("dense map owner SQL roots", roots.Load(), "elapsed", time.Since(started))
 		if err != nil {
+			logMapReadFailure(t, started, err)
 			t.Fatal(err)
 		}
 		count := 0
