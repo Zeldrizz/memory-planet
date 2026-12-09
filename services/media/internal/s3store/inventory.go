@@ -9,11 +9,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"memoryplanet/media/internal/blob"
+	"memoryplanet/media/internal/storage"
 	"memoryplanet/platform/fault"
 )
 
 func (s *Store) Objects(ctx context.Context, cursor string) (blob.ObjectPage, error) {
-	in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(500)}
+	in := &s3.ListObjectsV2Input{Bucket: &s.bucket, MaxKeys: aws.Int32(storage.InventoryObjectLimit)}
 	if cursor != "" {
 		in.ContinuationToken = &cursor
 	}
@@ -36,7 +37,7 @@ func (s *Store) Objects(ctx context.Context, cursor string) (blob.ObjectPage, er
 }
 
 func (s *Store) MultipartPage(ctx context.Context, cursor string) (blob.MultipartPage, error) {
-	in := &s3.ListMultipartUploadsInput{Bucket: &s.bucket, MaxUploads: aws.Int32(200)}
+	in := &s3.ListMultipartUploadsInput{Bucket: &s.bucket, MaxUploads: aws.Int32(storage.InventoryMultipartLimit)}
 	if cursor != "" {
 		var markers [2]string
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
