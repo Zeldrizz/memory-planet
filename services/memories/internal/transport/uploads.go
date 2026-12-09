@@ -24,6 +24,8 @@ type UploadCoordinator interface {
 	Once(context.Context, string) error
 	Result(context.Context, string, string) (wire.Preparation, error)
 }
+type UploadCoordinatorFactory func(string) (UploadCoordinator, error)
+
 type UploadReader interface {
 	Upload(context.Context, string, string) (wire.Public, error)
 }
@@ -122,7 +124,11 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 				return err
 			}
 			// Remote calls begin only after the invisible slot and workflow commit.
-			if err = s.UploadCoordinator.Once(r.Context(), result.ID); err != nil {
+			coordinator, err := s.UploadCoordinator(scope.Owner)
+			if err != nil {
+				return err
+			}
+			if err = coordinator.Once(r.Context(), result.ID); err != nil {
 				return err
 			}
 			scope, err = s.requestScope(w, r, principal.Actor, nil)
@@ -138,7 +144,7 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			preparation, err := s.UploadCoordinator.Result(r.Context(), result.ID, access.Fence.OwnerID)
+			preparation, err := coordinator.Result(r.Context(), result.ID, access.Fence.OwnerID)
 			if err != nil {
 				return err
 			}

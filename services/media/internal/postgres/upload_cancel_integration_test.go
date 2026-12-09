@@ -40,9 +40,13 @@ func TestCancellationAdmissionFencesTransferAndRetriesAfterLogicalClose(t *testi
 	if err != nil || repeated != action {
 		t.Fatal("cancellation lost after logical close", err)
 	}
-	restored, err := store.Cancellation(ctx, action.ID)
+	restored, err := store.Cancellation(ctx, status.ID, action.ID)
 	if err != nil || restored != action {
 		t.Fatal("durable proof differs", err)
+	}
+	foreign := owner(t, store)
+	if proof, err := store.Cancellation(ctx, foreign.ID, action.ID); fault.Code(err) != "resource_not_found" || proof.ID != "" {
+		t.Fatal("same-primary foreign owner received cancellation", proof, err)
 	}
 	// Admission alone cannot authorize S3 cleanup before logical closure.
 	var count int

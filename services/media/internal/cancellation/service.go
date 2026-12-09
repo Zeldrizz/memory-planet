@@ -11,7 +11,7 @@ import (
 )
 
 type Repository interface {
-	Cancellation(context.Context, string) (wire.Action, error)
+	Cancellation(context.Context, string, string) (wire.Action, error)
 }
 type Actions interface {
 	Apply(context.Context, wire.Action) (wire.ActionReceipt, error)
@@ -24,8 +24,8 @@ type Service struct {
 
 // No SQL transaction spans these calls. The same accepted action survives
 // request/session expiry; both services independently verify its exact fence.
-func (s Service) Once(ctx context.Context, id string) error {
-	action, err := s.Repository.Cancellation(ctx, id)
+func (s Service) Once(ctx context.Context, id, owner string) error {
+	action, err := s.Repository.Cancellation(ctx, owner, id)
 	if err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func (s Service) Once(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if receipt.Fence != action.Fence || receipt.Kind != action.Kind || receipt.ManifestID != "" ||
+	if receipt.ID != action.ID || !receipt.Valid() || receipt.Fence != action.Fence || receipt.Kind != action.Kind || receipt.ManifestID != "" ||
 		receipt.NextGeneration != 0 {
 		return fault.New("state_conflict")
 	}

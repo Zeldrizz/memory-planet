@@ -35,7 +35,7 @@ type transferPermission struct {
 	err   error
 }
 
-func (p transferPermission) Access(_ context.Context, token, id string, write bool) (uploads.Access, error) {
+func (p transferPermission) Access(_ context.Context, token, id, owner string, write bool) (uploads.Access, error) {
 	return p.proof, p.err
 }
 
@@ -72,7 +72,7 @@ func TestCollaboratorTransfersUseAuthoritativeOwnerStatus(t *testing.T) {
 				proof.Mutable = false
 			}
 			server := Server{ImportRoutes: noOwnedImport{}, Authority: transferAuthority{actor: actor, statuses: states}, TransferAccess: transferPermission{proof: proof, err: denied}}
-			request := httptest.NewRequest("POST", "/uploads/"+id, nil)
+			request := httptest.NewRequest("POST", "/uploads/"+id+"?owner_id="+owner, nil)
 			request.SetPathValue("id", id)
 			request.Header.Set("Authorization", "Bearer actor-token")
 			status, access, err := server.transferAuthorization(request, true)

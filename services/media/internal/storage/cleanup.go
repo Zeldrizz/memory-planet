@@ -84,10 +84,13 @@ func (c Cleaner) receipt(ctx context.Context, job jobs.Job) error {
 	if err != nil {
 		return err
 	}
+	if receipt.ID != job.AggregateID {
+		return fault.New("state_conflict")
+	}
 	return c.Memories.Call(
 		ctx,
 		"PUT",
-		"/internal/v1/attachment-actions/"+receipt.ID+"/receipt",
+		"/internal/v1/attachment-actions/"+receipt.ID+"/receipt?owner_id="+job.OwnerID,
 		"",
 		receipt,
 		nil,

@@ -41,6 +41,9 @@ func (w Worker) Run(ctx context.Context, job jobs.Job) error {
 	if err != nil || work == nil {
 		return err
 	}
+	if work.Admission.Fence.OwnerID != job.OwnerID || work.Admission.ID != job.AggregateID {
+		return fault.New("state_conflict")
+	}
 	if work.State == "PENDING" {
 		valid, err := VerifyCopies(ctx, w.Blobs, work.Copies)
 		if err != nil {
@@ -57,7 +60,7 @@ func (w Worker) Run(ctx context.Context, job jobs.Job) error {
 	if err = w.Memories.Call(
 		ctx,
 		"PUT",
-		"/internal/v1/economy-applications/"+job.AggregateID,
+		"/internal/v1/economy-applications/"+job.AggregateID+"?owner_id="+job.OwnerID,
 		"",
 		nil,
 		&approval,

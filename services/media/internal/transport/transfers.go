@@ -38,15 +38,24 @@ type ImportRoutes interface {
 	ImportWorkflow(context.Context, string, string) (*archive.Workflow, error)
 }
 type TransferAccess interface {
-	Access(context.Context, string, string, bool) (wire.Access, error)
+	Access(context.Context, string, string, string, bool) (wire.Access, error)
 }
 type MemoryAccess struct{ RPC servicehttp.RPC }
 
-func (m MemoryAccess) Access(ctx context.Context, token, id string, write bool) (wire.Access, error) {
+func (m MemoryAccess) Access(ctx context.Context, token, id, owner string, write bool) (wire.Access, error) {
+	if !upload.ValidID(id) || !upload.ValidID(owner) {
+		return wire.Access{}, fault.New("invalid_request")
+	}
 	var out wire.Access
-	err := m.RPC.Call(ctx, "POST", "/internal/v1/uploads/"+id+"/access", "Bearer "+token,
+	err := m.RPC.Call(ctx, "POST", "/internal/v1/uploads/"+id+"/access?owner_id="+owner, "Bearer "+token,
 		map[string]bool{"write": write}, &out)
-	return out, err
+	if err != nil {
+		return wire.Access{}, err
+	}
+	if out.Fence.OwnerID != owner || out.Fence.UploadID != id {
+		return wire.Access{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }
 
 func (s Server) transferAuthorization(
@@ -67,6 +76,10 @@ func (s Server) transferAuthorization(
 	if !upload.ValidID(id) {
 		return status, proof, fault.New("invalid_request")
 	}
+	ownerID, err := requestOwner(r, claims.Subject)
+	if err != nil {
+		return status, proof, err
+	}
 	status, err = s.Authority.Status(r.Context(), claims.Subject)
 	if err != nil {
 		return status, proof, err
@@ -74,7 +87,7 @@ func (s Server) transferAuthorization(
 	if !upload.Active(status, claims.Subject) {
 		return status, proof, fault.New("authentication_required")
 	}
-	if s.ImportRoutes != nil {
+	if s.ImportRoutes != nil && ownerID == claims.Subject {
 		workflow, err := s.ImportRoutes.ImportWorkflow(r.Context(), claims.Subject, id)
 		// A co-owned memory upload is not in this actor's import namespace.
 		// Only Memories may authorize it; an import lookup miss grants nothing.
@@ -90,11 +103,11 @@ func (s Server) transferAuthorization(
 	if err != nil {
 		return status, proof, err
 	}
-	proof, err = s.TransferAccess.Access(r.Context(), child, id, write)
+	proof, err = s.TransferAccess.Access(r.Context(), child, id, ownerID, write)
 	if err != nil {
 		return status, proof, err
 	}
-	if proof.Fence.UploadID != id || (write && !proof.Mutable) {
+	if proof.Fence.UploadID != id || proof.Fence.OwnerID != ownerID || (write && !proof.Mutable) {
 		return status, proof, fault.New("operation_not_allowed")
 	}
 	// Memories has authorized the authenticated actor for this exact upload.

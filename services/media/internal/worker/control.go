@@ -67,7 +67,9 @@ func Control(
 	handlers["ACCOUNT_CLEANUP"] = accountCleaner.Run
 	cancellations := cancellation.Service{Repository: store, Memories: memories, Actions: attachment.Service{
 		Authority: attachment.HTTPAuthority{RPC: memories}, Repository: store, Epoch: cfg.Epoch}}
-	handlers["UPLOAD_CANCEL"] = func(ctx context.Context, job jobs.Job) error { return cancellations.Once(ctx, job.AggregateID) }
+	handlers["UPLOAD_CANCEL"] = func(ctx context.Context, job jobs.Job) error {
+		return cancellations.Once(ctx, job.AggregateID, job.OwnerID)
+	}
 	handlers["ASSET_RESULT"] = results.Send
 	handlers["QUOTA_RECEIPT"] = func(ctx context.Context, job jobs.Job) error {
 		reference, receipt, err := store.QuotaDelivery(ctx, job.AggregateID)

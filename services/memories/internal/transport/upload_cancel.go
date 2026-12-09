@@ -7,12 +7,11 @@ import (
 	wire "memoryplanet/contracts/attachments"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
-	"memoryplanet/platform/securetoken"
 	"memoryplanet/platform/servicehttp"
 )
 
 type CancelledUploads interface {
-	CloseCancelledUpload(context.Context, wire.Action, securetoken.Keyring) (wire.Action, error)
+	CloseCancelledUpload(context.Context, wire.Action) (wire.Action, error)
 }
 
 func (s *Server) cancellationRoutes(mux *http.ServeMux) {
@@ -27,13 +26,13 @@ func (s *Server) cancellationRoutes(mux *http.ServeMux) {
 			if err = decode(w, r, &action); err != nil {
 				return err
 			}
-			if action.ID != id {
+			if action.ID != id || !action.Valid() {
 				return fault.New("invalid_request")
 			}
 			if err = s.MediaRPC.Call(
 				r.Context(),
 				"GET",
-				"/internal/v1/upload-cancellations/"+id,
+				"/internal/v1/upload-cancellations/"+id+"?owner_id="+action.Fence.OwnerID,
 				"",
 				nil,
 				&proof,
@@ -43,7 +42,7 @@ func (s *Server) cancellationRoutes(mux *http.ServeMux) {
 			if action != proof {
 				return fault.New("state_conflict")
 			}
-			out, err := s.CancelledUploads.CloseCancelledUpload(r.Context(), action, s.Keys.Journal)
+			out, err := s.CancelledUploads.CloseCancelledUpload(r.Context(), action)
 			if err != nil {
 				return err
 			}

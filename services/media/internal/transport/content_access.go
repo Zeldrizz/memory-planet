@@ -15,17 +15,26 @@ type Contents interface {
 	Content(context.Context, wire.Permission) (processing.Content, error)
 }
 type ContentAccess interface {
-	AuthorizeContent(context.Context, string, string, string) (wire.Permission, error)
+	AuthorizeContent(context.Context, string, string, string, string) (wire.Permission, error)
 }
 
 func (m MemoryAccess) AuthorizeContent(
 	ctx context.Context,
-	token, asset, variant string,
+	token, owner, asset, variant string,
 ) (wire.Permission, error) {
+	if !upload.ValidID(owner) || !upload.ValidID(asset) || variant != "" && !upload.ValidID(variant) {
+		return wire.Permission{}, fault.New("invalid_request")
+	}
 	var out wire.Permission
-	err := m.RPC.Call(ctx, "POST", "/internal/v1/access/media:authorize", "Bearer "+token,
+	err := m.RPC.Call(ctx, "POST", "/internal/v1/access/media:authorize?owner_id="+owner, "Bearer "+token,
 		map[string]string{"asset_id": asset, "variant_id": variant}, &out)
-	return out, err
+	if err != nil {
+		return wire.Permission{}, err
+	}
+	if out.Fence.OwnerID != owner || out.Fence.AssetID != asset {
+		return wire.Permission{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }
 func (s Server) authorizeContent(ctx context.Context, r *http.Request) (processing.Content, error) {
 	var out processing.Content
@@ -41,15 +50,19 @@ func (s Server) authorizeContent(ctx context.Context, r *http.Request) (processi
 	if !upload.ValidID(asset) || variant != "" && !upload.ValidID(variant) {
 		return out, fault.New("invalid_request")
 	}
+	ownerID, err := requestOwner(r, claims.Subject)
+	if err != nil {
+		return out, err
+	}
 	child, err := s.Authority.Exchange(ctx, token, "memories", "memory:media-access")
 	if err != nil {
 		return out, err
 	}
-	proof, err := s.ContentAccess.AuthorizeContent(ctx, child, asset, variant)
+	proof, err := s.ContentAccess.AuthorizeContent(ctx, child, ownerID, asset, variant)
 	if err != nil {
 		return out, err
 	}
-	if proof.Fence.AssetID != asset || proof.Owner != (proof.Fence.OwnerID == claims.Subject) ||
+	if proof.Fence.AssetID != asset || proof.Fence.OwnerID != ownerID || proof.Owner != (proof.Fence.OwnerID == claims.Subject) ||
 		(variant == "" && (!proof.Owner || proof.Variant != nil)) ||
 		(variant != "" && (proof.Variant == nil || proof.Variant.ID != variant)) {
 		return out, fault.New("dependency_unavailable")

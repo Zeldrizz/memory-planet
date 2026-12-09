@@ -14,11 +14,11 @@ import (
 )
 
 type CancellationRepository interface {
-	Cancellation(context.Context, string) (wire.Action, error)
+	Cancellation(context.Context, string, string) (wire.Action, error)
 	BeginCancellation(context.Context, identity.AccountStatus, uploads.Access, string) (wire.Action, error)
 }
 type CancellationCoordinator interface {
-	Once(context.Context, string) error
+	Once(context.Context, string, string) error
 }
 
 func (s Server) cancellationRoutes(mux *http.ServeMux) {
@@ -29,9 +29,16 @@ func (s Server) cancellationRoutes(mux *http.ServeMux) {
 			if !upload.ValidID(id) {
 				return fault.New("invalid_request")
 			}
-			out, err := s.Cancellations.Cancellation(r.Context(), id)
+			owner, err := requestOwner(r, "")
 			if err != nil {
 				return err
+			}
+			out, err := s.Cancellations.Cancellation(r.Context(), owner, id)
+			if err != nil {
+				return err
+			}
+			if out.ID != id || out.Fence.OwnerID != owner || !out.Valid() {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, out)
 		}), "memories"),
@@ -55,7 +62,7 @@ func (s Server) cancellationRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			if err = s.CancelCoordinator.Once(r.Context(), action.ID); err != nil {
+			if err = s.CancelCoordinator.Once(r.Context(), action.ID, action.Fence.OwnerID); err != nil {
 				return err
 			}
 			proof.Mutable = false

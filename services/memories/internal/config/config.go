@@ -11,6 +11,7 @@ import (
 	wire "memoryplanet/contracts/uploads"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/securetoken"
+	"memoryplanet/platform/shards"
 )
 
 type Keys struct {
@@ -18,6 +19,8 @@ type Keys struct {
 	Journal securetoken.Keyring `json:"journal"`
 }
 type Config struct {
+	ShardCatalogFile                                               string
+	ShardOptions                                                   shards.Options
 	ArchivesURL                                                    string
 	DiscoveryURL                                                   string
 	MaxFileBytes                                                   int64
@@ -28,12 +31,14 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		ArchivesURL:  os.Getenv("MP_ARCHIVES_URL"),
-		DiscoveryURL: os.Getenv("MP_DISCOVERY_URL"),
-		MediaURL:     os.Getenv("MP_MEDIA_URL"),
-		Listen:       os.Getenv("MP_LISTEN"),
-		DSN:          os.Getenv("MP_DATABASE_URL"),
-		Epoch:        os.Getenv("MP_RECOVERY_EPOCH"),
+		ShardCatalogFile: os.Getenv("MP_SHARD_CATALOG_FILE"),
+		ShardOptions:     shards.DefaultOptions(),
+		ArchivesURL:      os.Getenv("MP_ARCHIVES_URL"),
+		DiscoveryURL:     os.Getenv("MP_DISCOVERY_URL"),
+		MediaURL:         os.Getenv("MP_MEDIA_URL"),
+		Listen:           os.Getenv("MP_LISTEN"),
+		DSN:              os.Getenv("MP_DATABASE_URL"),
+		Epoch:            os.Getenv("MP_RECOVERY_EPOCH"),
 		IdentityURL: os.Getenv(
 			"MP_IDENTITY_URL",
 		),
@@ -54,8 +59,15 @@ func Load() (Config, error) {
 		cfg.MaxFileBytes = size
 	}
 	epoch, err := uuid.Parse(cfg.Epoch)
-	if err != nil || epoch == uuid.Nil || epoch.String() != cfg.Epoch || cfg.Listen == "" || cfg.DSN == "" {
+	if err != nil || epoch == uuid.Nil || epoch.String() != cfg.Epoch || cfg.Listen == "" || cfg.ShardCatalogFile == "" || cfg.DSN != "" {
 		return cfg, errors.New("memories configuration incomplete")
+	}
+	if raw := os.Getenv("MP_DATABASE_MAX_CONNS_PER_SHARD"); raw != "" {
+		count, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || count < 1 || count > 200 {
+			return cfg, errors.New("invalid Memories shard connection limit")
+		}
+		cfg.ShardOptions.MaxConnsPerShard = int32(count)
 	}
 	for _, endpoint := range []string{cfg.IdentityURL, cfg.JournalURL, cfg.MediaURL, cfg.DiscoveryURL, cfg.ArchivesURL} {
 		if _, err := identitytls.ParseEndpoint(endpoint); err != nil {

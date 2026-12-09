@@ -1,7 +1,11 @@
 package postgres
 
 import (
+	"context"
+	"log/slog"
 	"slices"
+
+	"golang.org/x/sync/errgroup"
 
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/platform/fault"
@@ -91,4 +95,13 @@ func (r *RequestRepository) actor(actor string) error {
 	}
 	_, err := requestOwners(r.snapshot, []string{actor})
 	return err
+}
+
+// Run resumes durable user and relationship commands. Each loop owns its leases
+// and opens no SQL transaction across an Identity RPC or participant operation.
+func (r *RoutedRepository) Run(ctx context.Context, logger *slog.Logger) error {
+	group, work := errgroup.WithContext(ctx)
+	group.Go(func() error { return r.commands.Run(work, logger) })
+	group.Go(func() error { return r.relations.Run(work, logger) })
+	return group.Wait()
 }

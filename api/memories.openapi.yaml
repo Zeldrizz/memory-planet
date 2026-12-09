@@ -4417,6 +4417,7 @@ paths:
       summary: Проверить право на точную загрузку
       security:
       - Workload: []
+        Delegation: []
       x-caller: media
       x-idempotency: safe-read
       responses:
@@ -4484,7 +4485,15 @@ paths:
       - name: id
         in: path
         required: true
-        schema: &id001
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
           type: string
           format: uuid
   /internal/v1/projection-owners/{id}/delta:
@@ -4562,7 +4571,9 @@ paths:
       - name: id
         in: path
         required: true
-        schema: *id001
+        schema:
+          type: string
+          format: uuid
   /internal/v1/access/media:authorize:
     post:
       operationId: authorizeContent
@@ -4573,6 +4584,7 @@ paths:
       description: Текущие права на точное вложение и его вариант проверяются до обработки Range или If-None-Match.
       security:
       - Workload: []
+        Delegation: []
       x-caller: media
       requestBody:
         required: true
@@ -4581,22 +4593,16 @@ paths:
             schema:
               type: object
               properties:
-                actor_id:
-                  type: string
-                  format: uuid
-                owner_id:
-                  type: string
-                  format: uuid
                 asset_id:
                   type: string
                   format: uuid
                 variant_id:
                   type: string
-                  format: uuid
-                  description: Если поле не задано, запрашивается оригинал, доступный только владельцу.
+                  description: Пустая строка или отсутствие поля означает оригинал.
+                  oneOf:
+                  - format: uuid
+                  - const: ''
               required:
-              - actor_id
-              - owner_id
               - asset_id
               additionalProperties: false
       responses:
@@ -4638,6 +4644,15 @@ paths:
         '504':
           $ref: '#/components/responses/Problem'
       summary: Проверить право чтения вложения
+      parameters:
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
   /internal/v1/upload-sagas/{id}:
     get:
       operationId: proveUploadPreparation
@@ -4683,6 +4698,236 @@ paths:
           $ref: '#/components/responses/Problem'
         '504':
           $ref: '#/components/responses/Problem'
+  /internal/v1/attachment-actions/{id}:
+    get:
+      operationId: readAttachmentAction
+      summary: Получить точную команду обработки вложения
+      security:
+      - Workload: []
+      x-caller: media
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '200':
+          description: Запись проверена; результат относится к указанным ID и владельцу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentAction'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+  /internal/v1/attachment-actions/{id}/receipt:
+    put:
+      operationId: acknowledgeAttachmentAction
+      summary: Подтвердить хеш и результат команды вложения
+      security:
+      - Workload: []
+      x-caller: media
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: same-id-and-immutable-binding
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '204':
+          description: Та же квитанция подтверждена; противоречащий результат отклоняется.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionReceipt'
+  /internal/v1/economy-commands/{id}:
+    get:
+      operationId: readEconomyAdmission
+      summary: Получить принятую команду хранения оригинала
+      security:
+      - Workload: []
+      x-caller: media
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '200':
+          description: Запись проверена; результат относится к указанным ID и владельцу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EconomyAdmission'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+  /internal/v1/economy-applications/{id}:
+    put:
+      operationId: approveEconomyApplication
+      summary: Проверить актуальную возможность удаления оригинала
+      security:
+      - Workload: []
+      x-caller: media
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: same-id-and-immutable-binding
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '200':
+          description: Запись проверена; результат относится к указанным ID и владельцу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EconomyApproval'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+  /internal/v1/upload-cancellations/{id}:
+    put:
+      operationId: closeCancelledUpload
+      summary: Закрыть отменённую загрузку и сохранить команду очистки
+      security:
+      - Workload: []
+      x-caller: media
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: same-id-and-immutable-binding
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '200':
+          description: Запись проверена; результат относится к указанным ID и владельцу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentAction'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachmentAction'
 components:
   securitySchemes:
     Workload:
@@ -6129,6 +6374,128 @@ components:
       required:
       - local
       - precision
+      additionalProperties: false
+    AttachmentAction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        fence:
+          $ref: '#/components/schemas/AttachmentFence'
+        kind:
+          type: string
+          enum:
+          - CANCEL_UPLOAD
+          - DETACH
+          - REPROCESS
+        manifest_id:
+          type: string
+          format: uuid
+        next_generation:
+          type: integer
+          minimum: 2
+        reason:
+          type: string
+          enum:
+          - EXPIRED
+          - REJECTED
+      required:
+      - id
+      - fence
+      - kind
+      additionalProperties: false
+    ActionReceipt:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        action_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        state:
+          type: string
+          enum:
+          - ACCEPTED
+          - COMPLETE
+          - OBSOLETE
+      required:
+      - id
+      - action_hash
+      - state
+      additionalProperties: false
+    EconomyAdmission:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        fence:
+          $ref: '#/components/schemas/AttachmentFence'
+        manifest_id:
+          type: string
+          format: uuid
+        variant_id:
+          oneOf:
+          - type: string
+            format: uuid
+          - const: ''
+        version:
+          type: integer
+          minimum: 1
+        cancel:
+          type: boolean
+      required:
+      - id
+      - fence
+      - manifest_id
+      - variant_id
+      - version
+      - cancel
+      additionalProperties: false
+    EconomyReceipt:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        admission_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        error_code:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{0,63}$
+      required:
+      - id
+      - admission_hash
+      additionalProperties: false
+    EconomyApplication:
+      type: object
+      properties:
+        admission:
+          $ref: '#/components/schemas/EconomyAdmission'
+        state:
+          const: APPLYING
+      required:
+      - admission
+      - state
+      additionalProperties: false
+    EconomyApproval:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        admission_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        accepted:
+          type: boolean
+      required:
+      - id
+      - admission_hash
+      - accepted
       additionalProperties: false
   responses:
     Problem:

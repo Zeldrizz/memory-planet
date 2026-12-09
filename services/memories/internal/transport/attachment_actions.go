@@ -1,18 +1,17 @@
 package transport
 
 import (
-	"context"
 	"net/http"
 
 	wire "memoryplanet/contracts/attachments"
+	"memoryplanet/memories/internal/attachment"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
 )
 
 type AttachmentActions interface {
-	AttachmentAction(context.Context, string) (wire.Action, error)
-	AcknowledgeAttachmentAction(context.Context, wire.ActionReceipt) error
+	ForOwner(string) (attachment.Actions, error)
 }
 
 func (s *Server) attachmentActionRoutes(mux *http.ServeMux) {
@@ -23,9 +22,20 @@ func (s *Server) attachmentActionRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			action, err := s.Actions.AttachmentAction(r.Context(), id)
+			owner, err := requestOwner(r, "")
 			if err != nil {
 				return err
+			}
+			repository, err := s.Actions.ForOwner(owner)
+			if err != nil {
+				return err
+			}
+			action, err := repository.AttachmentAction(r.Context(), id)
+			if err != nil {
+				return err
+			}
+			if action.ID != id || action.Fence.OwnerID != owner || !action.Valid() {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, action)
 		}), "media"),
@@ -40,7 +50,15 @@ func (s *Server) attachmentActionRoutes(mux *http.ServeMux) {
 			if receipt.ID != r.PathValue("id") {
 				return fault.New("invalid_request")
 			}
-			if err := s.Actions.AcknowledgeAttachmentAction(r.Context(), receipt); err != nil {
+			owner, err := requestOwner(r, "")
+			if err != nil {
+				return err
+			}
+			repository, err := s.Actions.ForOwner(owner)
+			if err != nil {
+				return err
+			}
+			if err := repository.AcknowledgeAttachmentAction(r.Context(), receipt); err != nil {
 				return err
 			}
 			w.WriteHeader(204)

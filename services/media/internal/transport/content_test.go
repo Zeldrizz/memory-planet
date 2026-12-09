@@ -52,6 +52,7 @@ func (m *memoryPermission) AuthorizeContent(
 	string,
 	string,
 	string,
+	string,
 ) (wire.Permission, error) {
 	m.calls++
 	return m.proof, m.err
