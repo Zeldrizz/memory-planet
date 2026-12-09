@@ -42,8 +42,11 @@ func policyCommand(expected, limit int64, reset bool) wire.Admission {
 }
 
 func policyFixture(t *testing.T) *quotaPolicyFixture {
+	return policyFixtureDatabase(t, "mp_media_policy")
+}
+func policyFixtureDatabase(t *testing.T, database string) *quotaPolicyFixture {
 	t.Helper()
-	sql := testkit.SQLShards(t, "mp_media_policy")
+	sql := testkit.SQLShards(t, database)
 	catalog, router := mediaRouterWithLimit(t, sql, 4)
 	repository, err := postgres.NewRoutedRepository(router)
 	if err != nil {
