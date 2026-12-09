@@ -206,7 +206,7 @@ func (r *RoutedCommands) OrderMedia(ctx context.Context, snapshot access.Snapsho
 }
 
 func validPublicOwnerCommand(c memory.Command) bool {
-	return canonicalID(c.Actor) && len(c.Hash) == 32 && len(c.Key) >= 1 && len(c.Key) <= 128 &&
+	return canonicalID(c.Actor) && (len(c.PublicRequest) == 0 || c.ValidPublicRequest()) && len(c.Hash) == 32 && len(c.Key) >= 1 && len(c.Key) <= 128 &&
 		!strings.ContainsAny(c.Key, "\r\n") && len(c.Scope) <= 1024 && len(c.LockUsers) == 0 && len(c.LockParticipants) == 0
 }
 

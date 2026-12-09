@@ -1,13 +1,16 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
 	wire "memoryplanet/contracts/uploads"
+	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/library"
 	"memoryplanet/memories/internal/memory"
+	"memoryplanet/platform/fault"
 )
 
 func TestDurableUploadRetainsCanonicalInputAndPolicy(t *testing.T) {
@@ -63,5 +66,17 @@ func TestAdmittedUploadOutcomeKeepsPendingAcrossSerialization(t *testing.T) {
 	replay, err := restored.response(true)
 	if err != nil || !replay.Pending || !replay.Replayed || replay.Status != 201 || replay.ID != outcome.Result.ID {
 		t.Fatal("stored upload admission became a completed browser upload", replay, err)
+	}
+}
+
+func TestUploadReplayCannotRedirectItsMethodResourceBeforeLookup(t *testing.T) {
+	id := uuid.NewString()
+	other := uuid.NewString()
+	repository := &RoutedCommands{}
+	_, err := repository.StartUpload(context.Background(), access.Snapshot{}, id,
+		memory.Command{Scope: "POST /api/v1/memories/" + id + "/uploads", PublicRequest: []byte("untrusted")},
+		other, wire.Input{}, 0)
+	if fault.Code(err) != "invalid_request" {
+		t.Fatal("method resource reached replay lookup", err)
 	}
 }

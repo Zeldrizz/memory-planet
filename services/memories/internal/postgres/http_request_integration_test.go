@@ -46,7 +46,7 @@ func (a requestHTTPAuthority) LookupHandle(context.Context, string) (identity.Pr
 	return identity.ProfileCard{}, fault.New("resource_not_found")
 }
 
-func routedRequestHTTP(t *testing.T, router *shards.Router, directory access.Directory) *httptest.Server {
+func routedRequestHTTP(t *testing.T, router *shards.Router, directory access.Directory, configure ...func(*transport.Server)) *httptest.Server {
 	t.Helper()
 	reads, err := postgres.NewRoutedReads(router)
 	if err != nil {
@@ -75,6 +75,9 @@ func routedRequestHTTP(t *testing.T, router *shards.Router, directory access.Dir
 			}
 			return fn(repo)
 		}},
+	}
+	for _, apply := range configure {
+		apply(&server)
 	}
 	tlsConfig, err := identitytls.Server(indexTLSFiles("memories"))
 	if err != nil {

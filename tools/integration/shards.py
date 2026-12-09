@@ -43,6 +43,7 @@ MEMORIES_CASES = (
     "TestRoutedAttachments",
     "TestRoutedUploads",
     "TestRoutedMaterialCommands",
+    "TestRoutedPublicReplays",
     "TestRoutedEconomy",
     "TestRoutedAttachmentActions",
     "TestRoutedArchives",
@@ -54,6 +55,7 @@ MEMORIES_CASES = (
 )
 
 MEMORIES_PAUSED_CASES = (
+    "TestPublicReplayWithUnrelatedPausedPrimary",
     "TestMemoryReadsWithUnrelatedPausedPrimary",
     "TestMemoryCommandsWithUnrelatedPausedPrimary",
     "TestLibraryCommandsWithUnrelatedPausedPrimary",
@@ -304,6 +306,16 @@ CREATE DATABASE mp_memories_http OWNER mp_memories_owner;
 REVOKE ALL ON DATABASE mp_memories_http FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_memories_http TO mp_memories_runtime,mp_memories_migration;
 \connect mp_memories_http
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
+CREATE DATABASE mp_memories_replays OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_replays FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_replays TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_replays
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;

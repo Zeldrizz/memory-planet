@@ -47,6 +47,7 @@ type MemoriesPort interface {
 }
 
 type MemoryCommandsPort interface {
+	ReplayPublicCommand(context.Context, memory.Command) (memory.Mutation, bool, error)
 	CreateMemory(ctx context.Context, c memory.Command, in memory.Input) (memory.Mutation, error)
 	PatchMemory(
 		ctx context.Context,
