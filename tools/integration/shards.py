@@ -236,6 +236,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
         secrets.token_urlsafe(32),
     )
     memories_runtime, memories_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    media_runtime, media_migration = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     bootstrap_database(
         name,
         {
@@ -252,6 +253,10 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
                 "memories": {
                     "runtime_password": memories_runtime,
                     "migration_password": memories_migration,
+                },
+                "media": {
+                    "runtime_password": media_runtime,
+                    "migration_password": media_migration,
                 },
             },
         },
@@ -668,6 +673,15 @@ CREATE EXTENSION postgis;
             state / f"node-{index}.memories.{kind}.dsn",
             f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_memories?{query}",
         )
+    for kind, user, secret in (
+        ("admin", "fixture_operator", password),
+        ("migration", "mp_media_migration", media_migration),
+        ("runtime", "mp_media_runtime", media_runtime),
+    ):
+        private_write(
+            state / f"node-{index}.media.{kind}.dsn",
+            f"postgresql://{user}:{secret}@127.0.0.1:{port}/mp_media?{query}",
+        )
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
@@ -685,6 +699,7 @@ def run(image: str) -> None:
             ("./services/discovery/internal/postgres", "discovery.test"),
             ("./services/identity/internal/postgres", "identity.test"),
             ("./services/memories/internal/postgres", "memories.test"),
+            ("./services/media/internal/postgres", "media.test"),
         ):
             output = state / filename
             command(
@@ -794,6 +809,7 @@ def run(image: str) -> None:
         )
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
         verify(binaries[3], "|".join(MEMORIES_CASES))
+        verify(binaries[4], "TestRoutedMediaUploads")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         verify(binaries[2], "TestIdentityRoutedWorkerRuntime|TestIdentityRoutedAPIProcess")
         name = nodes[0]["container"]
@@ -806,6 +822,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
+            verify(binaries[4], "TestMediaUploadsWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
