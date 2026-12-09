@@ -6,6 +6,7 @@ import (
 
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/shards"
 )
 
 // A bounded phase identifies the failed boundary without serializing command
@@ -27,7 +28,9 @@ func logOwnerCommandFailure(logger *slog.Logger, err error) {
 	event := logger.With("error_code", fault.Code(err))
 	var failure *ownerCommandFailure
 	if errors.As(err, &failure) {
-		event = event.With("phase", failure.phase, "lease_release_failed", failure.release != nil, diagnostics.Cause(failure.cause))
+		event = event.With("phase", failure.phase, "lease_release_failed", failure.release != nil,
+			"admission_busy", errors.Is(failure.cause, shards.ErrBusy),
+			"route_unavailable", errors.Is(failure.cause, shards.ErrRouteUnavailable), diagnostics.Cause(failure.cause))
 		if failure.release != nil {
 			event = event.With(slog.Group("lease_release", diagnostics.Cause(failure.release)))
 		}

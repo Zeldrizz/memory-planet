@@ -60,12 +60,35 @@ func (r *RoutedCommands) Once(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	attempt, stop := context.WithTimeout(ctx, 8*time.Second)
-	err = r.Execute(attempt, actor, id)
+	err = retryOwnerAdmission(attempt, func(call context.Context) error { return r.Execute(call, actor, id) })
 	stop()
 	if err != nil {
 		return true, &ownerCommandFailure{phase: "execute", cause: err, release: r.releaseOwnerLease(ctx, actor, id, token)}
 	}
 	return true, err
+}
+
+// A recovery attempt retains its durable command ID and receipts. Only an
+// admission rejection proves that the failing SQL root never started. Retry
+// that rejection within the existing execution deadline; never retry an
+// uncertain COMMIT, a SQL failure or another dependency error here.
+func retryOwnerAdmission(ctx context.Context, execute func(context.Context) error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return fault.Wrap("dependency_unavailable", err)
+		}
+		err := execute(ctx)
+		if !errors.Is(err, shards.ErrBusy) {
+			return err
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 func (r *RoutedCommands) releaseOwnerLease(ctx context.Context, actor, id, token string) error {
