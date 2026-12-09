@@ -29,15 +29,15 @@ func (s Service) Allocate(ctx context.Context, q wire.OutputRequest) (wire.Outpu
 
 func (s Service) Write(
 	ctx context.Context,
-	id, output string,
+	id, output, owner string,
 	generation, size int64,
 	input io.Reader,
 ) (wire.Output, error) {
-	proof, err := s.Authority.Proof(ctx, id)
+	proof, err := s.Authority.Proof(ctx, id, owner)
 	if err != nil {
 		return wire.Output{}, err
 	}
-	if proof.Generation != generation {
+	if proof.Generation != generation || proof.ID != id || proof.OwnerID != owner {
 		return wire.Output{}, fault.New("state_conflict")
 	}
 	status, err := s.admit(ctx, proof.Workflow, "source")
@@ -92,11 +92,11 @@ func (s Service) Download(
 	id, output, owner string,
 	generation int64,
 ) (processing.Content, error) {
-	proof, err := s.Authority.Proof(ctx, id)
+	proof, err := s.Authority.Proof(ctx, id, owner)
 	if err != nil {
 		return processing.Content{}, err
 	}
-	if proof.Generation != generation || proof.OwnerID != owner {
+	if proof.Generation != generation || proof.ID != id || proof.OwnerID != owner {
 		return processing.Content{}, fault.New("resource_not_found")
 	}
 	status, err := s.admit(ctx, proof.Workflow, "download")

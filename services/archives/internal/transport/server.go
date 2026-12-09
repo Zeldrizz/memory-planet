@@ -26,7 +26,7 @@ type Authority interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Proofs interface {
-	Proof(context.Context, string) (wire.Proof, error)
+	Proof(context.Context, string, string) (wire.Proof, error)
 }
 type Exports interface {
 	CreateExport(context.Context, workflow.Command) (workflow.Status, error)
@@ -57,9 +57,20 @@ func (s Server) Handler() http.Handler {
 	mux.Handle(
 		"GET /internal/v1/workflows/{id}",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
-			proof, err := s.Proofs.Proof(r.Context(), r.PathValue("id"))
+			owner, err := proofOwner(r)
 			if err != nil {
 				return err
+			}
+			id := r.PathValue("id")
+			if !workflow.ValidID(id) {
+				return fault.New("invalid_request")
+			}
+			proof, err := s.Proofs.Proof(r.Context(), owner, id)
+			if err != nil {
+				return err
+			}
+			if proof.ID != id || proof.OwnerID != owner {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, proof)
 		}), "memories", "media"),

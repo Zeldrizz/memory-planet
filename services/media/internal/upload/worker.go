@@ -24,7 +24,7 @@ type TransferRepository interface {
 	RejectUpload(context.Context, jobs.Job, string) error
 }
 type ArchiveAuthority interface {
-	Proof(context.Context, string) (wire.Proof, error)
+	Proof(context.Context, string, string) (wire.Proof, error)
 }
 type Worker struct {
 	Archives   ArchiveAuthority
@@ -46,7 +46,7 @@ func (w Worker) current(ctx context.Context, job jobs.Job) (processing.Upload, e
 		if item.Archive == nil || w.Archives == nil {
 			return item, fault.New("state_conflict")
 		}
-		proof, err := w.Archives.Proof(ctx, item.ImportID)
+		proof, err := w.Archives.Proof(ctx, item.ImportID, job.OwnerID)
 		if err != nil {
 			return item, err
 		}

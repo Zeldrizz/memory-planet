@@ -18,7 +18,7 @@ type Identity interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Authority interface {
-	Proof(context.Context, string) (wire.Proof, error)
+	Proof(context.Context, string, string) (wire.Proof, error)
 }
 type Repository interface {
 	CreateExportSnapshot(context.Context, wire.Workflow, identity.AccountStatus) (wire.Snapshot, error)
@@ -44,7 +44,7 @@ func (s Service) admit(ctx context.Context, w wire.Workflow, closing bool) (iden
 	if w.Kind != "EXPORT" || w.Generation < 1 || w.OwnerGeneration < 1 || w.RecoveryEpoch != s.Epoch {
 		return out, fault.New("invalid_request")
 	}
-	proof, err := s.Authority.Proof(ctx, w.ID)
+	proof, err := s.Authority.Proof(ctx, w.ID, w.OwnerID)
 	if err != nil {
 		return out, err
 	}
@@ -106,8 +106,20 @@ func (s Service) Close(ctx context.Context, w wire.Workflow) (wire.CloseReceipt,
 
 type HTTPAuthority struct{ RPC servicehttp.RPC }
 
-func (h HTTPAuthority) Proof(ctx context.Context, id string) (wire.Proof, error) {
+func (h HTTPAuthority) Proof(ctx context.Context, id, owner string) (wire.Proof, error) {
+	for _, value := range []string{id, owner} {
+		parsed, err := uuid.Parse(value)
+		if err != nil || parsed == uuid.Nil || parsed.String() != value {
+			return wire.Proof{}, fault.New("invalid_request")
+		}
+	}
 	var out wire.Proof
-	err := h.RPC.Call(ctx, "GET", "/internal/v1/workflows/"+id, "", nil, &out)
-	return out, err
+	err := h.RPC.Call(ctx, "GET", "/internal/v1/workflows/"+id+"?owner_id="+owner, "", nil, &out)
+	if err != nil {
+		return wire.Proof{}, err
+	}
+	if out.ID != id || out.OwnerID != owner {
+		return wire.Proof{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }

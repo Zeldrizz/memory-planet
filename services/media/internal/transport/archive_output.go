@@ -19,7 +19,7 @@ import (
 type ArchiveOutputs interface {
 	Download(context.Context, string, string, string, int64) (processing.Content, error)
 	Allocate(context.Context, wire.OutputRequest) (wire.Output, error)
-	Write(context.Context, string, string, int64, int64, io.Reader) (wire.Output, error)
+	Write(context.Context, string, string, string, int64, int64, io.Reader) (wire.Output, error)
 }
 
 func (s Server) archiveOutputRoutes(mux *http.ServeMux) {
@@ -54,6 +54,11 @@ func (s Server) archiveOutput(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(correlation.With(r.Context(), r.Header.Get("X-Request-ID")))
 	w.Header().Set("X-Request-ID", correlation.From(r.Context()))
 	w.Header().Set("Cache-Control", "no-store")
+	owner, err := requestOwner(r, "")
+	if err != nil {
+		s.problem(w, err)
+		return
+	}
 	generation, err := strconv.ParseInt(r.URL.Query().Get("generation"), 10, 64)
 	if err != nil || generation < 1 || r.ContentLength < 1 || r.ContentLength > 32<<30 {
 		s.problem(w, fault.New("invalid_request"))
@@ -76,6 +81,7 @@ func (s Server) archiveOutput(w http.ResponseWriter, r *http.Request) {
 		ctx,
 		r.PathValue("id"),
 		r.PathValue("output_id"),
+		owner,
 		generation,
 		r.ContentLength,
 		http.MaxBytesReader(w, r.Body, 32<<30),

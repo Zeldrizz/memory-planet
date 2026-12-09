@@ -38,7 +38,7 @@ func (s ImportService) admit(
 	if w.Kind != "IMPORT" {
 		return status, fault.New("invalid_request")
 	}
-	proof, err := s.Storage.Authority.Proof(ctx, w.ID)
+	proof, err := s.Storage.Authority.Proof(ctx, w.ID, w.OwnerID)
 	if err != nil {
 		return status, err
 	}
