@@ -405,6 +405,78 @@ func TestRoutedMemoryCommands(t *testing.T) {
 			t.Fatal("lease cleanup repeated a business effect", count, err)
 		}
 	})
+	t.Run("lost_lease_commit_acknowledgement_preserves_worker_fences", func(t *testing.T) {
+		for _, scenario := range []string{"release-own-token", "replacement-worker", "already-completed"} {
+			t.Run(scenario, func(t *testing.T) {
+				c := ownerMutation(f.b, "POST /api/v1/memories")
+				input := createInput("Committed lease acknowledgement is lost " + scenario)
+				rejectOwnerAck(t, f.admins[1], true)
+				if _, err := commands.CreateMemory(ctx, actorSnapshot(f, f.b), f.b, c, input); fault.Code(err) != "dependency_unavailable" {
+					t.Fatal(err)
+				}
+				id := ownerWorkflowID(t, f.admins[1], c)
+				rejectOwnerAck(t, f.admins[1], false)
+				proxy := testkit.CutCommitACK(t, f.source.Nodes[1].RuntimeDSN, "UPDATE app.owner_commands c SET lease_token=")
+				replacement := uuid.NewString()
+				var concurrentErr error
+				proxy.AfterCommit = func() {
+					if scenario == "replacement-worker" {
+						_, concurrentErr = f.admins[1].Exec(ctx, `UPDATE app.owner_commands SET lease_token=$2,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`, id, replacement)
+					}
+					if scenario == "already-completed" {
+						concurrentErr = commands.Execute(ctx, f.b, id)
+					}
+				}
+				source := f.source
+				source.Nodes = append([]testkit.SQLShardNode(nil), f.source.Nodes...)
+				source.Nodes[1].RuntimeDSN = proxy.DSN
+				_, router := memoryReadRouter(t, source, 1)
+				viaProxy, err := postgres.NewRoutedCommands(router, access.Service{Directory: authority, Relations: f.reads}, memoryReadKeys())
+				if err != nil {
+					t.Fatal(err)
+				}
+				proxy.Arm()
+				_, err = viaProxy.Once(ctx)
+				if fault.Code(err) != "dependency_unavailable" {
+					t.Errorf("closed connection misclassified: %s", fault.Code(err))
+				}
+				select {
+				case <-proxy.Dropped:
+				default:
+					t.Fatal("PostgreSQL did not confirm the selected COMMIT before connection loss")
+				}
+				if concurrentErr != nil {
+					t.Fatal("replacement worker could not commit", concurrentErr)
+				}
+				var state string
+				var token *string
+				var count int
+				if err := f.admins[1].QueryRow(ctx, `SELECT c.state,c.lease_token::text,
+                    (SELECT count(*) FROM app.memories WHERE owner_id=$1 AND title=$3)
+                    FROM app.owner_commands c WHERE c.actor_id=$1 AND c.id=$2`, f.b, id, input.Title).Scan(&state, &token, &count); err != nil || count != 1 {
+					t.Fatal("unknown claim outcome replayed work", count, err)
+				}
+				switch scenario {
+				case "release-own-token":
+					if state != "ACCEPTED" || token != nil {
+						t.Fatal("own unknown lease remained held", state, token != nil)
+					}
+				case "replacement-worker":
+					if state != "ACCEPTED" || token == nil || *token != replacement {
+						t.Fatal("stale worker cleared a replacement lease", state)
+					}
+				case "already-completed":
+					if state != "SUCCEEDED" || token != nil {
+						t.Fatal("cleanup changed a terminal command", state)
+					}
+				}
+				if err := commands.Execute(ctx, f.b, id); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
+
 	t.Run("immutable_receipts_and_bindings", func(t *testing.T) {
 		for _, statement := range []string{`UPDATE app.owner_commands SET target_id=actor_id WHERE target_id<>actor_id`, `DELETE FROM app.owner_commands`, `UPDATE app.owner_command_receipts SET outcome='{}'::jsonb`, `DELETE FROM app.owner_command_receipts`} {
 			db := f.admins[0]

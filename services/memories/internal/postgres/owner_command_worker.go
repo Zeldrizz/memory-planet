@@ -37,7 +37,7 @@ func (r *RoutedCommands) Once(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, routedError(err)
+		return false, &ownerCommandFailure{phase: "queue_scan", cause: routedError(err)}
 	}
 	token := uuid.NewString()
 	claimed := false
@@ -51,27 +51,46 @@ func (r *RoutedCommands) Once(ctx context.Context) (bool, error) {
 		claimed = tag.RowsAffected() == 1
 		return err
 	})
-	if err != nil || !claimed {
-		return false, err
+	if err != nil {
+		// COMMIT may have persisted the lease even though its acknowledgement
+		// was lost. Resolve this exact token without executing business work.
+		return false, &ownerCommandFailure{phase: "lease_claim", cause: err, release: r.releaseOwnerLease(ctx, actor, id, token)}
+	}
+	if !claimed {
+		return false, nil
 	}
 	attempt, stop := context.WithTimeout(ctx, 8*time.Second)
 	err = r.Execute(attempt, actor, id)
 	stop()
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		// A stale worker cannot release a replacement worker's lease.
-		releaseErr := retryOwnerLeaseRelease(cleanup, func(call context.Context) error {
-			return r.owner(call, actor, func(ctx context.Context, s *Store) error {
-				_, releaseErr := s.Pool.Exec(ctx, `UPDATE app.owner_commands SET lease_token=NULL,lease_until=NULL,
-                    available_at=clock_timestamp()+interval '1 second'
-                    WHERE actor_id=$1 AND id=$2 AND state='ACCEPTED' AND lease_token=$3`, actor, id, token)
-				return releaseErr
-			})
-		})
-		err = errors.Join(err, releaseErr)
+		return true, &ownerCommandFailure{phase: "execute", cause: err, release: r.releaseOwnerLease(ctx, actor, id, token)}
 	}
 	return true, err
+}
+
+func (r *RoutedCommands) releaseOwnerLease(ctx context.Context, actor, id, token string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	return retryOwnerLeaseRelease(cleanup, func(call context.Context) error {
+		return r.owner(call, actor, func(ctx context.Context, s *Store) error {
+			// Wait for a prior uncertain claim COMMIT before testing its token.
+			// A predicate-only UPDATE can miss a still-invisible new token and
+			// falsely report success while that old transaction finishes later.
+			var existing string
+			err := s.Pool.QueryRow(ctx, `SELECT id::text FROM app.owner_commands
+                WHERE actor_id=$1 AND id=$2 FOR UPDATE`, actor, id).Scan(&existing)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			_, err = s.Pool.Exec(ctx, `UPDATE app.owner_commands SET lease_token=NULL,lease_until=NULL,
+                available_at=clock_timestamp()+interval '1 second'
+                WHERE actor_id=$1 AND id=$2 AND state='ACCEPTED' AND lease_token=$3`, actor, id, token)
+			return err
+		})
+	})
 }
 
 // Only this conditional lease release is retried. The exact token makes an
@@ -107,7 +126,7 @@ func (r *RoutedCommands) Run(ctx context.Context, logger *slog.Logger) error {
 	for ctx.Err() == nil {
 		work, err := r.Once(ctx)
 		if err != nil && ctx.Err() == nil {
-			logger.Warn("owner command retry", "error_code", fault.Code(err))
+			logOwnerCommandFailure(logger, err)
 		}
 		if work && err == nil {
 			continue
