@@ -20,8 +20,7 @@ type scanFailure struct {
 type QueueScanner struct {
 	windows []BucketWindow
 	cursor  atomic.Uint64
-	mu      sync.Mutex
-	failed  map[string]scanFailure
+	failed  *sync.Map
 	gate    chan struct{}
 }
 
@@ -33,14 +32,14 @@ func NewQueueScanner(router *Router) (*QueueScanner, error) {
 	if err != nil || len(windows) == 0 {
 		return nil, errors.New("queue bucket windows required")
 	}
-	s := &QueueScanner{windows: windows, failed: map[string]scanFailure{}, gate: router.queueScan}
+	s := &QueueScanner{windows: windows, failed: &router.queueFailures, gate: router.queueScan}
 	s.cursor.Store(rand.Uint64N(uint64(len(windows))))
 	return s, nil
 }
 
 // Scan stops at the first lead and closes the lead transaction before returning.
 // Empty windows do not incur a polling delay. A failed primary is tried once
-// per round and backed off for one second across rounds; that scheduling hint
+// per round and backed off for one second across all queues of this router; that scheduling hint
 // grants no lease or authorization. An incomplete empty round remains an error.
 func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, BucketWindow) (bool, error)) (bool, error) {
 	if visit == nil {
@@ -71,9 +70,8 @@ func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, Buc
 		if skipped[window.ShardID] {
 			continue
 		}
-		s.mu.Lock()
-		failure := s.failed[window.ShardID]
-		s.mu.Unlock()
+		saved, _ := s.failed.Load(window.ShardID)
+		failure, _ := saved.(scanFailure)
 		if time.Now().Before(failure.until) {
 			skipped[window.ShardID] = true
 			if unavailable == nil {
@@ -89,9 +87,11 @@ func (s *QueueScanner) Scan(ctx context.Context, visit func(context.Context, Buc
 		}
 		if err != nil {
 			skipped[window.ShardID] = true
-			s.mu.Lock()
-			s.failed[window.ShardID] = scanFailure{until: time.Now().Add(time.Second), err: err}
-			s.mu.Unlock()
+			// Local admission pressure is not a failed primary. Availability
+			// backoff is shared across queues using the same physical pools.
+			if !errors.Is(err, ErrBusy) {
+				s.failed.Store(window.ShardID, scanFailure{until: time.Now().Add(time.Second), err: err})
+			}
 			if unavailable == nil {
 				unavailable = err
 			}

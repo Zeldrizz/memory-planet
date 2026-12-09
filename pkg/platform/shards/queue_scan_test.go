@@ -67,9 +67,7 @@ func TestQueueScanIsolatesFailureAndBacksOffWithoutLosingHealthyWork(t *testing.
 	}
 	// Expire scheduling backoff without sleeping; the primary must be probed
 	// again rather than excluded from future rounds permanently.
-	s.mu.Lock()
-	s.failed["discovery-00"] = scanFailure{until: time.Now().Add(-time.Second), err: unavailable}
-	s.mu.Unlock()
+	s.failed.Store("discovery-00", scanFailure{until: time.Now().Add(-time.Second), err: unavailable})
 	_, _ = s.Scan(t.Context(), visit)
 	if calls["discovery-00"] != 2 {
 		t.Fatal("failed primary never re-probed", calls)
@@ -136,5 +134,54 @@ func TestQueueScanRetainsProgressAfterInterruptedRound(t *testing.T) {
 	})
 	if err != nil || !found || first != s.windows[3].Buckets[0] {
 		t.Fatal("interrupted scan restarted from old prefix", first, err)
+	}
+}
+
+func TestQueueScanSharesPhysicalPrimaryBackoffAcrossIndependentQueues(t *testing.T) {
+	catalog, err := NewCatalog(testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &Router{catalog: catalog, queueScan: make(chan struct{}, 1)}
+	failedCalls := 0
+	for range 4 {
+		scanner, err := NewQueueScanner(router)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanner.cursor.Store(0)
+		found, err := scanner.Scan(t.Context(), func(_ context.Context, w BucketWindow) (bool, error) {
+			if w.ShardID == "discovery-00" {
+				failedCalls++
+				return false, ErrRouteUnavailable
+			}
+			return true, nil
+		})
+		if err != nil || !found {
+			t.Fatal("healthy queue blocked by unrelated primary", found, err)
+		}
+	}
+	if failedCalls != 1 {
+		t.Fatal("independent queues repeatedly probed the same failed primary", failedCalls)
+	}
+}
+
+func TestQueueScanDoesNotCacheLocalAdmissionAsPhysicalPrimaryFailure(t *testing.T) {
+	scanner := queueScanner(t)
+	found, err := scanner.Scan(t.Context(), func(_ context.Context, w BucketWindow) (bool, error) {
+		if w.ShardID == "discovery-00" {
+			return false, ErrBusy
+		}
+		return false, nil
+	})
+	if found || !errors.Is(err, ErrBusy) {
+		t.Fatal(found, err)
+	}
+	scanner.cursor.Store(0)
+	found, err = scanner.Scan(t.Context(), func(_ context.Context, w BucketWindow) (bool, error) {
+		return w.ShardID == "discovery-00", nil
+	})
+	if err != nil || !found {
+		t.Fatal("local contention hid an otherwise healthy primary", found, err)
 	}
 }
