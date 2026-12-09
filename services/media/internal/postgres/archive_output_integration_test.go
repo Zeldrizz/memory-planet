@@ -72,6 +72,9 @@ func TestArchiveSingleWriterAndCancelBeforePublish(t *testing.T) {
 	if count != 1 {
 		t.Fatal("multiple physical PUT admissions", count)
 	}
+	assertArchiveWriteBinding(t, s, admitted, "app.archive_writes", func(w archiveio.Write) error {
+		return s.FinishArchiveWrite(ctx, w, true)
+	})
 	receipt, err := s.CloseArchive(ctx, q.Workflow, status)
 	if err != nil || receipt.Complete {
 		t.Fatal("released live writer", receipt, err)

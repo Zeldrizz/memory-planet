@@ -138,6 +138,9 @@ func (s *Store) BeginImportFileWrite(
 }
 func (s *Store) FinishImportFileWrite(ctx context.Context, w archiveio.FileWrite, settled bool) error {
 	return s.InTx(ctx, func(tx pgx.Tx) error {
+		if err := lockArchiveWriteBinding(ctx, tx, w.Write, s.Epoch, &w); err != nil {
+			return err
+		}
 		_, err := tx.Exec(
 			ctx,
 			`UPDATE app.import_file_writes SET state=CASE WHEN $4 THEN 'SETTLED' ELSE 'UNCERTAIN' END

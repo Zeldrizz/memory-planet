@@ -152,6 +152,16 @@ func TestEveryImportWriteAttemptFencesGarbageCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertArchiveWriteBinding(t, s, first.Write, "app.import_file_writes", func(w archiveio.Write) error {
+		altered := first
+		altered.Write = w
+		return s.FinishImportFileWrite(ctx, altered, true)
+	})
+	altered := first
+	altered.Preparation.Fence.MemoryID = uuid.NewString()
+	if err := s.FinishImportFileWrite(ctx, altered, true); fault.Code(err) != "state_conflict" {
+		t.Fatal("import completion accepted a different preparation", err)
+	}
 	second, err := s.BeginImportFileWrite(ctx, in, uuid.NewString(), 128, status)
 	if err != nil {
 		t.Fatal(err)
