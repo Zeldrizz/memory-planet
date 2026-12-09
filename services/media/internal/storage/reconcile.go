@@ -8,10 +8,11 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-type InventoryPage struct{ Kind, Cursor, Lease, Epoch string }
 type InventoryRepository interface {
 	RetiredCandidates(context.Context) ([]string, error)
 	ClaimInventory(context.Context, string) (*InventoryPage, error)
+	StoreInventoryPage(context.Context, InventoryPage, []InventoryItem, string) error
+	AdvanceInventoryItem(context.Context, InventoryPage) error
 	AdvanceInventory(context.Context, InventoryPage, string) error
 	RetiredKey(context.Context, string) (*DeleteClaim, error)
 	ConfirmBlobDeleted(context.Context, DeleteClaim) error
@@ -43,44 +44,73 @@ func (r Reconciler) Once(ctx context.Context, kind string) error {
 	if err != nil || claim == nil {
 		return err
 	}
-	next := ""
-	if kind == "OBJECTS" {
+	if !claim.Loaded {
+		items, next, err := r.listPage(ctx, *claim)
+		if err != nil {
+			return err
+		}
+		if err = r.Repository.StoreInventoryPage(ctx, *claim, items, next); err != nil {
+			return err
+		}
+		claim.Items, claim.Next, claim.Loaded = items, next, true
+	}
+	for claim.Position < len(claim.Items) {
+		item := claim.Items[claim.Position]
+		if err = r.reconcileItem(ctx, claim.Kind, item); err != nil {
+			return err
+		}
+		if err = r.Repository.AdvanceInventoryItem(ctx, *claim); err != nil {
+			return err
+		}
+		claim.Position++
+	}
+	return r.Repository.AdvanceInventory(ctx, *claim, claim.Next)
+}
+
+func (r Reconciler) listPage(ctx context.Context, claim InventoryPage) ([]InventoryItem, string, error) {
+	if claim.Kind == "OBJECTS" {
 		page, err := r.Blobs.Objects(ctx, claim.Cursor)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
-		next = page.Next
+		items := make([]InventoryItem, 0, len(page.Items))
 		for _, item := range page.Items {
-			if err = r.deleteRetired(ctx, item.Key); err != nil {
-				return err
-			}
+			items = append(items, InventoryItem{Key: item.Key})
 		}
-	} else {
-		page, err := r.Blobs.MultipartPage(ctx, claim.Cursor)
-		if err != nil {
-			return err
-		}
-		next = page.Next
-		for _, item := range page.Items {
-			deletion, err := r.Repository.RetiredKey(ctx, item.Key)
-			if err != nil {
-				return err
-			}
-			if deletion == nil {
-				continue
-			}
-			if err = r.Blobs.Abort(ctx, item.Key, item.ID); err != nil {
-				return err
-			}
-		}
+		return items, page.Next, nil
 	}
-	return r.Repository.AdvanceInventory(ctx, *claim, next)
+	page, err := r.Blobs.MultipartPage(ctx, claim.Cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	items := make([]InventoryItem, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, InventoryItem{Key: item.Key, MultipartID: item.ID})
+	}
+	return items, page.Next, nil
+}
+
+func (r Reconciler) reconcileItem(ctx context.Context, kind string, item InventoryItem) error {
+	if kind == "OBJECTS" {
+		return r.deleteRetired(ctx, item.Key)
+	}
+	deletion, err := r.Repository.RetiredKey(ctx, item.Key)
+	if err != nil || deletion == nil {
+		return err
+	}
+	if deletion.Key != item.Key {
+		return fault.New("state_conflict")
+	}
+	return r.Blobs.Abort(ctx, item.Key, item.MultipartID)
 }
 
 func (r Reconciler) deleteRetired(ctx context.Context, key string) error {
 	deletion, err := r.Repository.RetiredKey(ctx, key)
 	if err != nil || deletion == nil {
 		return err
+	}
+	if deletion.Key != key {
+		return fault.New("state_conflict")
 	}
 	if r.Safety == nil {
 		return fault.New("dependency_unavailable")
