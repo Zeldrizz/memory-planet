@@ -63,6 +63,9 @@ func Translate(err error) error {
 	if errors.As(err, &application) {
 		return err
 	}
+	if database.IsConnectionFailure(err) {
+		return fault.Wrap("dependency_unavailable", err)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fault.Wrap("resource_not_found", err)
 	}

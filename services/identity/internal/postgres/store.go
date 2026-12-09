@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,9 +60,7 @@ func Translate(err error) error {
 	if errors.As(err, &application) {
 		return err
 	}
-	var connect *pgconn.ConnectError
-	var network net.Error
-	if errors.As(err, &connect) || errors.As(err, &network) {
+	if database.IsConnectionFailure(err) {
 		return fault.Wrap("dependency_unavailable", err)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

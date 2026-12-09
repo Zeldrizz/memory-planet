@@ -403,6 +403,103 @@ func TestRoutedMediaArchiveCapacity(t *testing.T) {
 		}
 		used(0)
 	})
+	t.Run("committed_stage_acknowledgements_are_resolved_by_the_original_binding", func(t *testing.T) {
+		for _, stage := range []string{"control-permit", "owner-admission", "owner-close", "global-release"} {
+			t.Run(stage, func(t *testing.T) {
+				status := account("shard-b")
+				q := request(status, 128)
+				closing := stage == "owner-close" || stage == "global-release"
+				if closing {
+					if _, err := r.ReserveArchive(ctx, q, status); err != nil {
+						t.Fatal(err)
+					}
+				}
+				node, statement := 0, "INSERT INTO app.archive_global_reservations"
+				switch stage {
+				case "owner-admission":
+					node, statement = 1, "INSERT INTO app.archive_workflows"
+				case "owner-close":
+					node, statement = 1, "UPDATE app.archive_workflows SET state="
+				case "global-release":
+					statement = "UPDATE app.archive_global_reservations SET state="
+				}
+				proxy := testkit.CutCommitACK(t, sql.Nodes[node].RuntimeDSN, statement)
+				source := sql
+				source.Nodes = append([]testkit.SQLShardNode(nil), sql.Nodes...)
+				source.Nodes[node].RuntimeDSN = proxy.DSN
+				_, throughProxy := mediaRouter(t, source)
+				candidate, err := postgres.NewRoutedRepository(throughProxy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				proxy.Arm()
+				w := q.Workflow
+				w.Generation++
+				if closing {
+					out, err := candidate.CloseArchive(ctx, w, status)
+					if err == nil || out.ID != "" {
+						t.Fatal("uncertain closure returned a receipt", out, err)
+					}
+					if fault.Code(err) != "dependency_unavailable" {
+						t.Errorf("closed connection misclassified: %s", fault.Code(err))
+					}
+				} else {
+					out, err := candidate.ReserveArchive(ctx, q, status)
+					if err == nil || out.ID != "" {
+						t.Fatal("uncertain admission returned a receipt", out, err)
+					}
+					if fault.Code(err) != "dependency_unavailable" {
+						t.Errorf("closed connection misclassified: %s", fault.Code(err))
+					}
+				}
+				select {
+				case <-proxy.Dropped:
+				default:
+					t.Fatal("selected backend COMMIT was not confirmed before response loss")
+				}
+				if stage == "global-release" {
+					used(0)
+				} else {
+					used(128)
+				}
+				var workflows, receipts int
+				if err := admins[1].QueryRow(ctx, `SELECT (SELECT count(*) FROM app.archive_workflows WHERE id=$1),
+                    (SELECT count(*) FROM app.archive_admission_receipts WHERE id=$1)`, q.ID).Scan(&workflows, &receipts); err != nil {
+					t.Fatal(err)
+				}
+				expected := 1
+				if stage == "control-permit" {
+					expected = 0
+				}
+				if workflows != expected || receipts != expected {
+					t.Fatal("wrong committed owner stage", workflows, receipts, expected)
+				}
+				// Fresh pools and adapter: recovery uses only durable data.
+				_, freshRouter := mediaRouter(t, sql)
+				restarted, err := postgres.NewRoutedRepository(freshRouter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !closing {
+					for range 2 {
+						if out, err := restarted.ReserveArchive(ctx, q, status); err != nil || out.ID != q.ID || out.Bytes != 128 {
+							t.Fatal(out, err)
+						}
+					}
+					used(128)
+				}
+				for range 2 {
+					if out, err := restarted.CloseArchive(ctx, w, status); err != nil || !out.Closed || !out.Complete {
+						t.Fatal(out, err)
+					}
+				}
+				used(0)
+				if out, err := restarted.ReserveArchive(ctx, q, status); fault.Code(err) != "state_conflict" || out.ID != "" {
+					t.Fatal("closed binding revived after a network fault", out, err)
+				}
+			})
+		}
+	})
 	t.Run("runtime_cannot_reset_capacity_or_rebind_permits", func(t *testing.T) {
 		runtime, err := pgx.Connect(ctx, sql.Nodes[0].RuntimeDSN)
 		if err != nil {

@@ -3,12 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"io"
-	"net"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"memoryplanet/media/internal/upload"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/shards"
@@ -27,9 +24,7 @@ func NewRoutedRepository(router *shards.Router) (*RoutedRepository, error) {
 }
 
 func routedError(err error) error {
-	var connect *pgconn.ConnectError
-	var network net.Error
-	if errors.Is(err, shards.ErrRouteUnavailable) || errors.Is(err, shards.ErrBusy) || errors.Is(err, io.EOF) || errors.As(err, &connect) || errors.As(err, &network) {
+	if errors.Is(err, shards.ErrRouteUnavailable) || errors.Is(err, shards.ErrBusy) {
 		return fault.Wrap("dependency_unavailable", err)
 	}
 	return Translate(err)
