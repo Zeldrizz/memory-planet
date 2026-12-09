@@ -42,15 +42,16 @@ func (r *RoutedReads) mapMemories(ctx context.Context, snapshot access.Snapshot,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cell := 360 / math.Pow(2, math.Min(25, math.Floor(math.Max(0, zoom)))+3)
-	for ; cell <= 360; cell *= 2 {
+	last := int(math.Floor(math.Min(25, math.Max(0, zoom)))) + 3
+	read := func(level int, previews bool) (*mapCellMerge, error) {
+		cell := math.Ldexp(360, level-last)
 		merged := newMapCellMerge()
-		err = r.visitOwnerBatches(ctx, snapshot, readable, func(ctx context.Context, store *Store, batch []string) error {
+		err := r.visitOwnerBatches(ctx, snapshot, readable, func(ctx context.Context, store *Store, batch []string) error {
 			ids, err := candidateIDs(ctx, store, snapshot.Actor, readable, filter, proof)
 			if err != nil {
 				return err
 			}
-			cells, err := store.mapCellBatch(ctx, snapshot.Actor, batch, filter, bounds, cell, zoom >= 7, ids)
+			cells, err := store.mapCellBatch(ctx, snapshot.Actor, batch, filter, bounds, cell, previews, ids)
 			if err != nil {
 				return err
 			}
@@ -59,20 +60,48 @@ func (r *RoutedReads) mapMemories(ctx context.Context, snapshot access.Snapshot,
 		if err != nil {
 			return nil, err
 		}
-		if merged.overflow {
-			continue
+		return merged, nil
+	}
+	level, merged, err := firstMapGrid(last, func(level int) (*mapCellMerge, error) {
+		// The common sparse read includes its covers immediately. Coarser
+		// probes only locate a grid; they do not need attachment selection.
+		return read(level, level == 0 && zoom >= 7)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if level > 0 && zoom >= 7 {
+		// Re-read the selected grid with covers and the same current rights.
+		// Counts or permissions may have changed since the search probe.
+		merged = nil
+	}
+	for ; level <= last; level++ {
+		if merged == nil {
+			merged, err = read(level, zoom >= 7)
+			if err != nil {
+				return nil, err
+			}
 		}
-		items, err := r.mapItems(snapshot.Actor, owners, filter, bounds, merged.items(), keys)
-		if err != nil {
-			return nil, err
+		if !merged.overflow {
+			items, err := r.mapItems(snapshot.Actor, owners, filter, bounds, merged.items(), keys)
+			if err != nil {
+				return nil, err
+			}
+			encoded, err := json.Marshal(items)
+			if err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, routedError(err)
+			}
+			if len(encoded)+1024 <= memory.MapBodyBudgetBytes {
+				return items, nil
+			}
 		}
-		encoded, err := json.Marshal(items)
-		if err != nil {
-			return nil, err
-		}
-		if len(encoded)+1024 <= memory.MapBodyBudgetBytes {
-			return items, nil
-		}
+		// The encoded size is not monotonic: a cluster token can be larger
+		// than two small pins. Check each remaining level in order so the
+		// first response that fits is not skipped by the cell-count search.
+		merged = nil
 	}
 	return nil, fault.New("dependency_unavailable")
 }

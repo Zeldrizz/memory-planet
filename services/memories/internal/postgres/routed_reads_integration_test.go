@@ -74,6 +74,7 @@ func memoryReadRouterWithLimit(t *testing.T, source testkit.SQLShardFixture, ver
 	}
 	options := shards.DefaultOptions()
 	options.MaxConnsPerShard = maxConnections
+	options.TransactionGuard = observeMapRoot
 	router, err := shards.Open(t.Context(), catalog, directory, options)
 	if err != nil {
 		t.Fatal(err)
