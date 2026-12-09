@@ -254,7 +254,10 @@ func (s *Store) Quotas(ctx context.Context, ids []string) ([]wire.Quota, error) 
 		}
 		return rows.Err()
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 func (s *Store) StoragePolicy(ctx context.Context) (wire.Policy, error) {
 	var out wire.Policy
