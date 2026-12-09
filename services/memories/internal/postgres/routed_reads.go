@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"memoryplanet/memories/internal/access"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/fault"
@@ -31,10 +28,7 @@ func NewRoutedReads(router *shards.Router) (*RoutedReads, error) {
 }
 
 func routedError(err error) error {
-	var connection *pgconn.ConnectError
-	var network net.Error
-	if errors.Is(err, shards.ErrRouteUnavailable) || errors.Is(err, shards.ErrBusy) ||
-		errors.Is(err, io.EOF) || errors.Is(err, pgconn.ErrConnClosed) || errors.As(err, &connection) || errors.As(err, &network) {
+	if errors.Is(err, shards.ErrRouteUnavailable) || errors.Is(err, shards.ErrBusy) {
 		return fault.Wrap("dependency_unavailable", err)
 	}
 	return Translate(err)
