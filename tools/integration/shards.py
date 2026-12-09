@@ -909,6 +909,10 @@ def run(image: str) -> None:
         command("go", "build", "-race", "-o", str(media_application), "./services/media/cmd/media", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
 
         def verify(binary: Path, test: str) -> None:
+            listed = command(str(binary), f"-test.list=^({test})$", env=env)
+            selected = {name for name in listed.splitlines() if name.startswith("Test")}
+            if selected != set(test.split("|")):
+                raise RuntimeError("Required native test selection is incomplete")
             result = subprocess.run(
                 [str(binary), "-test.v", f"-test.run=^({test})$", "-test.timeout=90s"],
                 env=env,

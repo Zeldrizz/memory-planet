@@ -34,7 +34,7 @@ func routedError(err error) error {
 	var connection *pgconn.ConnectError
 	var network net.Error
 	if errors.Is(err, shards.ErrRouteUnavailable) || errors.Is(err, shards.ErrBusy) ||
-		errors.Is(err, io.EOF) || errors.As(err, &connection) || errors.As(err, &network) {
+		errors.Is(err, io.EOF) || errors.Is(err, pgconn.ErrConnClosed) || errors.As(err, &connection) || errors.As(err, &network) {
 		return fault.Wrap("dependency_unavailable", err)
 	}
 	return Translate(err)
