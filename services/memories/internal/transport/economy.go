@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	wire "memoryplanet/contracts/economy"
-	identity "memoryplanet/contracts/identity"
+	"memoryplanet/memories/internal/economy"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/identitytls"
@@ -16,13 +16,14 @@ type EconomyCommands interface {
 	AdmitEconomyCommand(context.Context, memory.Command, string, int64, string, bool) (memory.Mutation, error)
 }
 type EconomyRecords interface {
-	ApproveEconomy(context.Context, wire.Application, identity.AccountStatus) (wire.Approval, error)
-	EconomyCommand(context.Context, string) (wire.Admission, error)
-	EconomyCommandReceipt(context.Context, string, string) (wire.Receipt, error)
+	ApproveEconomy(context.Context, wire.Application) (wire.Approval, error)
+	ForOwner(string) (economy.Repository, error)
 }
 type EconomyCoordinator interface {
 	Once(context.Context, string) error
 }
+
+type EconomyCoordinatorFactory func(string) (EconomyCoordinator, error)
 
 func (s *Server) economyRoutes(mux *http.ServeMux) {
 	mux.Handle(
@@ -32,25 +33,25 @@ func (s *Server) economyRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
+			owner, err := requestOwner(r, "")
+			if err != nil {
+				return err
+			}
 			var application wire.Application
 			if err = s.MediaRPC.Call(
 				r.Context(),
 				"GET",
-				"/internal/v1/economy-applications/"+id,
+				"/internal/v1/economy-applications/"+id+"?owner_id="+owner,
 				"",
 				nil,
 				&application,
 			); err != nil {
 				return err
 			}
-			if application.Admission.ID != id {
+			if application.Admission.ID != id || application.Admission.Fence.OwnerID != owner {
 				return fault.New("state_conflict")
 			}
-			status, err := s.ownerStatus(r.Context(), application.Admission.Fence.OwnerID)
-			if err != nil {
-				return err
-			}
-			out, err := s.EconomyRecords.ApproveEconomy(r.Context(), application, status)
+			out, err := s.EconomyRecords.ApproveEconomy(r.Context(), application)
 			if err != nil {
 				return err
 			}
@@ -65,9 +66,20 @@ func (s *Server) economyRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			out, err := s.EconomyRecords.EconomyCommand(r.Context(), id)
+			owner, err := requestOwner(r, "")
 			if err != nil {
 				return err
+			}
+			repository, err := s.EconomyRecords.ForOwner(owner)
+			if err != nil {
+				return err
+			}
+			out, err := repository.EconomyCommand(r.Context(), id)
+			if err != nil {
+				return err
+			}
+			if out.ID != id || out.Fence.OwnerID != owner {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, out)
 		}), "media"),
@@ -123,10 +135,18 @@ func (s *Server) changeEconomy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err = s.EconomyCoordinator.Once(r.Context(), mutation.ID); err != nil {
+	coordinator, err := s.EconomyCoordinator(scope.Owner)
+	if err != nil {
 		return err
 	}
-	receipt, err := s.EconomyRecords.EconomyCommandReceipt(r.Context(), actor, mutation.ID)
+	if err = coordinator.Once(r.Context(), mutation.ID); err != nil {
+		return err
+	}
+	repository, err := s.EconomyRecords.ForOwner(scope.Owner)
+	if err != nil {
+		return err
+	}
+	receipt, err := repository.EconomyCommandReceipt(r.Context(), scope.Owner, mutation.ID)
 	if err != nil {
 		return err
 	}

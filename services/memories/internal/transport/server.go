@@ -66,13 +66,13 @@ type Server struct {
 	Projection         ProjectionSource
 	StorageLifecycle   StorageLifecycle
 	EconomyRecords     EconomyRecords
-	EconomyCoordinator EconomyCoordinator
+	EconomyCoordinator EconomyCoordinatorFactory
 	Delegations        DelegationExchange
 	CancelledUploads   CancelledUploads
 	MediaRPC           servicehttp.RPC
 	MaxFileBytes       int64
 	UploadProofs       UploadPreparer
-	UploadCoordinator  UploadCoordinator
+	UploadCoordinator  UploadCoordinatorFactory
 	UploadReader       UploadReader
 	Actions            AttachmentActions
 	Deleter            Deleter

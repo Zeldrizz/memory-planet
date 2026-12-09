@@ -14,10 +14,10 @@ import (
 )
 
 type EconomyCommands interface {
-	Apply(context.Context, string) (wire.Receipt, error)
+	Apply(context.Context, string, string) (wire.Receipt, error)
 }
 type EconomyQueries interface {
-	EconomyApplication(context.Context, string) (wire.Application, error)
+	EconomyApplication(context.Context, string, string) (wire.Application, error)
 	EconomyPreview(context.Context, identity.AccountStatus, wire.Query) (wire.Preview, error)
 }
 
@@ -28,9 +28,16 @@ func (s Server) economyRoutes(mux *http.ServeMux) {
 			if !upload.ValidID(r.PathValue("id")) {
 				return fault.New("invalid_request")
 			}
-			out, err := s.EconomyQueries.EconomyApplication(r.Context(), r.PathValue("id"))
+			owner, err := requestOwner(r, "")
 			if err != nil {
 				return err
+			}
+			out, err := s.EconomyQueries.EconomyApplication(r.Context(), owner, r.PathValue("id"))
+			if err != nil {
+				return err
+			}
+			if out.Admission.ID != r.PathValue("id") || out.Admission.Fence.OwnerID != owner {
+				return fault.New("dependency_unavailable")
 			}
 			return servicehttp.JSON(w, 200, out)
 		}), "memories"),
@@ -39,7 +46,11 @@ func (s Server) economyRoutes(mux *http.ServeMux) {
 	mux.Handle(
 		"PUT /internal/v1/economy-commands/{id}",
 		identitytls.Permit(s.handle(func(w http.ResponseWriter, r *http.Request) error {
-			receipt, err := s.EconomyCommands.Apply(r.Context(), r.PathValue("id"))
+			owner, err := requestOwner(r, "")
+			if err != nil {
+				return err
+			}
+			receipt, err := s.EconomyCommands.Apply(r.Context(), r.PathValue("id"), owner)
 			if err != nil {
 				return err
 			}

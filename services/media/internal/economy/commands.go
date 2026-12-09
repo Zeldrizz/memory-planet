@@ -43,23 +43,23 @@ func ValidAdmission(admission wire.Admission, epoch string) bool {
 		f.RecoveryEpoch == epoch &&
 		((admission.Cancel && admission.VariantID == "") || (!admission.Cancel && upload.ValidID(admission.VariantID)))
 }
-func (s Service) Apply(ctx context.Context, id string) (wire.Receipt, error) {
+func (s Service) Apply(ctx context.Context, id, owner string) (wire.Receipt, error) {
 	var out wire.Receipt
-	if !upload.ValidID(id) {
+	if !upload.ValidID(id) || !upload.ValidID(owner) {
 		return out, fault.New("invalid_request")
 	}
 	var admission wire.Admission
 	if err := s.Authority.Call(
 		ctx,
 		"GET",
-		"/internal/v1/economy-commands/"+id,
+		"/internal/v1/economy-commands/"+id+"?owner_id="+owner,
 		"",
 		nil,
 		&admission,
 	); err != nil {
 		return out, err
 	}
-	if admission.ID != id || !ValidAdmission(admission, s.Epoch) {
+	if admission.ID != id || admission.Fence.OwnerID != owner || !ValidAdmission(admission, s.Epoch) {
 		return out, fault.New("state_conflict")
 	}
 	status, err := s.Identity.Status(ctx, admission.Fence.OwnerID)

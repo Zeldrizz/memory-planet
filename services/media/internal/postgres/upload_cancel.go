@@ -15,18 +15,20 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-func (s *Store) Cancellation(ctx context.Context, id string) (attachments.Action, error) {
+func (s *Store) Cancellation(ctx context.Context, owner, id string) (attachments.Action, error) {
 	var out attachments.Action
 	var raw []byte
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT action FROM app.upload_cancellations WHERE id=$1 AND action->'fence'->>'recovery_epoch'=$2`, id, s.Epoch).
+		return tx.QueryRow(ctx, `SELECT action FROM app.upload_cancellations WHERE id=$1 AND owner_id=$3 AND action->'fence'->>'recovery_epoch'=$2`, id, s.Epoch, owner).
 			Scan(&raw)
 	})
 	if err != nil {
-		return out, err
+		return out, Translate(err)
 	}
-	err = json.Unmarshal(raw, &out)
-	return out, err
+	if json.Unmarshal(raw, &out) != nil || out.ID != id || out.Fence.OwnerID != owner || !out.Valid() {
+		return attachments.Action{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }
 
 func (s *Store) BeginCancellation(

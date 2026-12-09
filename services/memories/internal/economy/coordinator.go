@@ -32,7 +32,7 @@ func (c Coordinator) Once(ctx context.Context, id string) error {
 		return err
 	}
 	var receipt wire.Receipt
-	if err = c.Media.Call(ctx, "PUT", "/internal/v1/economy-commands/"+id, "", nil, &receipt); err != nil {
+	if err = c.Media.Call(ctx, "PUT", "/internal/v1/economy-commands/"+id+"?owner_id="+admission.Fence.OwnerID, "", nil, &receipt); err != nil {
 		return err
 	}
 	raw, _ := json.Marshal(admission)

@@ -149,10 +149,10 @@ func (s *Store) BeginEconomyApply(ctx context.Context, job jobs.Job) error {
 		return err
 	})
 }
-func (s *Store) EconomyApplication(ctx context.Context, id string) (wire.Application, error) {
+func (s *Store) EconomyApplication(ctx context.Context, owner, id string) (wire.Application, error) {
 	var out wire.Application
 	var raw []byte
-	err := s.Pool.QueryRow(ctx, `SELECT admission,state FROM app.economy_requests WHERE id=$1 AND state='APPLYING' AND recovery_epoch=$2`, id, s.Epoch).
+	err := s.Pool.QueryRow(ctx, `SELECT admission,state FROM app.economy_requests WHERE id=$1 AND owner_id=$3 AND state='APPLYING' AND recovery_epoch=$2`, id, s.Epoch, owner).
 		Scan(&raw, &out.State)
 	if err != nil {
 		return out, Translate(err)

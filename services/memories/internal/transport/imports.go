@@ -65,10 +65,14 @@ func (s *Server) importRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			if err = s.UploadCoordinator.Once(r.Context(), preparation.Fence.UploadID); err != nil {
+			coordinator, err := s.UploadCoordinator(input.OwnerID)
+			if err != nil {
 				return err
 			}
-			out, err := s.UploadCoordinator.Result(r.Context(), preparation.Fence.UploadID, input.OwnerID)
+			if err = coordinator.Once(r.Context(), preparation.Fence.UploadID); err != nil {
+				return err
+			}
+			out, err := coordinator.Result(r.Context(), preparation.Fence.UploadID, input.OwnerID)
 			if err != nil {
 				return err
 			}

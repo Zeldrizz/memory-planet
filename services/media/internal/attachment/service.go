@@ -13,7 +13,7 @@ import (
 )
 
 type Authority interface {
-	Action(context.Context, string) (wire.Action, error)
+	Action(context.Context, string, string) (wire.Action, error)
 }
 type Repository interface {
 	ApplyAction(context.Context, wire.Action) (wire.ActionReceipt, error)
@@ -28,7 +28,7 @@ func (s Service) Apply(ctx context.Context, action wire.Action) (wire.ActionRece
 	if err := Validate(action, s.Epoch); err != nil {
 		return wire.ActionReceipt{}, err
 	}
-	proof, err := s.Authority.Action(ctx, action.ID)
+	proof, err := s.Authority.Action(ctx, action.ID, action.Fence.OwnerID)
 	if err != nil {
 		return wire.ActionReceipt{}, err
 	}
@@ -60,8 +60,17 @@ func Hash(action wire.Action) ([]byte, string) {
 
 type HTTPAuthority struct{ RPC servicehttp.RPC }
 
-func (a HTTPAuthority) Action(ctx context.Context, id string) (wire.Action, error) {
+func (a HTTPAuthority) Action(ctx context.Context, id, owner string) (wire.Action, error) {
+	if !upload.ValidID(id) || !upload.ValidID(owner) {
+		return wire.Action{}, fault.New("invalid_request")
+	}
 	var out wire.Action
-	err := a.RPC.Call(ctx, "GET", "/internal/v1/attachment-actions/"+id, "", nil, &out)
-	return out, err
+	err := a.RPC.Call(ctx, "GET", "/internal/v1/attachment-actions/"+id+"?owner_id="+owner, "", nil, &out)
+	if err != nil {
+		return wire.Action{}, err
+	}
+	if out.ID != id || out.Fence.OwnerID != owner || !out.Valid() {
+		return wire.Action{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }

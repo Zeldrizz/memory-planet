@@ -310,6 +310,16 @@ CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
 CREATE EXTENSION postgis;
 \connect postgres
+CREATE DATABASE mp_memories_process OWNER mp_memories_owner;
+REVOKE ALL ON DATABASE mp_memories_process FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_memories_process TO mp_memories_runtime,mp_memories_migration;
+\connect mp_memories_process
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_memories_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_memories_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_memories_runtime;
+CREATE EXTENSION postgis;
+\connect postgres
 CREATE DATABASE mp_memories_deletions OWNER mp_memories_owner;
 REVOKE ALL ON DATABASE mp_memories_deletions FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_memories_deletions TO mp_memories_runtime,mp_memories_migration;
@@ -748,6 +758,9 @@ def run(image: str) -> None:
         identity_application = state / "identity"
         command("go", "build", "-race", "-o", str(identity_application), "./services/identity/cmd/identity", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
         env["MP_TEST_IDENTITY_BINARY"] = str(identity_application)
+        memories_application = state / "memories"
+        command("go", "build", "-race", "-o", str(memories_application), "./services/memories/cmd/memories", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
+        env["MP_TEST_MEMORIES_BINARY"] = str(memories_application)
 
         def verify(binary: Path, test: str) -> None:
             result = subprocess.run(
@@ -786,6 +799,17 @@ def run(image: str) -> None:
                 binaries[2],
                 "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary|TestIdentityAPIProcessWithUnrelatedPausedPrimary",
             )
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        # These processes publish genuine Memories events. Run them after the
+        # projection consumer's isolated message cohort so events from distinct
+        # test databases cannot be mistaken for that cohort's single delivery.
+        verify(binaries[3], "TestMemoriesRoutedAPIWorkerProcess")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[3], "TestMemoriesProcessWithUnrelatedPausedPrimary")
         finally:
             owned(name, token)
             command("docker", "unpause", name)
