@@ -26,7 +26,8 @@ func lockMedia(ctx context.Context, tx pgx.Tx, job jobs.Job, epoch string) (proc
 	}
 	err := tx.QueryRow(ctx, `SELECT a.id::text,a.owner_id::text,a.memory_id::text,a.original_blob_id::text,b.object_key,
         a.kind,a.filename,a.state,u.expected_sha256,u.expected_bytes,a.generation,a.memory_generation,a.owner_generation,u.reservation_bytes,u.id::text
-        FROM app.physical_assets a JOIN app.upload_sessions u ON u.id=a.upload_id JOIN app.blob_objects b ON b.id=a.original_blob_id
+        FROM app.physical_assets a JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
+        JOIN app.blob_objects b ON b.id=a.original_blob_id AND b.owner_id=a.owner_id AND b.asset_id=a.id AND b.id=u.blob_id AND b.recovery_epoch=a.recovery_epoch
         WHERE a.id=$1 AND a.owner_id=$2 AND a.generation=$3 AND a.owner_generation=$4 AND a.recovery_epoch=$5
         AND a.state IN ('VERIFYING','PROCESSING','FAILED','READY') AND b.state IN ('RESERVED','AVAILABLE')
         FOR UPDATE OF a,u,b`, job.AggregateID, job.OwnerID, job.Generation, ownerGeneration, epoch).
