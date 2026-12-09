@@ -75,6 +75,12 @@ func (s *Store) ReserveArchive(
 			Scan(&ownerLimit, &totalLimit, &activeLimit); err != nil {
 			return err
 		}
+		if closed, err := archiveAbsence(ctx, tx, q.Workflow, false); err != nil || closed {
+			if err != nil {
+				return err
+			}
+			return fault.New("state_conflict")
+		}
 		if err := lockArchiveOwner(ctx, tx, q.Workflow, status, false); err != nil {
 			return err
 		}
@@ -175,8 +181,22 @@ func (s *Store) finishArchive(
 		); err != nil {
 			return err
 		}
+		if closed, err := archiveAbsence(ctx, tx, w, closing); err != nil || closed {
+			if err != nil {
+				return err
+			}
+			out.Closed, out.Complete = true, true
+			return nil
+		}
 		if err := lockArchiveOwner(ctx, tx, w, status, closing); err != nil {
-			return err
+			if !closing || !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err := recordArchiveAbsence(ctx, tx, w); err != nil {
+				return err
+			}
+			out.Closed, out.Complete = true, true
+			return nil
 		}
 		current, err := archiveReservation(ctx, tx, w.ID)
 		if errors.Is(err, pgx.ErrNoRows) && closing {

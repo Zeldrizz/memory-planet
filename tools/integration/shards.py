@@ -14,7 +14,7 @@ import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from check import (
     NATS_IMAGE,
@@ -264,6 +264,15 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
     sql(
         name,
         r"""
+\connect postgres
+CREATE DATABASE mp_media_capacity OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_capacity FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_capacity TO mp_media_runtime,mp_media_migration;
+\connect mp_media_capacity
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
 CREATE DATABASE mp_media_jobs OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_jobs FROM PUBLIC;
@@ -703,6 +712,51 @@ CREATE EXTENSION postgis;
     return {"id": f"shard-{'a' if index == 0 else 'b'}", "container": name}
 
 
+
+def verify_media_control_cli(state: Path, application: Path, epoch: str, nodes: list[dict], token: str) -> None:
+    """Run the actual migration CLI without HTTP/S3/application credentials."""
+    endpoints = []
+    dsns = []
+    for index, node in enumerate(nodes):
+        source = urlsplit((state / f"node-{index}.media.migration.dsn").read_text())
+        dsn = urlunsplit(source._replace(path="/mp_media_capacity"))
+        name = f"archive-control-{index}.dsn"
+        private_write(state / name, dsn)
+        endpoints.append({"id": node["id"], "dsn_file": name})
+        dsns.append(dsn)
+    catalogue = state / "media-control.json"
+    private_write(catalogue, json.dumps({
+        "format": 1, "map_version": 1, "service": "media", "recovery_epoch": epoch,
+        "control_shard": "shard-a", "shards": endpoints,
+        "placements": [
+            {"first": 0, "last": 2047, "shard_id": "shard-a", "generation": 1},
+            {"first": 2048, "last": 4095, "shard_id": "shard-b", "generation": 1},
+        ],
+    }))
+    env = os.environ | {
+        "MP_RECOVERY_EPOCH": epoch, "MP_SHARD_CATALOG_FILE": str(catalogue),
+        "MP_MIGRATION_SHARD_CATALOG_FILE": str(catalogue),
+    }
+    for node, dsn in zip(nodes, dsns, strict=True):
+        command(str(application), "migrate", env=env | {"MP_DATABASE_URL": dsn}, timeout=70)
+        command(str(application), "initialize-shard", node["id"], env=env | {"MP_DATABASE_URL": dsn}, timeout=70)
+    for _ in range(2):
+        command(str(application), "initialize-archive-capacity", str(256 << 30), env=env, timeout=70)
+    owned(nodes[0]["container"], token)
+    sql(nodes[0]["container"], r"""
+\connect mp_media_capacity
+DO $$BEGIN
+    IF NOT EXISTS(SELECT FROM app.archive_global_capacity
+        WHERE singleton AND limit_bytes=274877906944 AND reserved_bytes=128)
+       OR (SELECT sum(charged_bytes) FROM app.archive_global_reservations)<>128
+       OR (SELECT count(*) FROM app.archive_global_reservations WHERE state<>'RELEASED')<>1 THEN
+        RAISE EXCEPTION 'archive CLI reset durable capacity';
+    END IF;
+END;$$;
+""")
+    print("Actual Media migration/control CLI repeated without resetting retained reservations.", flush=True)
+
+
 def release_completed_discovery(nodes: list[dict], token: str) -> None:
     """Release Discovery cohorts only after both normal and paused assertions."""
     # Later SDK, Identity, Media and Memories cases have their own databases.
@@ -733,7 +787,7 @@ def release_completed_runtime_cohorts(nodes: list[dict], token: str) -> None:
     for node in nodes:
         name = node["container"]
         owned(name, token)
-        sql(name, "DROP DATABASE mp_media;\nDROP DATABASE mp_media_jobs;\nDROP DATABASE mp_identity_worker;\nDROP DATABASE mp_identity_api;")
+        sql(name, "DROP DATABASE mp_media_capacity;\nDROP DATABASE mp_media;\nDROP DATABASE mp_media_jobs;\nDROP DATABASE mp_identity_worker;\nDROP DATABASE mp_identity_api;")
     print("Released completed Media/Identity runtime cohorts; Memories process data retained.", flush=True)
 
 
@@ -851,6 +905,8 @@ def run(image: str) -> None:
         memories_application = state / "memories"
         command("go", "build", "-race", "-o", str(memories_application), "./services/memories/cmd/memories", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
         env["MP_TEST_MEMORIES_BINARY"] = str(memories_application)
+        media_application = state / "media"
+        command("go", "build", "-race", "-o", str(media_application), "./services/media/cmd/media", env=os.environ | {"GOMAXPROCS": "2"}, timeout=180)
 
         def verify(binary: Path, test: str) -> None:
             result = subprocess.run(
@@ -883,7 +939,8 @@ def run(image: str) -> None:
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants|TestSQLControlPlacement")
         verify(binaries[3], "|".join(MEMORIES_CASES))
         checkpoint_fixture(nodes, token)
-        verify(binaries[4], "TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
+        verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
+        verify_media_control_cli(state, media_application, epoch, nodes, token)
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         release_completed_genesis(nodes, token)
         checkpoint_fixture(nodes, token)
@@ -898,7 +955,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary|TestControlWithUnavailablePrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
-            verify(binaries[4], "TestMediaArchivesWithUnrelatedPausedPrimary|TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
+            verify(binaries[4], "TestArchiveCapacityWithUnavailableControl|TestMediaArchivesWithUnrelatedPausedPrimary|TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
                 "TestIdentityLookupWithUnrelatedPausedPrimary|TestRoutedRegistrationWithUnrelatedPausedPrimary|TestRoutedAccountDeletionWithUnrelatedPausedPrimary|TestIdentityBackgroundWithUnrelatedPausedPrimary|TestIdentityOutboxWithUnrelatedPausedPrimary|TestAccountAdministrationWithUnrelatedPausedPrimary|TestAdminDirectoryRejectsIncompletePageWithPausedPrimary|TestOperatorRoleWithUnrelatedPausedPrimary|TestIdentityAPIProcessWithUnrelatedPausedPrimary",

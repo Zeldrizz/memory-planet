@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strconv"
+	"time"
+
+	"memoryplanet/media/internal/postgres"
+	"memoryplanet/platform/shards"
+)
+
+// Migration commands execute before application configuration and never mount
+// privileged credentials into the HTTP process. Control activation is explicit.
+func shardCommand(ctx context.Context, args []string) (bool, error) {
+	if len(args) == 0 || (args[0] != "initialize-shard" && args[0] != "initialize-archive-capacity") {
+		return false, nil
+	}
+	if len(args) != 2 {
+		return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")
+	}
+	path := os.Getenv("MP_SHARD_CATALOG_FILE")
+	var limit int64
+	if args[0] == "initialize-archive-capacity" {
+		var err error
+		limit, err = strconv.ParseInt(args[1], 10, 64)
+		if err != nil || limit < 1 {
+			return true, errors.New("positive archive capacity in bytes required")
+		}
+		path = os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE")
+	}
+	catalog, directory, err := shards.Load(path)
+	if err != nil {
+		return true, err
+	}
+	if catalog.Service() != "media" || catalog.Epoch() != os.Getenv("MP_RECOVERY_EPOCH") {
+		return true, errors.New("Media migration catalogue lineage mismatch")
+	}
+	deadline, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if args[0] == "initialize-shard" {
+		return true, shards.Initialize(deadline, os.Getenv("MP_DATABASE_URL"), catalog, args[1])
+	}
+	if catalog.ControlShard() == "" {
+		return true, errors.New("explicit Media control primary required")
+	}
+	dsns := make(map[string]string, len(catalog.Endpoints()))
+	for _, endpoint := range catalog.Endpoints() {
+		dsn, err := shards.EndpointDSN(catalog, directory, endpoint.ID)
+		if err != nil {
+			return true, err
+		}
+		dsns[endpoint.ID] = dsn
+	}
+	return true, postgres.InitializeArchiveCapacity(deadline, catalog, dsns, limit)
+}

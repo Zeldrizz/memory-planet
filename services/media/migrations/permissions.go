@@ -21,6 +21,10 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.account_deletions",
 		"app.account_provisioning",
 		"app.archive_capacity",
+		"app.archive_global_reservations",
+		"app.archive_capacity_reconciliation",
+		"app.archive_admission_receipts",
+		"app.archive_absence_fences",
 		"app.archive_source_pins",
 		"app.archive_workflows",
 		"app.archive_writes",
@@ -57,6 +61,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.rejected_messages",
 	},
 	ReadOnly: []string{
+		"app.archive_global_capacity",
 		"app.import_file_continuations",
 		"app.restore_account_fences",
 		"app.restore_account_proof",
@@ -107,6 +112,9 @@ var runtimePolicy = migration.RuntimePolicy{
 	DeniedFunctions: []string{
 		"app.guard_media_job_binding()",
 		"app.guard_archive_write_binding()",
+		"app.guard_archive_global_reservation()",
+		"app.guard_archive_admission_binding()",
+		"app.require_archive_owner_admission()",
 		"app.guard_economy_request_binding()",
 		"app.guard_economy_command_binding()",
 		"app.guard_quota_command()",

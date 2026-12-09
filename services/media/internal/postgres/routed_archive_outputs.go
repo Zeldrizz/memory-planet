@@ -7,6 +7,7 @@ import (
 	identity "memoryplanet/contracts/identity"
 	"memoryplanet/media/internal/archiveio"
 	"memoryplanet/media/internal/processing"
+	"memoryplanet/platform/fault"
 )
 
 // Archive data stays on its explicit storage owner's authoritative primary.
@@ -48,9 +49,23 @@ func (r *RoutedRepository) RetainArchive(ctx context.Context, w wire.Workflow, s
 }
 
 func (r *RoutedRepository) CloseArchive(ctx context.Context, w wire.Workflow, status identity.AccountStatus) (wire.CloseReceipt, error) {
-	return ownedResult(ctx, r, w.OwnerID, func(ctx context.Context, store *Store) (wire.CloseReceipt, error) {
+	receipt, err := ownedResult(ctx, r, w.OwnerID, func(ctx context.Context, store *Store) (wire.CloseReceipt, error) {
 		return store.CloseArchive(ctx, w, status)
 	})
+	if err != nil {
+		return wire.CloseReceipt{}, err
+	}
+	if r.router.Catalog().ControlShard() != "" {
+		if receipt.Workflow != w || !receipt.Closed {
+			return wire.CloseReceipt{}, fault.New("dependency_unavailable")
+		}
+		if err := r.withControl(ctx, func(ctx context.Context, store *Store) error {
+			return store.closeArchiveCapacity(ctx, w, receipt.Complete)
+		}); err != nil {
+			return wire.CloseReceipt{}, err
+		}
+	}
+	return receipt, nil
 }
 
 func (r *RoutedRepository) EstimateArchive(ctx context.Context, q wire.EstimateRequest, status identity.AccountStatus) (wire.Estimate, error) {
