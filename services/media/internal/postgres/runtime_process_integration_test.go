@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	admin "memoryplanet/contracts/administration"
+	attachmentwire "memoryplanet/contracts/attachments"
 	wire "memoryplanet/contracts/uploads"
 	"memoryplanet/media/internal/blob"
 	"memoryplanet/media/internal/config"
@@ -67,6 +68,11 @@ func mediaProcessCommand(t *testing.T, env map[string]string, args ...string) *e
 		t.Skip("actual Media executable fixture required")
 	}
 	command := exec.Command(binary, args...)
+	if len(args) == 1 && args[0] == "codec-worker" {
+		if launcher := os.Getenv("MP_TEST_MEDIA_CODEC_LAUNCHER"); launcher != "" {
+			command = exec.Command(launcher, "--info-fd", "3", "--", binary, args[0])
+		}
+	}
 	for _, v := range os.Environ() {
 		if !strings.HasPrefix(v, "MP_") {
 			command.Env = append(command.Env, v)
@@ -91,6 +97,10 @@ func startMediaProcess(t *testing.T, env map[string]string, args ...string) *med
 	t.Helper()
 	command := mediaProcessCommand(t, env, args...)
 	log := &mediaProcessLog{}
+	var identifyCodec func() *os.Process
+	if len(args) == 1 && args[0] == "codec-worker" && os.Getenv("MP_TEST_MEDIA_CODEC_LAUNCHER") != "" {
+		identifyCodec = codecProcessIdentity(t, command)
+	}
 	command.Stdout = log
 	command.Stderr = log
 	if err := command.Start(); err != nil {
@@ -98,14 +108,18 @@ func startMediaProcess(t *testing.T, env map[string]string, args ...string) *med
 	}
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
+	stopProcess := command.Process
 	t.Cleanup(func() {
+		if stopProcess != command.Process {
+			defer stopProcess.Release()
+		}
 		select {
 		case err := <-done:
 			t.Error("Media exited before shutdown", err, log.String())
 			return
 		default:
 		}
-		_ = command.Process.Signal(syscall.SIGTERM)
+		_ = stopProcess.Signal(syscall.SIGTERM)
 		select {
 		case err := <-done:
 			if err != nil {
@@ -116,6 +130,9 @@ func startMediaProcess(t *testing.T, env map[string]string, args ...string) *med
 			t.Error("Media failed to stop", log.String())
 		}
 	})
+	if identifyCodec != nil {
+		stopProcess = identifyCodec()
+	}
 	return log
 }
 func mediaProcessEventually(t *testing.T, check func() bool, logs ...*mediaProcessLog) {
@@ -206,8 +223,30 @@ func mediaProcessRequest(t *testing.T, client *http.Client, method, url string, 
 }
 
 func TestMediaRuntimeProcesses(t *testing.T) {
+	exerciseMediaRuntimeProcesses(t, "mp_media_process", "")
+}
+
+func TestMediaImageCodecRuntimeProcess(t *testing.T) {
+	requireCodecRuntime(t)
+	exerciseMediaRuntimeProcesses(t, "mp_media_codec_image", "IMAGE")
+}
+
+func TestMediaVideoCodecRuntimeProcess(t *testing.T) {
+	requireCodecRuntime(t)
+	exerciseMediaRuntimeProcesses(t, "mp_media_codec_video", "VIDEO")
+}
+
+func requireCodecRuntime(t *testing.T) {
+	t.Helper()
+	if os.Getenv("MP_TEST_MEDIA_CODEC_LAUNCHER") == "" {
+		t.Skip("isolated native codec launcher with real image dependencies required")
+	}
+}
+
+func exerciseMediaRuntimeProcesses(t *testing.T, database, codecKind string) {
+	t.Helper()
 	ctx := t.Context()
-	sql := testkit.SQLShards(t, "mp_media_process")
+	sql := testkit.SQLShards(t, database)
 	catalog, directory := mediaCatalog(t, sql)
 	runtimePath := filepath.Join(directory, "catalog.json")
 	var spec shards.Spec
@@ -243,7 +282,15 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 		t.Cleanup(func() { _ = db.Close(context.Background()) })
 		admins = append(admins, db)
 	}
-	in := preparation(&postgres.Store{Epoch: sql.Epoch}, mediaStatus(quotaOwnerB), 128)
+	payload := mediaRuntimePayload(t, codecKind)
+	in := preparation(&postgres.Store{Epoch: sql.Epoch}, mediaStatus(quotaOwnerB), int64(len(payload)))
+	if codecKind != "" {
+		in.Kind = codecKind
+		in.Input.Filename, in.Input.MIME = "fixture.png", "image/png"
+		if codecKind == "VIDEO" {
+			in.Input.Filename, in.Input.MIME = "fixture.mp4", "video/mp4"
+		}
+	}
 	admission := overrideCommand(quotaOwnerB, quotaOwnerA, 1, 2<<30, false)
 	var receipts atomic.Int64
 	identityURL := mediaProcessPeer(t, "identity", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +316,20 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 			w.WriteHeader(404)
 		}
 	}))
+	var readyResults atomic.Int64
 	memoryURL := mediaProcessPeer(t, "memories", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if codecKind != "" && r.Method == "POST" && r.URL.Path == "/internal/v1/attachments/"+in.Fence.AssetID+":activate" {
+			var result attachmentwire.Result
+			if json.NewDecoder(r.Body).Decode(&result) != nil || result.Fence != in.Fence || result.Revision < 1 {
+				w.WriteHeader(422)
+				return
+			}
+			if result.State == "READY" {
+				readyResults.Add(1)
+			}
+			_ = servicehttp.JSON(w, 200, attachmentwire.Receipt{Fence: result.Fence, State: result.State, Version: 1, Revision: result.Revision})
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/internal/v1/upload-sagas/"+in.Fence.UploadID && r.URL.Query().Get("owner_id") == quotaOwnerB {
 			_ = servicehttp.JSON(w, 200, in)
 			return
@@ -309,8 +369,10 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 	}
 	ref := admin.CommandReference{ActorID: admission.Command.ActorID, ID: admission.ID, BindingHash: admission.BindingHash}
 	var submitted admin.QuotaSubmission
-	if status := mediaProcessRequest(t, identityHTTP, "POST", origin+"/internal/v1/admin/quota-commands", ref, &submitted); status != 202 || submitted.State != "ACCEPTED" {
-		t.Fatal("new command did not transfer durable responsibility", status, submitted.State)
+	if codecKind == "" {
+		if status := mediaProcessRequest(t, identityHTTP, "POST", origin+"/internal/v1/admin/quota-commands", ref, &submitted); status != 202 || submitted.State != "ACCEPTED" {
+			t.Fatal("new command did not transfer durable responsibility", status, submitted.State)
+		}
 	}
 	// The sender makes no more command calls. The actual control process must
 	// finish the queue, store the author-home receipt and deliver it to Identity.
@@ -348,16 +410,20 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 		}
 
 	})
-	mediaProcessEventually(t, func() bool { return receipts.Load() > 0 }, apiLog, controlLog)
-	var limit int64
-	if err := admins[0].QueryRow(ctx, `SELECT limit_bytes FROM app.storage_accounts WHERE owner_id=$1`, quotaOwnerA).Scan(&limit); err != nil || limit != 2<<30 {
-		t.Fatal("control worker failed target quota effect", limit, err)
+	// Administrative handoff is a separate scenario. Codec cases leave this
+	// queue empty and exercise the real control process only for result delivery.
+	if codecKind == "" {
+		mediaProcessEventually(t, func() bool { return receipts.Load() > 0 }, apiLog, controlLog)
+		var limit int64
+		if err := admins[0].QueryRow(ctx, `SELECT limit_bytes FROM app.storage_accounts WHERE owner_id=$1`, quotaOwnerA).Scan(&limit); err != nil || limit != 2<<30 {
+			t.Fatal("control worker failed target quota effect", limit, err)
+		}
+		mediaProcessEventually(t, func() bool {
+			var n int
+			err := admins[1].QueryRow(ctx, `SELECT count(*) FROM runtime.outbox WHERE owner_id=$1 AND dispatched_at IS NOT NULL AND convert_from(envelope,'UTF8')::jsonb->>'aggregate_id'=$2`, quotaOwnerB, admission.ID).Scan(&n)
+			return err == nil && n == 1
+		}, controlLog)
 	}
-	mediaProcessEventually(t, func() bool {
-		var n int
-		err := admins[1].QueryRow(ctx, `SELECT count(*) FROM runtime.outbox WHERE owner_id=$1 AND dispatched_at IS NOT NULL AND convert_from(envelope,'UTF8')::jsonb->>'aggregate_id'=$2`, quotaOwnerB, admission.ID).Scan(&n)
-		return err == nil && n == 1
-	}, controlLog)
 	var prepared wire.Prepared
 	if status := mediaProcessRequest(t, memoriesHTTP, "PUT", origin+"/internal/v1/uploads/"+in.Fence.UploadID, in, &prepared); status != 200 || prepared.Fence != in.Fence {
 		t.Fatal("actual upload preparation failed", status)
@@ -379,9 +445,8 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 		transfer, err = repository.Upload(ctx, quotaOwnerB, in.Fence.UploadID)
 		return err == nil && transfer.State == "UPLOADING"
 	}, transferLog)
-	payload := bytes.Repeat([]byte{19}, 128)
 	sum := sha256.Sum256(payload)
-	part := blob.Part{Number: 1, Bytes: 128, SHA256: hex.EncodeToString(sum[:])}
+	part := blob.Part{Number: 1, Bytes: int64(len(payload)), SHA256: hex.EncodeToString(sum[:])}
 	access := wire.Access{Fence: in.Fence, Mutable: true}
 	if _, err := repository.DeclareParts(ctx, mediaStatus(quotaOwnerB), access, []blob.Part{part}); err != nil {
 		t.Fatal(err)
@@ -419,10 +484,20 @@ func TestMediaRuntimeProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	actual, readErr := io.ReadAll(io.LimitReader(body, 129))
+	actual, readErr := io.ReadAll(io.LimitReader(body, int64(len(payload))+1))
 	body.Close()
-	if readErr != nil || info.Bytes != 128 || !bytes.Equal(payload, actual) {
+	if readErr != nil || info.Bytes != int64(len(payload)) || !bytes.Equal(payload, actual) {
 		t.Fatal("physical uploaded bytes differ", readErr)
+	}
+	if codecKind != "" {
+		codecEnv := make(map[string]string, len(env)+1)
+		for k, v := range env {
+			codecEnv[k] = v
+		}
+		codecEnv["MP_DIAGNOSTICS_ADDR"] = mediaProcessAddress(t)
+		codecEnv["MP_SCRATCH_DIR"] = t.TempDir()
+		codecLog := startMediaProcess(t, codecEnv, "codec-worker")
+		verifyMediaCodecOutcome(t, repository, objectsClient, admins[1], in.Fence, codecKind, len(payload), &readyResults, codecLog, controlLog)
 	}
 	var misplaced int
 	if err := admins[0].QueryRow(ctx, `SELECT count(*) FROM app.physical_assets WHERE owner_id=$1`, quotaOwnerB).Scan(&misplaced); err != nil || misplaced != 0 {

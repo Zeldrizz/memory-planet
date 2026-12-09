@@ -302,6 +302,24 @@ CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
+CREATE DATABASE mp_media_codec_image OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_codec_image FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_codec_image TO mp_media_runtime,mp_media_migration;
+\connect mp_media_codec_image
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
+CREATE DATABASE mp_media_codec_video OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_codec_video FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_codec_video TO mp_media_runtime,mp_media_migration;
+\connect mp_media_codec_video
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_inventory OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_inventory FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_inventory TO mp_media_runtime,mp_media_migration;
