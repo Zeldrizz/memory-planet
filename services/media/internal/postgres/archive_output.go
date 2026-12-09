@@ -134,8 +134,8 @@ func (s *Store) BeginArchiveWrite(
 }
 func (s *Store) FinishArchiveWrite(ctx context.Context, w archiveio.Write, settled bool) error {
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		if w.Workflow.RecoveryEpoch != s.Epoch {
-			return fault.New("state_conflict")
+		if err := lockArchiveWriteBinding(ctx, tx, w, s.Epoch, nil); err != nil {
+			return err
 		}
 		_, err := tx.Exec(
 			ctx,

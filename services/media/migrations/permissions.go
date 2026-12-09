@@ -104,6 +104,7 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	DeniedFunctions: []string{
 		"app.guard_media_job_binding()",
+		"app.guard_archive_write_binding()",
 		"app.guard_economy_request_binding()",
 		"app.guard_economy_command_binding()",
 		"app.guard_quota_command()",
