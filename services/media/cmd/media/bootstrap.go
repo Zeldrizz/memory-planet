@@ -22,9 +22,9 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 		if len(args) != 2 {
 			return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")
 		}
-	case "initialize-quota-policy", "initialize-quota-coordinator":
+	case "initialize-quota-policy", "initialize-quota-coordinator", "initialize-runtime":
 		if len(args) != 1 {
-			return true, errors.New("quota initializer takes no arguments")
+			return true, errors.New("Media initializer takes no arguments")
 		}
 	default:
 		return false, nil
@@ -69,6 +69,9 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 	}
 	if args[0] == "initialize-quota-coordinator" {
 		return true, postgres.InitializeQuotaCoordinator(deadline, catalog, dsns)
+	}
+	if args[0] == "initialize-runtime" {
+		return true, postgres.InitializeRuntime(deadline, catalog, dsns)
 	}
 	return true, postgres.InitializeArchiveCapacity(deadline, catalog, dsns, limit)
 }

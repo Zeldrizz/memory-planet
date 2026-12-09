@@ -100,6 +100,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.schema_migrations",
 	},
 	Denied: []string{
+		"app.media_runtime_genesis",
 		"runtime.control_placement",
 		"runtime.shard_identity",
 		"runtime.bucket_routes",
@@ -107,6 +108,7 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	Sequences: []string{"app.quota_workflows_ordinal_seq"},
 	Execute: []string{
+		"app.require_media_runtime(expected_shard text, expected_control text, expected_epoch uuid, expected_version bigint, expected_digest bytea)",
 		shards.OwnerBucketSignature,
 		shards.RequireBucketSignature,
 		shards.ShardSignature,
@@ -120,6 +122,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.advance_usage_from_quota()",
 	},
 	DeniedFunctions: []string{
+		"app.guard_media_runtime_genesis()",
 		"app.guard_quota_policy_genesis()",
 		"app.guard_quota_workflow()",
 		"app.guard_quota_workflow_receipt()",

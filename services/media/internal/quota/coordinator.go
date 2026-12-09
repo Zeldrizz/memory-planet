@@ -49,17 +49,22 @@ func (c Coordinator) Once(ctx context.Context) (worked bool, resultErr error) {
 		return false, errors.New("quota coordinator dependencies required")
 	}
 	token := uuid.NewString()
+	phase := "claim"
 	// Claim COMMIT may be durable even when its acknowledgement is lost. Exact
 	// token cleanup waits for that transaction without releasing a successor.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		resultErr = errors.Join(resultErr, c.Repository.ReleaseQuota(cleanup, token))
+		releaseErr := c.Repository.ReleaseQuota(cleanup, token)
+		if resultErr != nil || releaseErr != nil {
+			resultErr = &stepFailure{phase: phase, operation: resultErr, release: releaseErr}
+		}
 	}()
 	work, err := c.Repository.ClaimQuota(ctx, token)
 	if err != nil || work == nil {
 		return false, err
 	}
+	phase = work.State
 	switch work.State {
 	case "QUEUED":
 		return true, c.Repository.PrepareQuota(ctx, *work)
@@ -108,3 +113,13 @@ func (c Coordinator) Once(ctx context.Context) (worked bool, resultErr error) {
 		return true, fault.New("state_conflict")
 	}
 }
+
+// Keep the failed operation distinct from lease cleanup in diagnostics while
+// preserving errors.Is/As for every wrapped cause. No dependency text is logged.
+type stepFailure struct {
+	phase              string
+	operation, release error
+}
+
+func (e *stepFailure) Error() string   { return "quota workflow step failed" }
+func (e *stepFailure) Unwrap() []error { return []error{e.operation, e.release} }

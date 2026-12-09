@@ -20,7 +20,12 @@ import (
 var ErrBusy = errors.New("database shard admission is full")
 var ErrRouteUnavailable = errors.New("database bucket route is unavailable")
 
+// TransactionGuard runs inside ordinary routed SQL roots after the catalogue
+// fence and before the service callback. It must not perform external I/O.
+type TransactionGuard func(context.Context, pgx.Tx, Route) error
+
 type Options struct {
+	TransactionGuard TransactionGuard
 	MaxConnsPerShard int32
 	MaxInFlight      int
 	MaxPending       int
@@ -45,6 +50,7 @@ type shard struct {
 }
 
 type Router struct {
+	guard         TransactionGuard
 	catalog       *Catalog
 	shards        map[string]*shard
 	active        chan struct{}
@@ -63,6 +69,7 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		return nil, errors.New("invalid database shard pool or admission limits")
 	}
 	r := &Router{
+		guard:     options.TransactionGuard,
 		catalog:   catalog,
 		shards:    make(map[string]*shard),
 		active:    make(chan struct{}, options.MaxInFlight),
@@ -310,6 +317,11 @@ func (r *Router) withRoute(ctx context.Context, route Route, fn func(context.Con
 			return ErrRouteUnavailable
 		}
 		return err
+	}
+	if r.guard != nil {
+		if err = r.guard(ctx, tx, route); err != nil {
+			return routeError(err)
+		}
 	}
 	if err = fn(ctx, tx, route); err != nil {
 		return err
