@@ -58,7 +58,7 @@ func (s Service) Prepare(ctx context.Context, input wire.Preparation) (wire.Prep
 		if s.Archives == nil {
 			return wire.Prepared{}, fault.New("dependency_unavailable")
 		}
-		archive, err := s.Archives.Proof(ctx, input.Import.ID)
+		archive, err := s.Archives.Proof(ctx, input.Import.ID, input.Fence.OwnerID)
 		if err != nil {
 			return wire.Prepared{}, err
 		}

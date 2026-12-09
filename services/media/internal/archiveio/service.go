@@ -40,7 +40,7 @@ type Identity interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Authority interface {
-	Proof(context.Context, string) (wire.Proof, error)
+	Proof(context.Context, string, string) (wire.Proof, error)
 }
 type Inclusion interface {
 	Check(context.Context, wire.InclusionQuery) (wire.Inclusion, error)
@@ -62,7 +62,7 @@ func (s Service) admit(ctx context.Context, w wire.Workflow, mode string) (ident
 	if err := Validate(w, s.Epoch); err != nil {
 		return status, err
 	}
-	proof, err := s.Authority.Proof(ctx, w.ID)
+	proof, err := s.Authority.Proof(ctx, w.ID, w.OwnerID)
 	if err != nil {
 		return status, err
 	}
@@ -204,10 +204,19 @@ func (s Service) Content(ctx context.Context, q wire.SourceQuery) (Content, erro
 
 type HTTPAuthority struct{ RPC servicehttp.RPC }
 
-func (h HTTPAuthority) Proof(ctx context.Context, id string) (wire.Proof, error) {
+func (h HTTPAuthority) Proof(ctx context.Context, id, owner string) (wire.Proof, error) {
+	if !upload.ValidID(id) || !upload.ValidID(owner) {
+		return wire.Proof{}, fault.New("invalid_request")
+	}
 	var out wire.Proof
-	err := h.RPC.Call(ctx, "GET", "/internal/v1/workflows/"+id, "", nil, &out)
-	return out, err
+	err := h.RPC.Call(ctx, "GET", "/internal/v1/workflows/"+id+"?owner_id="+owner, "", nil, &out)
+	if err != nil {
+		return wire.Proof{}, err
+	}
+	if out.ID != id || out.OwnerID != owner {
+		return wire.Proof{}, fault.New("dependency_unavailable")
+	}
+	return out, nil
 }
 
 type HTTPInclusion struct{ RPC servicehttp.RPC }

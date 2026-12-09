@@ -1612,6 +1612,65 @@ paths:
           $ref: '#/components/responses/Problem'
         '504':
           $ref: '#/components/responses/Problem'
+  /internal/v1/archive-storage/{id}/outputs/{output_id}/content:
+    put:
+      operationId: writeExportArchiveContent
+      summary: Сохранить готовый экспортируемый архив
+      description: Archives передаёт владельца, workflow, поколение и выделенный объект. Media получает подтверждение Archives для этой пары до первой записи. Повтор с неизвестным исходом сверяет сохранённый объект по размеру и SHA-256 и не начинает повторный PUT в S3. Перед публикацией проверяется актуальное состояние workflow.
+      security:
+      - Workload: []
+      x-caller: archives
+      x-scenarios: [SUPPORT]
+      x-idempotency: owner-workflow-generation-output
+      x-retry-policy: После обрыва или 503 допускается повтор с тем же владельцем, workflow, поколением, ID объекта и байтами. Неизвестный результат внешней записи не даёт разрешения записать объект заново.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: output_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: owner_id
+        in: query
+        required: true
+        description: Ровно один непустой канонический UUID владельца.
+        schema: {type: string, format: uuid}
+      - name: generation
+        in: query
+        required: true
+        schema: {type: integer, minimum: 1}
+      - name: Content-Length
+        in: header
+        required: true
+        schema: {type: integer, minimum: 1, maximum: 34359738368}
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Архив проверен и доступен для последующего скачивания с проверкой доступа.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, bytes, sha256, ready]
+                properties:
+                  id: {type: string, format: uuid}
+                  bytes: {type: integer, minimum: 1, maximum: 34359738368}
+                  sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+                  ready: {type: boolean, const: true}
+        '403':
+          description: Роль из сертификата не имеет доступа к этому маршруту.
+          content:
+            text/plain:
+              schema: {type: string}
+        default:
+          $ref: '#/components/responses/Problem'
 components:
   securitySchemes:
     Workload:

@@ -88,7 +88,7 @@ func writeOutput(
 	request, err := http.NewRequestWithContext(
 		ctx,
 		"PUT",
-		endpoint+"/internal/v1/archive-storage/"+j.ID+"/outputs/"+output.ID+"/content?generation="+strconv.FormatInt(
+		endpoint+"/internal/v1/archive-storage/"+j.ID+"/outputs/"+output.ID+"/content?owner_id="+j.OwnerID+"&generation="+strconv.FormatInt(
 			j.Generation,
 			10,
 		),

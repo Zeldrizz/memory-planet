@@ -36,7 +36,7 @@ type Identity interface {
 	Status(context.Context, string) (identity.AccountStatus, error)
 }
 type Authority interface {
-	Proof(context.Context, string) (wire.Proof, error)
+	Proof(context.Context, string, string) (wire.Proof, error)
 }
 type Service struct {
 	Files      FileRepository
@@ -57,7 +57,7 @@ func (s Service) admit(ctx context.Context, w wire.Workflow, closing bool) (iden
 		w.RecoveryEpoch != s.Epoch {
 		return out, fault.New("invalid_request")
 	}
-	proof, err := s.Authority.Proof(ctx, w.ID)
+	proof, err := s.Authority.Proof(ctx, w.ID, w.OwnerID)
 	if err != nil {
 		return out, err
 	}

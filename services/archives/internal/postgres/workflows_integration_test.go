@@ -280,3 +280,21 @@ func TestExpiredExportRetainsHistoryWithoutDownloadCapability(t *testing.T) {
 		t.Fatal("expired metadata enabled content download")
 	}
 }
+
+func TestWorkflowProofCannotReadAnotherOwnersResource(t *testing.T) {
+	store, status := fixture(t)
+	record, _ := begin(t, store, status)
+	other := status
+	other.ID = uuid.NewString()
+	begin(t, store, other)
+	proof, err := store.Proof(t.Context(), status.ID, record.ID)
+	if err != nil || proof.Workflow != record.Workflow {
+		t.Fatal(proof, err)
+	}
+	if proof, err := store.Proof(t.Context(), other.ID, record.ID); fault.Code(err) != "resource_not_found" || proof.ID != "" {
+		t.Fatal("co-located owner read workflow", proof, err)
+	}
+	if proof, err := store.Proof(t.Context(), "", record.ID); fault.Code(err) != "invalid_request" || proof.ID != "" {
+		t.Fatal("ownerless workflow lookup", proof, err)
+	}
+}

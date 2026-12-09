@@ -61,7 +61,7 @@ func (f *archiveProofFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	f.mu.Lock()
 	proof, ok := f.proofs[strings.TrimPrefix(r.URL.Path, prefix)]
 	f.mu.Unlock()
-	if !ok {
+	if !ok || proof.OwnerID != r.URL.Query().Get("owner_id") {
 		_ = servicehttp.JSON(w, 404, map[string]string{"code": "resource_not_found"})
 		return
 	}

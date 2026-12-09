@@ -137,7 +137,18 @@ func (s *Store) Workflow(ctx context.Context, id string) (workflow.Record, error
 	)
 	return out, err
 }
-func (s *Store) Proof(ctx context.Context, id string) (wire.Proof, error) {
-	out, err := s.Workflow(ctx, id)
-	return out.Proof, err
+func (s *Store) Proof(ctx context.Context, owner, id string) (wire.Proof, error) {
+	if !workflow.ValidID(owner) || !workflow.ValidID(id) {
+		return wire.Proof{}, fault.New("invalid_request")
+	}
+	var out wire.Proof
+	err := s.InTx(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id::text,owner_id::text,kind,generation,owner_generation,recovery_epoch::text,state,closed,expires_at
+            FROM app.workflows WHERE id=$1 AND owner_id=$2 AND recovery_epoch=$3`, id, owner, s.Epoch).
+			Scan(&out.ID, &out.OwnerID, &out.Kind, &out.Generation, &out.OwnerGeneration, &out.RecoveryEpoch, &out.State, &out.Closed, &out.ExpiresAt)
+	})
+	if err != nil {
+		return wire.Proof{}, err
+	}
+	return out, nil
 }
