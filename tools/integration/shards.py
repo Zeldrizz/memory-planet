@@ -274,6 +274,15 @@ CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
+CREATE DATABASE mp_media_workflows OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_workflows FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_workflows TO mp_media_runtime,mp_media_migration;
+\connect mp_media_workflows
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_quotas OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_quotas FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_quotas TO mp_media_runtime,mp_media_migration;
@@ -762,6 +771,8 @@ def verify_media_control_cli(state: Path, application: Path, epoch: str, nodes: 
         command(str(application), "initialize-archive-capacity", str(256 << 30), env=env, timeout=70)
     for _ in range(2):
         command(str(application), "initialize-quota-policy", env=env, timeout=70)
+    for _ in range(2):
+        command(str(application), "initialize-quota-coordinator", env=env, timeout=70)
     for node in nodes:
         owned(node["container"], token)
         sql(node["container"], r"""
@@ -773,7 +784,10 @@ DO $$BEGIN
           AND seed.recovery_epoch=identity.recovery_epoch
           AND seed.ready=(identity.shard_id='shard-a'))
        OR EXISTS(SELECT FROM app.storage_accounts WHERE policy_applied_version IS NOT NULL)
-       OR EXISTS(SELECT FROM app.quota_policy_revisions) THEN
+       OR EXISTS(SELECT FROM app.quota_policy_revisions)
+       OR ((SELECT shard_id='shard-a' FROM runtime.shard_identity WHERE singleton)
+           IS DISTINCT FROM EXISTS(SELECT FROM app.quota_coordinator_genesis WHERE singleton))
+       OR EXISTS(SELECT FROM app.quota_workflows) THEN
         RAISE EXCEPTION 'quota CLI reset data or skipped feature genesis';
     END IF;
 END;$$;
@@ -980,6 +994,17 @@ def run(image: str) -> None:
         # Policy genesis/projection has its own nonempty cohort. Finish its
         # physical-failure phase before releasing this database: retaining all
         # completed schemas would exceed the fixed PostgreSQL tmpfs budget.
+        verify(binaries[4], "TestRoutedQuotaWorkflows")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[4], "TestQuotaWorkflowWithUnavailableControl")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_media_workflows;")
         verify(binaries[4], "TestRoutedMediaPolicy")
         owned(name, token)
         command("docker", "pause", name)

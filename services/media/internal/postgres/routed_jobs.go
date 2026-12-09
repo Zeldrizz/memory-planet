@@ -14,8 +14,8 @@ import (
 	"memoryplanet/platform/shards"
 )
 
-// Quota policy receipts are control work and are not routed as private owner
-// jobs. Every kind here has a durable storage owner and an immutable resource.
+// Every kind has a durable owner and immutable resource. Quota delivery belongs
+// to the admission author, independently of the account whose limit changed.
 func mediaJobAggregate(kind string) string {
 	switch kind {
 	case "UPLOAD_INIT", "UPLOAD_COMPLETE":
@@ -30,6 +30,8 @@ func mediaJobAggregate(kind string) string {
 		return "privacy_intent"
 	case "ACCOUNT_CLEANUP":
 		return "account_deletion"
+	case "QUOTA_RECEIPT":
+		return "quota_command"
 	case "MEDIA_ECONOMY":
 		return "economy"
 	default:
@@ -70,7 +72,7 @@ func NewRoutedJobs(router *shards.Router) (*RoutedJobs, error) {
 // scan connection. A concurrent claimant or an exhausted lead is retried within
 // the same bounded call; neither may hide ready work behind an empty result.
 func (r *RoutedJobs) Claim(ctx context.Context, kinds []string, role string) (*jobs.Job, error) {
-	if len(kinds) == 0 || len(kinds) > 14 || role == "" || len(role) > 128 || strings.ContainsAny(role, "\x00\r\n") {
+	if len(kinds) == 0 || len(kinds) > 15 || role == "" || len(role) > 128 || strings.ContainsAny(role, "\x00\r\n") {
 		return nil, fault.New("invalid_request")
 	}
 	kinds = slices.Clone(kinds)

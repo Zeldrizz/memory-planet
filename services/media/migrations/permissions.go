@@ -46,6 +46,10 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.privacy_intents",
 		"app.privacy_replays",
 		"app.quota_commands",
+		"app.quota_workflows",
+		"app.quota_coordinator_state",
+		"app.quota_projection_receipts",
+		"app.quota_override_receipts",
 		"app.runtime_control",
 		"app.storage_accounts",
 		"app.storage_policy",
@@ -63,6 +67,7 @@ var runtimePolicy = migration.RuntimePolicy{
 	ReadOnly: []string{
 		"app.archive_global_capacity",
 		"app.quota_policy_genesis",
+		"app.quota_coordinator_genesis",
 		"app.quota_policy_revisions",
 		"app.import_file_continuations",
 		"app.restore_account_fences",
@@ -100,7 +105,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.bucket_routes",
 		"runtime.restore_history",
 	},
-	Sequences: []string{},
+	Sequences: []string{"app.quota_workflows_ordinal_seq"},
 	Execute: []string{
 		shards.OwnerBucketSignature,
 		shards.RequireBucketSignature,
@@ -116,6 +121,8 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	DeniedFunctions: []string{
 		"app.guard_quota_policy_genesis()",
+		"app.guard_quota_workflow()",
+		"app.guard_quota_workflow_receipt()",
 		"app.guard_quota_policy_revision()",
 		"app.guard_storage_policy_projection()",
 		"app.guard_media_job_binding()",
