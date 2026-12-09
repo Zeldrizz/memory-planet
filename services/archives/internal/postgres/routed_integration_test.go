@@ -29,7 +29,7 @@ import (
 
 const archiveHealthyOwner = "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93"
 
-func archiveRouter(t *testing.T, sql testkit.SQLShardFixture) (*shards.Catalog, *shards.Router) {
+func archiveCatalog(t *testing.T, sql testkit.SQLShardFixture) (*shards.Catalog, string) {
 	t.Helper()
 	spec := shards.Spec{
 		Format: 1, Service: "archives", MapVersion: 1, RecoveryEpoch: sql.Epoch,
@@ -50,13 +50,19 @@ func archiveRouter(t *testing.T, sql testkit.SQLShardFixture) (*shards.Catalog, 
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	catalog, directory, err := shards.Load(path)
+	catalog, _, err := shards.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return catalog, path
+}
+
+func archiveRouter(t *testing.T, sql testkit.SQLShardFixture) (*shards.Catalog, *shards.Router) {
+	t.Helper()
+	catalog, path := archiveCatalog(t, sql)
 	options := shards.DefaultOptions()
 	options.MaxConnsPerShard = 1
-	router, err := shards.Open(t.Context(), catalog, directory, options)
+	router, err := shards.Open(t.Context(), catalog, filepath.Dir(path), options)
 	if err != nil {
 		t.Fatal(err)
 	}
