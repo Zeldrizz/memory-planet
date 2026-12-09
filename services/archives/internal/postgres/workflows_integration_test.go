@@ -49,7 +49,7 @@ func fixture(t *testing.T) (*postgres.Store, identity.AccountStatus) {
 
 func begin(
 	t *testing.T,
-	s *postgres.Store,
+	s workflow.Repository,
 	status identity.AccountStatus,
 ) (workflow.Record, workflow.Command) {
 	t.Helper()
@@ -61,7 +61,7 @@ func begin(
 	}
 	return r, c
 }
-func claim(t *testing.T, s *postgres.Store, owner, id string) workflow.Lease {
+func claim(t *testing.T, s workflow.Repository, owner, id string) workflow.Lease {
 	t.Helper()
 	j, err := s.Claim(context.Background(), workflow.Reference{OwnerID: owner, ID: id})
 	if err != nil || j == nil {
@@ -69,7 +69,7 @@ func claim(t *testing.T, s *postgres.Store, owner, id string) workflow.Lease {
 	}
 	return *j
 }
-func snapshot(t *testing.T, s *postgres.Store, r workflow.Record, count int64) {
+func snapshot(t *testing.T, s workflow.Repository, r workflow.Record, count int64) {
 	t.Helper()
 	j := claim(t, s, r.OwnerID, r.ID)
 	in := wire.Snapshot{

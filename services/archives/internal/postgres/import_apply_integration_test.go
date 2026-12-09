@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"memoryplanet/archives/internal/format"
-	"memoryplanet/archives/internal/postgres"
+	"memoryplanet/archives/internal/importer"
 	"memoryplanet/archives/internal/workflow"
 	wire "memoryplanet/contracts/archives"
 	"memoryplanet/contracts/attachments"
@@ -22,9 +22,14 @@ import (
 	"memoryplanet/platform/fault"
 )
 
+type importPreparationRepository interface {
+	workflow.Repository
+	importer.Repository
+}
+
 func validatedImport(
 	t *testing.T,
-	s *postgres.Store,
+	s importPreparationRepository,
 	owner identity.AccountStatus,
 	items []format.Item,
 ) string {
