@@ -54,7 +54,7 @@ func (s *Store) RetainedForDeletion(
 		if !durable {
 			return fault.New("state_conflict")
 		}
-		copies, err = retainedCopies(ctx, tx, asset, manifest)
+		copies, err = retainedCopies(ctx, tx, claim.OwnerID, asset, manifest, s.Epoch)
 		return err
 	})
 	return copies, required, err

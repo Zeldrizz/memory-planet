@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,38 +23,37 @@ func economyWork(ctx context.Context, tx pgx.Tx, job jobs.Job, epoch string) (*e
 		return nil, false, err
 	}
 	var asset string
-	if err := tx.QueryRow(ctx, `SELECT asset_id::text FROM app.economy_requests WHERE id=$1 AND owner_id=$2`, job.AggregateID, job.OwnerID).
+	if err := tx.QueryRow(ctx, `SELECT asset_id::text FROM app.economy_requests WHERE id=$1 AND owner_id=$2 AND recovery_epoch=$3`, job.AggregateID, job.OwnerID, epoch).
 		Scan(&asset); err != nil {
 		return nil, false, err
 	}
-	var state, manifest string
+	var state, manifest, memory, uploadID, original string
 	var generation, memoryGeneration int64
 	var originalAvailable bool
-	if err := tx.QueryRow(ctx, `SELECT state,generation,memory_generation,coalesce(manifest_id::text,''),original_available
-        FROM app.physical_assets WHERE id=$1 FOR UPDATE`, asset).
-		Scan(&state, &generation, &memoryGeneration, &manifest, &originalAvailable); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT state,generation,memory_generation,coalesce(manifest_id::text,''),original_available,
+            memory_id::text,upload_id::text,original_blob_id::text
+        FROM app.physical_assets WHERE id=$1 AND owner_id=$2 AND recovery_epoch=$3 FOR UPDATE`, asset, job.OwnerID, epoch).
+		Scan(&state, &generation, &memoryGeneration, &manifest, &originalAvailable, &memory, &uploadID, &original); err != nil {
 		return nil, false, err
 	}
-	work := &economy.Work{}
-	var raw []byte
-	var due bool
-	if err := tx.QueryRow(ctx, `SELECT admission,state,apply_after<=clock_timestamp() FROM app.economy_requests WHERE id=$1 AND recovery_epoch=$2 FOR UPDATE`, job.AggregateID, epoch).
-		Scan(&raw, &work.State, &due); err != nil {
+	record, err := readEconomyRecord(ctx, tx, job.OwnerID, job.AggregateID, epoch, true)
+	if err != nil {
 		return nil, false, err
 	}
-	if err := json.Unmarshal(raw, &work.Admission); err != nil {
-		return nil, false, err
+	a := record.admission
+	if a.Fence.MemoryID != memory || a.Fence.UploadID != uploadID || record.original != original || job.Generation != a.Fence.AssetGeneration {
+		return nil, false, fault.New("dependency_unavailable")
 	}
 	if err := jobFence(ctx, tx, job); err != nil {
 		return nil, false, err
 	}
-	a := work.Admission
+	work := &economy.Work{Admission: a, State: record.state}
 	valid := !tombstone && ownerGeneration == a.Fence.OwnerGeneration && state == "READY" &&
 		generation == a.Fence.AssetGeneration &&
 		memoryGeneration <= a.Fence.MemoryGeneration &&
 		manifest == a.ManifestID &&
 		originalAvailable &&
-		due
+		record.due
 	return work, valid, nil
 }
 
@@ -74,33 +72,35 @@ func economySuitable(ctx context.Context, tx pgx.Tx, a wire.Admission) error {
 	return nil
 }
 
-func retainedCopies(ctx context.Context, db Database, asset, manifest string) ([]economy.Copy, error) {
-	rows, err := db.Query(
-		ctx,
-		`SELECT b.object_key,b.sha256,b.actual_bytes FROM app.physical_variants v JOIN app.blob_objects b ON b.id=v.blob_id
-        WHERE v.asset_id=$1 AND v.manifest_id=$2 AND v.metadata_sanitized AND b.state='AVAILABLE'
-        AND b.sha256=v.sha256 AND b.actual_bytes=v.bytes
-        AND NOT EXISTS(SELECT 1 FROM app.physical_variants x JOIN app.blob_objects xb ON xb.id=x.blob_id
-            WHERE x.asset_id=$1 AND x.manifest_id=$2 AND (NOT x.metadata_sanitized OR xb.state<>'AVAILABLE'
-                OR xb.sha256 IS NULL OR xb.sha256<>x.sha256 OR xb.actual_bytes IS NULL OR xb.actual_bytes<>x.bytes OR xb.actual_bytes<=0))
-        ORDER BY v.id`,
-		asset,
-		manifest,
-	)
+func retainedCopies(ctx context.Context, db Database, owner, asset, manifest, epoch string) ([]economy.Copy, error) {
+	rows, err := db.Query(ctx, `SELECT b.object_key,b.sha256,b.actual_bytes
+        FROM app.physical_assets a JOIN app.physical_variants v ON v.asset_id=a.id
+        JOIN app.blob_objects b ON b.id=v.blob_id
+        WHERE a.id=$1 AND a.owner_id=$3 AND a.recovery_epoch=$4 AND a.manifest_id=$2
+        AND v.manifest_id=$2 AND v.generation=a.generation AND v.metadata_sanitized
+        AND b.owner_id=a.owner_id AND b.asset_id=a.id AND b.recovery_epoch=a.recovery_epoch
+        AND b.state='AVAILABLE' AND b.health='HEALTHY' AND b.sha256=v.sha256 AND b.actual_bytes=v.bytes AND b.actual_bytes>0
+        AND NOT EXISTS(SELECT 1 FROM app.physical_variants x LEFT JOIN app.blob_objects xb ON xb.id=x.blob_id
+            WHERE x.asset_id=a.id AND x.manifest_id=$2 AND NOT coalesce(
+                x.generation=a.generation AND x.metadata_sanitized AND xb.owner_id=a.owner_id AND xb.asset_id=a.id
+                AND xb.recovery_epoch=a.recovery_epoch AND xb.state='AVAILABLE' AND xb.health='HEALTHY' AND xb.sha256=x.sha256
+                AND xb.actual_bytes=x.bytes AND xb.actual_bytes>0,false))
+        ORDER BY v.id`, asset, manifest, owner, epoch)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var copies []economy.Copy
 	for rows.Next() {
-		var c economy.Copy
-		if err = rows.Scan(&c.Key, &c.SHA256, &c.Bytes); err != nil {
+		var copy economy.Copy
+		if err := rows.Scan(&copy.Key, &copy.SHA256, &copy.Bytes); err != nil {
 			return nil, err
 		}
-		copies = append(copies, c)
+		copies = append(copies, copy)
 	}
 	return copies, rows.Err()
 }
+
 func (s *Store) EconomyWork(ctx context.Context, job jobs.Job) (*economy.Work, error) {
 	var out *economy.Work
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
@@ -120,7 +120,7 @@ func (s *Store) EconomyWork(ctx context.Context, job jobs.Job) (*economy.Work, e
 			return err
 		}
 		a := work.Admission
-		work.Copies, err = retainedCopies(ctx, tx, a.Fence.AssetID, a.ManifestID)
+		work.Copies, err = retainedCopies(ctx, tx, a.Fence.OwnerID, a.Fence.AssetID, a.ManifestID, s.Epoch)
 		if err != nil {
 			return err
 		}
@@ -150,16 +150,16 @@ func (s *Store) BeginEconomyApply(ctx context.Context, job jobs.Job) error {
 	})
 }
 func (s *Store) EconomyApplication(ctx context.Context, owner, id string) (wire.Application, error) {
-	var out wire.Application
-	var raw []byte
-	err := s.Pool.QueryRow(ctx, `SELECT admission,state FROM app.economy_requests WHERE id=$1 AND owner_id=$3 AND state='APPLYING' AND recovery_epoch=$2`, id, s.Epoch, owner).
-		Scan(&raw, &out.State)
+	record, err := readEconomyRecord(ctx, s.Pool, owner, id, s.Epoch, false)
 	if err != nil {
-		return out, Translate(err)
+		return wire.Application{}, Translate(err)
 	}
-	err = json.Unmarshal(raw, &out.Admission)
-	return out, err
+	if record.state != "APPLYING" {
+		return wire.Application{}, fault.New("resource_not_found")
+	}
+	return wire.Application{Admission: record.admission, State: record.state}, nil
 }
+
 func (s *Store) FailEconomy(ctx context.Context, job jobs.Job, code string) error {
 	if code != "asset_changed" && code != "retained_copy_integrity_failed" {
 		return fault.New("invalid_request")
@@ -208,7 +208,7 @@ func (s *Store) FinishEconomyApply(
 			return err
 		}
 		var original string
-		if err = tx.QueryRow(ctx, `SELECT original_blob_id::text FROM app.economy_requests WHERE id=$1`, job.AggregateID).
+		if err = tx.QueryRow(ctx, `SELECT original_blob_id::text FROM app.economy_requests WHERE id=$1 AND owner_id=$2 AND recovery_epoch=$3`, job.AggregateID, job.OwnerID, s.Epoch).
 			Scan(&original); err != nil {
 			return err
 		}
@@ -234,9 +234,9 @@ func (s *Store) FinishEconomyApply(
 		}
 		tag, err := tx.Exec(
 			ctx,
-			`UPDATE app.blob_objects SET state='RETIRED',retirement_id=$2 WHERE id=$1 AND state='AVAILABLE'`,
-			original,
-			a.ID,
+			`UPDATE app.blob_objects SET state='RETIRED',retirement_id=$2
+                WHERE id=$1 AND owner_id=$3 AND asset_id=$4 AND recovery_epoch=$5 AND state='AVAILABLE'`,
+			original, a.ID, job.OwnerID, a.Fence.AssetID, s.Epoch,
 		)
 		if err != nil {
 			return err

@@ -18,7 +18,7 @@ const economyQuery = `SELECT a.id::text,
     coalesce(ob.actual_bytes,0),coalesce(copies.bytes,0),coalesce(v.id::text,''),coalesce(v.mime,''),
     coalesce(v.width,0),coalesce(v.height,0),r.apply_after,
     a.state='READY' AND a.generation=$7 AND $9='READY' AND a.kind<>'ATTACHMENT'
-        AND a.original_available AND ob.state='AVAILABLE' AND ob.sha256 IS NOT NULL
+        AND a.original_available AND ob.state='AVAILABLE' AND ob.health='HEALTHY' AND ob.sha256 IS NOT NULL
         AND coalesce(a.metadata->>'economy_safe','false')='true'
         AND v.id IS NOT NULL AND copies.healthy AND copies.bytes>0 AND copies.bytes<ob.actual_bytes
     FROM app.physical_assets a JOIN app.blob_objects ob ON ob.id=a.original_blob_id AND ob.owner_id=a.owner_id AND ob.asset_id=a.id AND ob.recovery_epoch=a.recovery_epoch
@@ -27,7 +27,7 @@ const economyQuery = `SELECT a.id::text,
         AND v.role=CASE WHEN a.kind='IMAGE' THEN 'DISPLAY' ELSE 'PLAYBACK' END AND v.metadata_sanitized
     LEFT JOIN LATERAL (
         SELECT sum(CASE WHEN b.owner_id=a.owner_id AND b.asset_id=a.id AND b.recovery_epoch=a.recovery_epoch THEN b.actual_bytes ELSE 0 END) bytes,
-            bool_and(coalesce(b.owner_id=a.owner_id AND b.asset_id=a.id AND b.recovery_epoch=a.recovery_epoch AND b.state='AVAILABLE' AND b.sha256=mv.sha256 AND b.actual_bytes=mv.bytes AND b.actual_bytes>0 AND mv.metadata_sanitized,false)) healthy
+            bool_and(coalesce(b.owner_id=a.owner_id AND b.asset_id=a.id AND b.recovery_epoch=a.recovery_epoch AND b.state='AVAILABLE' AND b.health='HEALTHY' AND b.sha256=mv.sha256 AND b.actual_bytes=mv.bytes AND b.actual_bytes>0 AND mv.metadata_sanitized,false)) healthy
         FROM app.physical_variants mv JOIN app.blob_objects b ON b.id=mv.blob_id
         WHERE mv.asset_id=a.id AND mv.manifest_id=a.manifest_id
     ) copies ON true

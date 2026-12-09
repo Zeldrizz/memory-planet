@@ -853,7 +853,7 @@ def run(image: str) -> None:
         verify(binaries[0], "TestSQLShardRouting|TestSQLPreparedParticipants")
         verify(binaries[3], "|".join(MEMORIES_CASES))
         checkpoint_fixture(nodes, token)
-        verify(binaries[4], "TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
+        verify(binaries[4], "TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle")
         verify(binaries[2], "TestIdentityRoutedLookup|TestRoutedRegistration|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         release_completed_genesis(nodes, token)
         checkpoint_fixture(nodes, token)
@@ -868,7 +868,7 @@ def run(image: str) -> None:
             )
             verify(binaries[0], "TestRouterIsolatesPausedPrimary|TestPreparedWithUnrelatedPausedPrimary")
             verify(binaries[3], "|".join(MEMORIES_PAUSED_CASES))
-            verify(binaries[4], "TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
+            verify(binaries[4], "TestMediaErasureWithUnrelatedPausedPrimary|TestMediaUploadsWithUnrelatedPausedPrimary|TestMediaJobsWithUnrelatedPausedPrimary|TestMediaLifecycleWithUnrelatedPausedPrimary")
             verify(binaries[1], "TestRoutedConsumerWithUnrelatedPausedPrimary")
             verify(
                 binaries[2],
