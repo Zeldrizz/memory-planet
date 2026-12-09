@@ -10,6 +10,7 @@ import (
 	wire "memoryplanet/contracts/administration"
 	"memoryplanet/media/internal/upload"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/shards"
 )
 
 func validateQuotaPolicyAdmission(in wire.Admission) error {
@@ -49,11 +50,13 @@ func (r *RoutedRepository) ProjectQuotaPolicy(ctx context.Context, shardID strin
 	// shared pins to drain before this short, account-free projection commits.
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	err := r.router.WithShard(ctx, shardID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `SELECT app.apply_quota_policy_projection($1,$2,$3,$4,$5,$6)`,
-			in.Command.ExpectedVersion+1, in.ID, in.BindingHash, in.Command.Change.LimitBytes,
-			in.Command.Change.ApplyToAll, in.State == "ACCEPTED")
-		return err
+	err := shards.RetryAdmission(ctx, func(ctx context.Context) error {
+		return r.router.WithShard(ctx, shardID, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT app.apply_quota_policy_projection($1,$2,$3,$4,$5,$6)`,
+				in.Command.ExpectedVersion+1, in.ID, in.BindingHash, in.Command.Change.LimitBytes,
+				in.Command.Change.ApplyToAll, in.State == "ACCEPTED")
+			return err
+		})
 	})
 	if err != nil {
 		return wire.Policy{}, routedError(err)
@@ -63,7 +66,7 @@ func (r *RoutedRepository) ProjectQuotaPolicy(ctx context.Context, shardID strin
 
 func (r *RoutedRepository) quotaPolicyReady(ctx context.Context) error {
 	digest := r.router.Catalog().ControlCommitment()
-	return r.withControl(ctx, func(ctx context.Context, store *Store) error {
+	return r.withQuotaControl(ctx, func(ctx context.Context, store *Store) error {
 		var ready bool
 		err := store.Pool.QueryRow(ctx, `SELECT ready FROM app.quota_policy_genesis
             WHERE singleton AND shard_id=$1 AND control_shard=$1 AND recovery_epoch=$2

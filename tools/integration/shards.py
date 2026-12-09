@@ -320,6 +320,15 @@ CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
+CREATE DATABASE mp_media_quota_pressure OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_quota_pressure FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_quota_pressure TO mp_media_runtime,mp_media_migration;
+\connect mp_media_quota_pressure
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_inventory OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_inventory FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_inventory TO mp_media_runtime,mp_media_migration;
@@ -1102,7 +1111,9 @@ def run(image: str) -> None:
         for node in nodes:
             owned(node["container"], token)
             sql(node["container"], "DROP DATABASE mp_media_repairs;")
-        verify(binaries[4], "TestRoutedQuotaWorkflows")
+        verify(binaries[4], "TestRoutedQuotaWorkflows|TestQuotaBackgroundAdmission")
+        for node in nodes:
+            sql(node["container"], "DROP DATABASE mp_media_quota_pressure;")
         owned(name, token)
         command("docker", "pause", name)
         try:

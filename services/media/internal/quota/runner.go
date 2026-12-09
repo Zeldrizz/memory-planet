@@ -27,12 +27,7 @@ func (c Coordinator) Run(ctx context.Context, logger *slog.Logger) error {
 		}
 		interval := time.Second
 		if err != nil {
-			event := logger.With(diagnostics.Cause(err))
-			var step *stepFailure
-			if errors.As(err, &step) {
-				event = event.With("phase", step.phase, "operation_failed", step.operation != nil, "lease_release_failed", step.release != nil)
-			}
-			event.Warn("media quota step failed")
+			logStepFailure(logger, err)
 			interval = 2 * time.Second
 		}
 		timer := time.NewTimer(interval)
@@ -44,4 +39,27 @@ func (c Coordinator) Run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+func logStepFailure(logger *slog.Logger, err error) {
+	var step *stepFailure
+	if !errors.As(err, &step) {
+		logger.With(diagnostics.Cause(err)).Warn("media quota step failed")
+		return
+	}
+	primary := step.operation
+	if primary == nil {
+		primary = step.release
+	}
+	event := logger.With(diagnostics.Cause(primary),
+		"phase", step.phase,
+		"operation_failed", step.operation != nil,
+		"lease_release_failed", step.release != nil,
+	)
+	if step.operation != nil && step.release != nil {
+		release := diagnostics.Cause(step.release)
+		release.Key = "lease_release_cause"
+		event = event.With(release)
+	}
+	event.Warn("media quota step failed")
 }

@@ -66,7 +66,7 @@ func (r *RoutedRepository) QuotaOverrideReceipt(ctx context.Context, requested q
 	if err != nil {
 		return nil, err
 	}
-	return ownedResult(ctx, r, w.Admission.Command.TargetID, func(ctx context.Context, s *Store) (*wire.Receipt, error) {
+	return quotaOwnedResult(ctx, r, w.Admission.Command.TargetID, func(ctx context.Context, s *Store) (*wire.Receipt, error) {
 		var out *wire.Receipt
 		err := s.InTx(ctx, func(tx pgx.Tx) error {
 			var err error
@@ -88,7 +88,7 @@ func (r *RoutedRepository) ApplyQuotaOverride(ctx context.Context, requested quo
 	if c.Action != "quota.override" || status != nil && status.ID != c.TargetID {
 		return wire.Receipt{}, fault.New("invalid_request")
 	}
-	return ownedResult(ctx, r, c.TargetID, func(ctx context.Context, s *Store) (wire.Receipt, error) {
+	return quotaOwnedResult(ctx, r, c.TargetID, func(ctx context.Context, s *Store) (wire.Receipt, error) {
 		var out wire.Receipt
 		err := s.InTx(ctx, func(tx pgx.Tx) error {
 			// Serialize duplicate command effects before looking for a retained result.
@@ -194,7 +194,7 @@ func (r *RoutedRepository) StoreActorQuotaReceipt(ctx context.Context, requested
 	if w.Receipt == nil || !w.Receipt.Valid() {
 		return wire.Receipt{}, fault.New("state_conflict")
 	}
-	return ownedResult(ctx, r, w.Admission.Command.ActorID, func(ctx context.Context, s *Store) (wire.Receipt, error) {
+	return quotaOwnedResult(ctx, r, w.Admission.Command.ActorID, func(ctx context.Context, s *Store) (wire.Receipt, error) {
 		out := *w.Receipt
 		err := s.InTx(ctx, func(tx pgx.Tx) error {
 			var owner string

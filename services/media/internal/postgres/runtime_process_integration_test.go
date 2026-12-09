@@ -383,6 +383,16 @@ func exerciseMediaRuntimeProcesses(t *testing.T, database, codecKind string) {
 	controlEnv["MP_DIAGNOSTICS_ADDR"] = mediaProcessAddress(t)
 	controlLog := startMediaProcess(t, controlEnv, "control-worker")
 	t.Cleanup(func() {
+		if os.Getenv("MP_TEST_QUOTA_DIAGNOSTICS") != "true" {
+			return
+		}
+		for _, line := range strings.Split(controlLog.String(), "\n") {
+			if strings.Contains(line, `"message":"media quota step failed"`) {
+				t.Log("quota step diagnostic", line)
+			}
+		}
+	})
+	t.Cleanup(func() {
 		if !t.Failed() {
 			return
 		}
