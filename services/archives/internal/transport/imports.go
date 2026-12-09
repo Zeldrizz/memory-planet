@@ -25,7 +25,7 @@ type ImportCommands interface {
 		context.Context,
 		workflow.Command,
 		uploads.Input,
-		func(context.Context, string) (bool, error),
+		func(context.Context, workflow.Reference) (bool, error),
 	) (importer.Created, error)
 }
 type ImportQueries interface {

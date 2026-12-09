@@ -3,23 +3,24 @@ package workflow
 import (
 	"context"
 	"log/slog"
-	"memoryplanet/platform/correlation"
-	"memoryplanet/platform/telemetry"
 	"time"
 
 	wire "memoryplanet/contracts/archives"
 	"memoryplanet/contracts/attachments"
 	identity "memoryplanet/contracts/identity"
+	"memoryplanet/platform/correlation"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/servicehttp"
+	"memoryplanet/platform/telemetry"
 )
 
 type Repository interface {
 	Retained(context.Context, Lease, wire.CloseReceipt, wire.CloseReceipt) error
 	BeginExport(context.Context, Command, identity.AccountStatus) (Record, error)
-	Workflow(context.Context, string) (Record, error)
+	Workflow(context.Context, Reference) (Record, error)
 	Status(context.Context, identity.AccountStatus, string) (Status, error)
-	Claim(context.Context, string) (*Lease, error)
+	Claim(context.Context, Reference) (*Lease, error)
+	ClaimNext(context.Context) (*Lease, error)
 	SnapshotSaved(context.Context, Lease, wire.Snapshot) error
 	PageSaved(context.Context, Lease, wire.SnapshotPage, int64) error
 	Admitted(context.Context, Lease, wire.Reservation) error
@@ -43,11 +44,31 @@ type Coordinator struct {
 	Memories, Media servicehttp.RPC
 }
 
-func (c Coordinator) Step(ctx context.Context, id string) (advanced bool, result error) {
-	job, err := c.Repository.Claim(ctx, id)
+func (c Coordinator) Step(ctx context.Context, ref Reference) (bool, error) {
+	if !ref.Valid() {
+		return false, fault.New("invalid_request")
+	}
+	job, err := c.Repository.Claim(ctx, ref)
 	if err != nil || job == nil {
 		return false, err
 	}
+	if job.Reference() != ref {
+		return false, fault.New("dependency_unavailable")
+	}
+	return c.process(ctx, job)
+}
+
+// Once advances a background candidate. Concrete API admission always uses
+// Step with an explicit owner and never falls back to this scan.
+func (c Coordinator) Once(ctx context.Context) (bool, error) {
+	job, err := c.Repository.ClaimNext(ctx)
+	if err != nil || job == nil {
+		return false, err
+	}
+	return c.process(ctx, job)
+}
+
+func (c Coordinator) process(ctx context.Context, job *Lease) (advanced bool, result error) {
 	ctx = correlation.With(ctx, job.CorrelationID)
 	ctx, span := telemetry.Start(ctx, "")
 	started := time.Now()
@@ -63,7 +84,7 @@ func (c Coordinator) Step(ctx context.Context, id string) (advanced bool, result
 			"correlation_id", correlation.From(ctx), "trace_id", span.TraceID, "span_id", span.ID,
 			"outcome", outcome, "error_code", errorCode)
 	}()
-	err = c.run(ctx, *job)
+	err := c.run(ctx, *job)
 	if err == nil {
 		return true, nil
 	}
@@ -264,7 +285,7 @@ func (c Coordinator) CreateExport(ctx context.Context, command Command) (Status,
 		if steps == 8 {
 			return Status{}, fault.New("dependency_unavailable")
 		}
-		advanced, err := c.Step(ctx, record.ID)
+		advanced, err := c.Step(ctx, Reference{OwnerID: command.OwnerID, ID: record.ID})
 		if err != nil {
 			return Status{}, err
 		}
@@ -279,7 +300,7 @@ func (c Coordinator) CreateExport(ctx context.Context, command Command) (Status,
 			case <-timer.C:
 			}
 		}
-		record, err = c.Repository.Workflow(ctx, record.ID)
+		record, err = c.Repository.Workflow(ctx, Reference{OwnerID: command.OwnerID, ID: record.ID})
 		if err != nil {
 			return Status{}, err
 		}

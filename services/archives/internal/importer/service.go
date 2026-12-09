@@ -24,7 +24,7 @@ type Repository interface {
 		uploads.Input,
 		identity.AccountStatus,
 	) (workflow.Record, error)
-	Workflow(context.Context, string) (workflow.Record, error)
+	Workflow(context.Context, workflow.Reference) (workflow.Record, error)
 	ImportStatus(context.Context, identity.AccountStatus, string) (json.RawMessage, error)
 	ImportPreparation(context.Context, workflow.Lease) (wire.ImportSourceRequest, error)
 	ImportReserved(context.Context, workflow.Lease, wire.Reservation) error
@@ -65,7 +65,7 @@ func (s Service) Create(
 	ctx context.Context,
 	c workflow.Command,
 	in uploads.Input,
-	step func(context.Context, string) (bool, error),
+	step func(context.Context, workflow.Reference) (bool, error),
 ) (Created, error) {
 	var out Created
 	status, err := s.Identity.Status(ctx, c.OwnerID)
@@ -105,7 +105,7 @@ func (s Service) Create(
 		if steps == 4 {
 			return out, fault.New("dependency_unavailable")
 		}
-		advanced, err := step(ctx, record.ID)
+		advanced, err := step(ctx, workflow.Reference{OwnerID: c.OwnerID, ID: record.ID})
 		if err != nil {
 			return out, err
 		}
@@ -120,7 +120,7 @@ func (s Service) Create(
 			case <-timer.C:
 			}
 		}
-		record, err = s.Repository.Workflow(ctx, record.ID)
+		record, err = s.Repository.Workflow(ctx, workflow.Reference{OwnerID: c.OwnerID, ID: record.ID})
 		if err != nil {
 			return out, err
 		}

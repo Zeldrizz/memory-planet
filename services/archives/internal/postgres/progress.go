@@ -3,9 +3,9 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"memoryplanet/archives/internal/workflow"
@@ -14,53 +14,18 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-func (s *Store) Claim(ctx context.Context, id string) (*workflow.Lease, error) {
-	var out workflow.Lease
-	err := s.InTx(ctx, func(tx pgx.Tx) error {
-		var selected string
-		err := tx.QueryRow(ctx, `SELECT id::text FROM app.workflows WHERE recovery_epoch=$1 AND NOT cleanup_complete
-            AND phase IN('SNAPSHOT','ESTIMATE','RESERVE','EXPORT','RETAIN','CLEANUP','IMPORT_RESERVE','IMPORT_UPLOAD','IMPORT_WAIT','IMPORT_VALIDATE','IMPORT_APPLY','IMPORT_RETAIN') AND available_at<=clock_timestamp()
-            AND (lease_until IS NULL OR lease_until<clock_timestamp()) AND ($2='' OR id::text=$2)
-            ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`, s.Epoch, id).
-			Scan(&selected)
-		if err != nil {
-			return err
-		}
-		out.Record, err = readWorkflow(ctx, tx, selected)
-		if err != nil {
-			return err
-		}
-		if out.Phase == "EXPORT" {
-			if _, err = tx.Exec(
-				ctx,
-				`UPDATE app.workflows SET state='RUNNING' WHERE id=$1 AND state='PENDING'`,
-				selected,
-			); err != nil {
-				return err
-			}
-			out.State = "RUNNING"
-		}
-		out.Token = uuid.NewString()
-		return tx.QueryRow(ctx, `UPDATE app.workflows SET lease_token=$2,lease_until=clock_timestamp()+interval '90 seconds',attempts=attempts+1
-            WHERE id=$1 RETURNING lease_until`, selected, out.Token).
-			Scan(&out.Until)
-	})
-	if fault.Code(err) == "resource_not_found" {
-		return nil, nil
-	}
-	return &out, err
-}
 func (s *Store) lockLease(ctx context.Context, tx pgx.Tx, j workflow.Lease) (workflow.Record, error) {
-	var generation int64
-	var tombstoned bool
-	if err := tx.QueryRow(ctx, `SELECT generation,tombstoned FROM app.owners WHERE id=$1 FOR UPDATE`, j.OwnerID).
-		Scan(&generation, &tombstoned); err != nil {
+	owner, err := lockWorkflowOwner(ctx, tx, j.OwnerID)
+	if err != nil {
 		return workflow.Record{}, err
 	}
-	if (tombstoned || generation != j.OwnerGeneration) && j.Phase != "CLEANUP" {
+	if (owner.tombstoned || owner.generation != j.OwnerGeneration) && j.Phase != "CLEANUP" {
 		return workflow.Record{}, fault.New("state_conflict")
 	}
-	current, err := readWorkflow(ctx, tx, j.ID)
+	current, err := readWorkflow(ctx, tx, j.Reference())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.Record{}, fault.New("state_conflict")
+	}
 	if err != nil {
 		return current, err
 	}
