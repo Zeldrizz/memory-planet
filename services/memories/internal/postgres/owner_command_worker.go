@@ -61,14 +61,41 @@ func (r *RoutedCommands) Once(ctx context.Context) (bool, error) {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		// A stale worker cannot release a replacement worker's lease.
-		_ = r.owner(cleanup, actor, func(ctx context.Context, s *Store) error {
-			_, releaseErr := s.Pool.Exec(ctx, `UPDATE app.owner_commands SET lease_token=NULL,lease_until=NULL,
-                available_at=clock_timestamp()+interval '1 second'
-                WHERE actor_id=$1 AND id=$2 AND state='ACCEPTED' AND lease_token=$3`, actor, id, token)
-			return releaseErr
+		releaseErr := retryOwnerLeaseRelease(cleanup, func(call context.Context) error {
+			return r.owner(call, actor, func(ctx context.Context, s *Store) error {
+				_, releaseErr := s.Pool.Exec(ctx, `UPDATE app.owner_commands SET lease_token=NULL,lease_until=NULL,
+                    available_at=clock_timestamp()+interval '1 second'
+                    WHERE actor_id=$1 AND id=$2 AND state='ACCEPTED' AND lease_token=$3`, actor, id, token)
+				return releaseErr
+			})
 		})
+		err = errors.Join(err, releaseErr)
 	}
 	return true, err
+}
+
+// Only this conditional lease release is retried. The exact token makes an
+// uncertain COMMIT safe: a repeated release cannot touch a replacement lease,
+// reset a completed command, or repeat its business effect.
+func retryOwnerLeaseRelease(ctx context.Context, release func(context.Context) error) error {
+	delay := 25 * time.Millisecond
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := release(ctx)
+		if err == nil || fault.Code(err) != "dependency_unavailable" {
+			return err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+		delay = min(delay*2, 100*time.Millisecond)
+	}
 }
 
 func (r *RoutedCommands) Run(ctx context.Context, logger *slog.Logger) error {
