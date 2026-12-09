@@ -36,11 +36,10 @@ func retireFailedVariants(ctx context.Context, tx pgx.Tx, asset processing.Asset
 func (s *Store) ReconcileFailedMedia(ctx context.Context) error {
 	type candidate struct{ owner, asset, job string }
 	var candidates []candidate
-	rows, err := s.Pool.Query(ctx, `SELECT j.owner_id::text,j.aggregate_id::text,j.id::text
-        FROM app.jobs j JOIN app.physical_assets a ON a.id=j.aggregate_id
-        WHERE j.state='FAILED' AND j.kind IN ('MEDIA_IMAGE','MEDIA_VIDEO','MEDIA_AUDIO','MEDIA_ATTACHMENT','MEDIA_PROCESS')
-        AND a.generation=j.aggregate_generation AND a.state IN ('VERIFYING','PROCESSING') AND a.recovery_epoch=$1
-        ORDER BY j.updated_at,j.id LIMIT 32`, s.Epoch)
+	rows, err := s.Pool.Query(ctx, `SELECT owner_id::text,aggregate_id::text,id::text FROM app.jobs
+  WHERE owner_id IS NOT NULL AND aggregate_type='asset' AND state='FAILED' AND repair_completed_at IS NULL
+    AND kind IN ('MEDIA_IMAGE','MEDIA_VIDEO','MEDIA_AUDIO','MEDIA_ATTACHMENT','MEDIA_PROCESS')
+  ORDER BY updated_at,id LIMIT 32`)
 	if err != nil {
 		return Translate(err)
 	}
@@ -58,39 +57,7 @@ func (s *Store) ReconcileFailedMedia(ctx context.Context) error {
 		return err
 	}
 	for _, item := range candidates {
-		err = s.InTx(ctx, func(tx pgx.Tx) error {
-			var owner string
-			if err := tx.QueryRow(ctx, `SELECT owner_id::text FROM app.storage_accounts WHERE owner_id=$1 AND NOT tombstoned FOR UPDATE`, item.owner).
-				Scan(&owner); err != nil {
-				return err
-			}
-			asset := processing.Asset{ID: item.asset, OwnerID: owner}
-			if err := tx.QueryRow(ctx, `SELECT generation,upload_id::text FROM app.physical_assets WHERE id=$1 AND owner_id=$2
-                AND state IN ('VERIFYING','PROCESSING') AND recovery_epoch=$3 FOR UPDATE`, item.asset, owner, s.Epoch).
-				Scan(&asset.Generation, &asset.UploadID); err != nil {
-				return err
-			}
-			var id string
-			if err := tx.QueryRow(ctx, `SELECT id::text FROM app.jobs WHERE id=$1 AND state='FAILED' AND aggregate_generation=$2 FOR SHARE`, item.job, asset.Generation).
-				Scan(&id); err != nil {
-				return err
-			}
-			if err := settleQuota(ctx, tx, asset); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(
-				ctx,
-				`UPDATE app.physical_assets SET state='FAILED',failure_code='processing_interrupted',
-                revision=revision+1,updated_at=now() WHERE id=$1`,
-				asset.ID,
-			); err != nil {
-				return err
-			}
-			if err := retireFailedVariants(ctx, tx, asset, s.Epoch); err != nil {
-				return err
-			}
-			return enqueueResult(ctx, tx, asset.ID)
-		})
+		err = s.reconcileFailedMedia(ctx, item.owner, item.asset, item.job)
 		if errors.Is(err, pgx.ErrNoRows) || fault.Code(err) == "resource_not_found" {
 			continue
 		}
@@ -99,4 +66,53 @@ func (s *Store) ReconcileFailedMedia(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Stale failed attempts are acknowledged as inspected without modifying a
+// newer asset generation. An actual failed attempt settles quota, asset state,
+// retired variants and delivery work in the same owner transaction.
+func (s *Store) reconcileFailedMedia(ctx context.Context, owner, assetID, jobID string) error {
+	return s.InTx(ctx, func(tx pgx.Tx) error {
+		var generation int64
+		var tombstoned bool
+		if err := tx.QueryRow(ctx, `SELECT generation,tombstoned FROM app.storage_accounts WHERE owner_id=$1 FOR UPDATE`, owner).Scan(&generation, &tombstoned); err != nil {
+			return err
+		}
+		asset := processing.Asset{ID: assetID, OwnerID: owner}
+		var ownerGeneration int64
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT generation,upload_id::text,owner_generation,state FROM app.physical_assets
+    WHERE id=$1 AND owner_id=$2 AND recovery_epoch=$3 FOR UPDATE`, assetID, owner, s.Epoch).Scan(&asset.Generation, &asset.UploadID, &ownerGeneration, &state); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fault.Wrap("state_conflict", err)
+			}
+			return err
+		}
+		var failedGeneration int64
+		err := tx.QueryRow(ctx, `SELECT aggregate_generation FROM app.jobs WHERE id=$1 AND owner_id=$2 AND aggregate_id=$3
+    AND aggregate_type='asset' AND state='FAILED' AND repair_completed_at IS NULL
+    AND kind IN ('MEDIA_IMAGE','MEDIA_VIDEO','MEDIA_AUDIO','MEDIA_ATTACHMENT','MEDIA_PROCESS') FOR UPDATE`, jobID, owner, assetID).Scan(&failedGeneration)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !tombstoned && ownerGeneration == generation && failedGeneration == asset.Generation && (state == "VERIFYING" || state == "PROCESSING") {
+			if err := settleQuota(ctx, tx, asset); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE app.physical_assets SET state='FAILED',failure_code='processing_interrupted',revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2`, assetID, owner); err != nil {
+				return err
+			}
+			if err := retireFailedVariants(ctx, tx, asset, s.Epoch); err != nil {
+				return err
+			}
+			if err := enqueueResult(ctx, tx, assetID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE app.jobs SET repair_completed_at=clock_timestamp() WHERE id=$1 AND owner_id=$2`, jobID, owner)
+		return err
+	})
 }

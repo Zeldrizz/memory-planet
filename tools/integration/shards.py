@@ -283,6 +283,15 @@ CREATE SCHEMA app AUTHORIZATION mp_media_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
 \connect postgres
+CREATE DATABASE mp_media_repairs OWNER mp_media_owner;
+REVOKE ALL ON DATABASE mp_media_repairs FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_media_repairs TO mp_media_runtime,mp_media_migration;
+\connect mp_media_repairs
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+CREATE SCHEMA app AUTHORIZATION mp_media_owner;
+CREATE SCHEMA runtime AUTHORIZATION mp_media_owner;
+GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime;
+\connect postgres
 CREATE DATABASE mp_media_quotas OWNER mp_media_owner;
 REVOKE ALL ON DATABASE mp_media_quotas FROM PUBLIC;
 GRANT CONNECT ON DATABASE mp_media_quotas TO mp_media_runtime,mp_media_migration;
@@ -994,6 +1003,17 @@ def run(image: str) -> None:
         # Policy genesis/projection has its own nonempty cohort. Finish its
         # physical-failure phase before releasing this database: retaining all
         # completed schemas would exceed the fixed PostgreSQL tmpfs budget.
+        verify(binaries[4], "TestRoutedMediaRepairs")
+        owned(name, token)
+        command("docker", "pause", name)
+        try:
+            verify(binaries[4], "TestMediaRepairsWithUnavailablePrimary")
+        finally:
+            owned(name, token)
+            command("docker", "unpause", name)
+        for node in nodes:
+            owned(node["container"], token)
+            sql(node["container"], "DROP DATABASE mp_media_repairs;")
         verify(binaries[4], "TestRoutedQuotaWorkflows")
         owned(name, token)
         command("docker", "pause", name)
