@@ -135,18 +135,37 @@ func (s *Store) AcknowledgeEconomyCommand(ctx context.Context, receipt wire.Rece
 		if err != nil {
 			return err
 		}
-		var state string
-		if err = tx.QueryRow(ctx, `SELECT state FROM app.economy_commands WHERE id=$1 FOR UPDATE`, receipt.ID).
-			Scan(&state); err != nil {
+		record, err := readEconomyReceipt(ctx, tx, admission.Fence.OwnerID, receipt.ID, true)
+		if err != nil {
 			return err
 		}
-		if state != "PENDING" {
+		if record.state != "PENDING" {
+			if record.source == "LEGACY" {
+				return retainLegacyEconomyReceipt(ctx, tx, record, receipt)
+			}
+			if _, err = record.result(receipt.ID, receipt.AdmissionHash); err != nil {
+				return err
+			}
+			if record.source != "PHYSICAL" {
+				return fault.New("state_conflict")
+			}
+			previous, err := decodeEconomyReceipt(record.physical, receipt.ID, receipt.AdmissionHash)
+			if err != nil {
+				return err
+			}
+			if previous != receipt {
+				return fault.New("state_conflict")
+			}
 			return nil
+		}
+		physical, err := json.Marshal(receipt)
+		if err != nil {
+			return err
 		}
 		if !active || current.Version != admission.Version {
 			receipt.ErrorCode = "state_conflict"
 		}
-		state = "FAILED"
+		state := "FAILED"
 		if receipt.ErrorCode == "" {
 			state = "SUCCEEDED"
 			if _, err = tx.Exec(
@@ -174,10 +193,11 @@ func (s *Store) AcknowledgeEconomyCommand(ctx context.Context, receipt wire.Rece
 		}
 		if _, err = tx.Exec(
 			ctx,
-			`UPDATE app.economy_commands SET state=$2,receipt=$3,completed_at=now() WHERE id=$1`,
+			`UPDATE app.economy_commands SET state=$2,receipt=$3,physical_receipt=$4,receipt_source='PHYSICAL',completed_at=now() WHERE id=$1`,
 			receipt.ID,
 			state,
 			data,
+			physical,
 		); err != nil {
 			return err
 		}
@@ -192,13 +212,9 @@ func (s *Store) AcknowledgeEconomyCommand(ctx context.Context, receipt wire.Rece
 	})
 }
 func (s *Store) EconomyCommandReceipt(ctx context.Context, owner, id string) (wire.Receipt, error) {
-	var raw []byte
-	var out wire.Receipt
-	err := s.Pool.QueryRow(ctx, `SELECT receipt FROM app.economy_commands WHERE id=$1 AND owner_id=$2 AND state<>'PENDING'`, id, owner).
-		Scan(&raw)
+	record, err := readEconomyReceipt(ctx, s.Pool, owner, id, false)
 	if err != nil {
-		return out, Translate(err)
+		return wire.Receipt{}, Translate(err)
 	}
-	err = json.Unmarshal(raw, &out)
-	return out, err
+	return record.result(id, record.hash)
 }

@@ -1428,6 +1428,52 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AttachmentAction'
+  /internal/v1/economy-command-receipts/{id}:
+    get:
+      operationId: readPhysicalEconomyReceipt
+      summary: Прочитать исходную физическую квитанцию без выполнения команды
+      security:
+      - Workload: []
+      x-caller: memories
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец выбирает шард для проверки. Подсказка не даёт прав; ID ресурса и владелец
+          сверяются с сохранённой записью.
+        schema:
+          type: string
+          format: uuid
+      x-idempotency: read-only
+      x-retry-policy: 503, 504 или обрыв ответа допускают повтор того же запроса в пределах BUDGET. Новый
+        ID при повторе не создаётся.
+      x-scenarios:
+      - S4
+      responses:
+        '200':
+          description: Запись проверена; результат относится к указанным ID и владельцу.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EconomyReceipt'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
   /internal/v1/economy-commands/{id}:
     put:
       operationId: applyEconomyAdmission

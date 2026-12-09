@@ -299,6 +299,128 @@ func TestRoutedEconomy(t *testing.T) {
 		}
 	})
 
+	t.Run("terminal_physical_receipt_is_immutable", func(t *testing.T) {
+		for _, code := range []string{"", "state_conflict", "resource_not_found"} {
+			a, result := admit(t, f.b, 4)
+			original := economyReceipt(a, code)
+			for range 2 {
+				if err := repository.AcknowledgeEconomyCommand(ctx, f.b, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			version := materialVersion(t, db, result.Fence.AssetID)
+			for _, other := range []string{"", "state_conflict", "resource_not_found"} {
+				if other == code {
+					continue
+				}
+				if err := repository.AcknowledgeEconomyCommand(ctx, f.b, economyReceipt(a, other)); fault.Code(err) != "state_conflict" {
+					t.Fatal("contradictory physical receipt accepted", err)
+				}
+			}
+			if materialVersion(t, db, result.Fence.AssetID) != version {
+				t.Fatal("contradictory receipt changed version")
+			}
+			var physical wire.Receipt
+			if err := db.QueryRow(ctx, `SELECT physical_receipt FROM app.economy_commands WHERE id=$1`, a.ID).Scan(&physical); err != nil || physical != original {
+				t.Fatal(physical, err)
+			}
+			if _, err := db.Exec(ctx, `UPDATE app.economy_commands SET physical_receipt=jsonb_set(physical_receipt,'{error_code}','"state_conflict"'::jsonb) WHERE id=$1 AND coalesce(physical_receipt->>'error_code','')<>'state_conflict'`, a.ID); code != "state_conflict" && fault.Code(postgres.Translate(err)) != "state_conflict" {
+				t.Fatal("SQL can replace a physical receipt", err)
+			}
+		}
+	})
+	t.Run("normalized_logical_failure_keeps_original_physical_success", func(t *testing.T) {
+		a, result := admit(t, f.b, 4)
+		asset := result.Fence.AssetID
+		if _, err := commands.DeleteMedia(ctx, actorSnapshot(f, f.b), f.b, ownerMutation(f.b, "DELETE /api/v1/media/"+asset), asset, a.Version); err != nil {
+			t.Fatal(err)
+		}
+		original := economyReceipt(a, "")
+		for range 2 {
+			if err := repository.AcknowledgeEconomyCommand(ctx, f.b, original); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logical, err := repository.EconomyCommandReceipt(ctx, f.b, a.ID)
+		if err != nil || logical.ErrorCode != "state_conflict" {
+			t.Fatal(logical, err)
+		}
+		if err := repository.AcknowledgeEconomyCommand(ctx, f.b, logical); fault.Code(err) != "state_conflict" {
+			t.Fatal("normalized logical receipt replaced physical success", err)
+		}
+		var physical wire.Receipt
+		if err := db.QueryRow(ctx, `SELECT physical_receipt FROM app.economy_commands WHERE id=$1`, a.ID).Scan(&physical); err != nil || physical != original {
+			t.Fatal(physical, err)
+		}
+	})
+
+	t.Run("legacy_receipt_is_read_over_mTLS_without_new_physical_effect", func(t *testing.T) {
+		a, result := admit(t, f.b, 4)
+		normalized := economyReceipt(a, "state_conflict")
+		if _, err := db.Exec(ctx, `UPDATE app.economy_commands SET state='FAILED',receipt=$2,completed_at=now(),receipt_source='LEGACY' WHERE id=$1`, a.ID, normalized); err != nil {
+			t.Fatal(err)
+		}
+		var unavailable bool
+		calls := 0
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			if r.Method != "GET" || r.URL.Path != "/internal/v1/economy-command-receipts/"+a.ID || r.URL.RawQuery != "owner_id="+f.b {
+				t.Error("legacy recovery attempted a new physical effect", r.Method, r.URL)
+				w.WriteHeader(500)
+				return
+			}
+			for _, primary := range f.admins {
+				var open bool
+				if err := primary.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename='mp_memories_runtime' AND xact_start IS NOT NULL AND datname=current_database())`).Scan(&open); err != nil || open {
+					t.Error("SQL retained across receipt recovery", open, err)
+				}
+			}
+			if unavailable {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(404)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "resource_not_found"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(economyReceipt(a, ""))
+		})
+		peer := httptest.NewUnstartedServer(identitytls.Permit(handler, "memories"))
+		peer.TLS, err = identitytls.Server(indexTLSFiles("media"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer.StartTLS()
+		defer peer.Close()
+		client := requestHTTPClientForRole(t, "memories", "media")
+		port, err := repository.ForOwner(f.b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		coordinator := economy.Coordinator{Repository: port, Media: servicehttp.RPC{HTTP: client, Endpoint: peer.URL}}
+		unavailable = true
+		if err := coordinator.Once(ctx, a.ID); fault.Code(err) != "resource_not_found" {
+			t.Fatal("missing original receipt was guessed", err)
+		}
+		if _, err := repository.EconomyCommandReceipt(ctx, f.b, a.ID); fault.Code(err) != "dependency_unavailable" {
+			t.Fatal("unresolved history returned a receipt", err)
+		}
+		unavailable = false
+		for range 2 {
+			if err := coordinator.Once(ctx, a.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls != 2 || materialVersion(t, db, result.Fence.AssetID) != a.Version {
+			t.Fatal("recovery changed logical version or repeated RPC", calls)
+		}
+		got, err := repository.EconomyCommandReceipt(ctx, f.b, a.ID)
+		if err != nil || got != normalized {
+			t.Fatal("recovery replaced logical outcome", got, err)
+		}
+		if err := repository.AcknowledgeEconomyCommand(ctx, f.b, normalized); fault.Code(err) != "state_conflict" {
+			t.Fatal("legacy recovery did not bind physical outcome", err)
+		}
+	})
+
 	pending, _ := admit(t, f.b, 5)
 	raw, _ := json.Marshal(pending)
 	if _, err = db.Exec(ctx, `CREATE TABLE app.economy_fixture(admission jsonb NOT NULL)`); err != nil {

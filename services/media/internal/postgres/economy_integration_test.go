@@ -305,3 +305,34 @@ func TestEconomyReprocessRetiresPendingAdmission(t *testing.T) {
 		t.Fatal("stale economy still active", state, err)
 	}
 }
+
+func TestEconomyReceiptReadDoesNotApplyAnUndeliveredCommand(t *testing.T) {
+	ctx := t.Context()
+	s := fixtureStore(t)
+	status, a, _, _ := economyFixture(t, s)
+	if out, err := s.EconomyCommandReceipt(ctx, status.ID, a.ID); fault.Code(err) != "resource_not_found" || out.ID != "" {
+		t.Fatal(out, err)
+	}
+	var count int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM app.economy_commands WHERE id=$1`, a.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("receipt lookup created a command", count, err)
+	}
+	expected, err := s.ApplyEconomyCommand(ctx, a, status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		out, err := s.EconomyCommandReceipt(ctx, status.ID, a.ID)
+		if err != nil || out != expected {
+			t.Fatal(out, err)
+		}
+	}
+	if out, err := s.EconomyCommandReceipt(ctx, uuid.NewString(), a.ID); fault.Code(err) != "resource_not_found" || out.ID != "" {
+		t.Fatal("wrong owner read physical receipt", out, err)
+	}
+	changed := *s
+	changed.Epoch = uuid.NewString()
+	if out, err := changed.EconomyCommandReceipt(ctx, status.ID, a.ID); fault.Code(err) != "dependency_unavailable" || out.ID != "" {
+		t.Fatal("wrong epoch read physical receipt", out, err)
+	}
+}

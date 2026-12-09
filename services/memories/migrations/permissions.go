@@ -117,6 +117,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.guard_relationship_attempt()",
 		"app.guard_owner_command()",
 		"app.guard_owner_command_receipt()",
+		"app.guard_economy_receipt()",
 		"runtime.bind_event_owner()",
 		"runtime.guard_inbox_identity()",
 		"runtime.enforce_recovery_barrier()",
