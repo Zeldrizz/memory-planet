@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,37 +67,8 @@ func offlineManifest(ctx context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// verifyManifestStream accepts the newline-separated pages produced by manifest.
-// A page is bounded before JSON decoding; no receipt array accumulates in RAM.
 func verifyManifestStream(ctx context.Context, in io.Reader, out io.Writer) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 64<<10), 512<<10)
-	var verifier wire.ManifestVerifier
-	for scanner.Scan() {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
-		decoder.DisallowUnknownFields()
-		var page wire.ManifestPage
-		if decoder.Decode(&page) != nil {
-			return wire.ErrManifest
-		}
-		var trailing any
-		if decoder.Decode(&trailing) != io.EOF {
-			return wire.ErrManifest
-		}
-		if err := verifier.Add(page); err != nil {
-			return err
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	summary, err := verifier.Summary()
+	summary, err := wire.ReadManifestStream(ctx, in)
 	if err != nil {
 		return err
 	}

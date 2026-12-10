@@ -96,13 +96,14 @@ type Keys struct {
 }
 
 type Journal struct {
-	LedgerID   string    `json:"ledger_id"`
-	Epoch      uint64    `json:"epoch"`
-	Cut        Object    `json:"cut"`
-	Manifest   Object    `json:"manifest"`
-	Count      uint64    `json:"count"`
-	Regions    []string  `json:"regions"`
-	VerifiedAt time.Time `json:"verified_at"`
+	LedgerID     string    `json:"ledger_id"`
+	Epoch        uint64    `json:"epoch"`
+	Cut          Object    `json:"cut"`
+	Manifest     Object    `json:"manifest"`
+	Count        uint64    `json:"count"`
+	ReplayDigest string    `json:"replay_digest,omitempty"`
+	Regions      []string  `json:"regions"`
+	VerifiedAt   time.Time `json:"verified_at"`
 }
 
 type Fence struct {
@@ -275,6 +276,9 @@ func (m Manifest) Validate(t Topology, incident time.Time) error {
 		m.Journal.Cut != m.Fence.WitnessCut || !m.Journal.Manifest.valid(prefix+"journal/") || m.Journal.Cut.Key == m.Journal.Manifest.Key ||
 		!slices.Equal(m.Journal.Regions, []string{"ru-1", "ru-6"}) || !m.evidenceTime(m.Journal.VerifiedAt) {
 		return ErrManifest
+	}
+	if m.Version == VerifiedPointVersion && !digestPattern.MatchString(m.Journal.ReplayDigest) {
+		return fmt.Errorf("%w: journal replay digest required", ErrManifest)
 	}
 	return nil
 }
