@@ -101,6 +101,7 @@ func Control(ctx context.Context, cfg config.Config, repositories *app.Repositor
 	group.Go(func() error { return runner.Run(work) })
 	group.Go(func() error { return coordinator.Run(work, logger) })
 	group.Go(func() error { return publish(work, relay, logger) })
+	group.Go(func() error { return consumeBindings(work, stream, repositories, cfg.Epoch, logger) })
 	group.Go(func() error {
 		return periodically(work, func(ctx context.Context) {
 			// Each repair receives a fresh deadline; an unavailable scan must

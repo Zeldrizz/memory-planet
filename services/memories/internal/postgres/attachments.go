@@ -176,7 +176,10 @@ func (s *Store) BindAttachment(ctx context.Context, f wire.Fence) (wire.Receipt,
 			return err
 		}
 		out.State = "AWAITING_UPLOAD"
-		return audit(ctx, tx, f.OwnerID, "attachment.bound", "media", f.AssetID, out.Version)
+		if err := audit(ctx, tx, f.OwnerID, "attachment.bound", "media", f.AssetID, out.Version); err != nil {
+			return err
+		}
+		return appendAttachmentBinding(ctx, tx, f, out.Version)
 	})
 	return out, err
 }

@@ -147,3 +147,79 @@ UPDATE app.jobs SET available_at=clock_timestamp()
     for node in dependencies.nodes:
         shards.owned(node["container"], dependencies.token)
         shards.sql(node["container"], source)
+
+
+def verify_binding_delivery(dependencies, check_processes) -> dict:
+    source_query = """
+SELECT json_build_array(
+    count(*) FILTER(WHERE dispatched_at IS NOT NULL),
+    count(*) FILTER(WHERE dispatched_at IS NULL)
+) FROM runtime.outbox WHERE producer='memories'
+    AND convert_from(envelope,'UTF8')::jsonb->>'type'='memories.attachment.bound.v1';
+"""
+    target_query = """
+SELECT json_build_array(
+    (SELECT count(*) FROM runtime.inbox WHERE producer='memories'),
+    (SELECT count(*) FROM app.binding_receipts),
+    (SELECT count(*) FROM runtime.quarantine WHERE producer='memories' AND resolved_at IS NULL)
+);
+"""
+    deadline = time.monotonic() + 20
+    while True:
+        check_processes()
+        published, pending = aggregate_counts(
+            dependencies, "mp_memories", source_query, 2
+        )
+        consumed, receipts, quarantined = aggregate_counts(
+            dependencies, "mp_media", target_query, 3
+        )
+        if quarantined:
+            raise RuntimeError("actual logical binding was quarantined by Media")
+        if (
+            published
+            and pending == 0
+            and consumed == published
+            and receipts == published
+        ):
+            return {
+                "published_bindings": published,
+                "inbox_events": consumed,
+                "binding_receipts": receipts,
+            }
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                "actual attachment binding events did not settle on both owners"
+            )
+        time.sleep(0.1)
+
+
+def aggregate_counts(dependencies, database: str, query: str, width: int) -> list[int]:
+    totals = [0] * width
+    for node in dependencies.nodes:
+        shards.owned(node["container"], dependencies.token)
+        values = json.loads(
+            shards.command(
+                "docker",
+                "exec",
+                node["container"],
+                "psql",
+                "-X",
+                "-At",
+                "-U",
+                "postgres",
+                "-d",
+                database,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                query,
+            )
+        )
+        if (
+            not isinstance(values, list)
+            or len(values) != width
+            or any(type(n) is not int or n < 0 for n in values)
+        ):
+            raise RuntimeError("invalid event diagnostic counters")
+        totals = [left + right for left, right in zip(totals, values, strict=True)]
+    return totals

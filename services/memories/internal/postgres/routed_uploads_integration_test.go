@@ -144,6 +144,12 @@ func TestRoutedUploads(t *testing.T) {
 		if err != nil || !access.Mutable || access.Fence != original.Fence {
 			t.Fatal("original contributor could not continue the bound upload", access, err)
 		}
+		var boundEvents int
+		if err = f.admins[1].QueryRow(ctx, `SELECT count(*) FROM runtime.outbox WHERE owner_id=$1
+            AND convert_from(envelope,'UTF8')::jsonb->>'type'='memories.attachment.bound.v1'
+            AND convert_from(envelope,'UTF8')::jsonb->>'aggregate_id'=$2`, f.b, original.Fence.AssetID).Scan(&boundEvents); err != nil || boundEvents != 1 {
+			t.Fatal("saga replay published another binding event", boundEvents, err)
+		}
 		var author string
 		if err = f.admins[1].QueryRow(ctx, `SELECT actor_id::text FROM app.audit_events WHERE entity_id=$1 AND action='attachment.bound'`, original.Fence.AssetID).Scan(&author); err != nil || author != f.actor {
 			t.Fatal("binding audit attributed the owner instead of the contributor", author, err)

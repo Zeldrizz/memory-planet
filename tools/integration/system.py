@@ -482,7 +482,7 @@ def start_broker(
         application_cli(
             binaries["discovery"], "configure-broker", env=operator, timeout=30
         )
-    emit("actual_broker_preparation", consumers=2, repeated=True)
+    emit("actual_broker_preparation", consumers=3, repeated=True)
     return nats
 
 
@@ -1239,7 +1239,12 @@ def run(
             verify_preserved = exercise_shared(
                 origin, dependencies.smtp, processes.check, observe=observer
             )
-            from system_events import verify_ready_delivery
+            from system_events import verify_binding_delivery, verify_ready_delivery
+
+            emit(
+                "actual_attachment_binding_delivery",
+                **verify_binding_delivery(dependencies, processes.check),
+            )
 
             emit(
                 "actual_file_ready_delivery",

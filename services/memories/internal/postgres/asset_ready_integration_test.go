@@ -71,6 +71,14 @@ func TestRoutedAssetReadyInboxAndFencedRefresh(t *testing.T) {
 	if _, err = logical.BindAttachment(t.Context(), actorSnapshot(f, f.b), slot.Fence); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = logical.BindAttachment(t.Context(), actorSnapshot(f, f.b), slot.Fence); err != nil {
+		t.Fatal("binding replay failed", err)
+	}
+	var boundCount int
+	if err := f.admins[1].QueryRow(t.Context(), `SELECT count(*) FROM runtime.outbox WHERE owner_id=$1
+        AND convert_from(envelope,'UTF8')::jsonb->>'type'='memories.attachment.bound.v1'`, f.b).Scan(&boundCount); err != nil || boundCount != 1 {
+		t.Fatal("binding state and single outbox identity diverged", boundCount, err)
+	}
 	physical := readyResult(slot.Fence)
 	physical.Revision = 4
 	payload, _ := json.Marshal(map[string]string{"asset_id": input.AssetID, "state": "READY"})

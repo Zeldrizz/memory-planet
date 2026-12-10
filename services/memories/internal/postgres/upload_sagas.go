@@ -165,7 +165,7 @@ func (s *Store) CompleteUploadBinding(ctx context.Context, receipt wire.Prepared
 		); err != nil {
 			return err
 		}
-		return auditAs(
+		if err := auditAs(
 			ctx,
 			tx,
 			receipt.Fence.OwnerID, actor,
@@ -173,7 +173,10 @@ func (s *Store) CompleteUploadBinding(ctx context.Context, receipt wire.Prepared
 			"media",
 			receipt.Fence.AssetID,
 			current.Version,
-		)
+		); err != nil {
+			return err
+		}
+		return appendAttachmentBinding(ctx, tx, receipt.Fence, current.Version)
 	})
 }
 func (s *Store) RejectUpload(ctx context.Context, preparation wire.Preparation, code string) error {
