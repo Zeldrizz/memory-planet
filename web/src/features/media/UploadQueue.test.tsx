@@ -23,7 +23,12 @@ it('retains an active transfer across hiding management and opening another memo
   vi.mocked(uploadFile).mockReturnValue(pending);
   const changed = vi.fn();
   const first = render(
-    <UploadQueue memoryID="one" userID="owner" title="One" onChanged={changed} />,
+    <UploadQueue
+      memory={{ id: 'one', owner_id: 'owner' }}
+      userID="owner"
+      title="One"
+      onChanged={changed}
+    />,
   );
   fireEvent.change(first.getByLabelText('Файлы воспоминания'), {
     target: { files: [new File(['photo'], 'one.jpg')] },
@@ -31,13 +36,23 @@ it('retains an active transfer across hiding management and opening another memo
   await waitFor(() => expect(uploadFile).toHaveBeenCalledOnce());
   first.unmount();
   const other = render(
-    <UploadQueue memoryID="two" userID="owner" title="Two" onChanged={vi.fn()} />,
+    <UploadQueue
+      memory={{ id: 'two', owner_id: 'owner' }}
+      userID="owner"
+      title="Two"
+      onChanged={vi.fn()}
+    />,
   );
   expect(vi.mocked(uploadFile).mock.calls[0][3].aborted).toBe(false);
   expect(other.queryByText('one.jpg')).toBeNull();
   other.unmount();
   const reopened = render(
-    <UploadQueue memoryID="one" userID="owner" title="One" onChanged={changed} />,
+    <UploadQueue
+      memory={{ id: 'one', owner_id: 'owner' }}
+      userID="owner"
+      title="One"
+      onChanged={changed}
+    />,
   );
   expect(reopened.getByText('one.jpg')).toBeTruthy();
   await act(async () => finish({} as Upload));
@@ -55,7 +70,9 @@ it('warns before leaving the page while files remain in the application queue', 
   );
   const view = render(<BackgroundUploads userID="owner" onOpen={vi.fn()} />);
   await act(async () =>
-    uploadManager.enqueue('owner', 'memory', 'Album', [new File(['photo'], 'one.jpg')]),
+    uploadManager.enqueue('owner', { id: 'memory', owner_id: 'owner' }, 'Album', [
+      new File(['photo'], 'one.jpg'),
+    ]),
   );
   const event = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(event);

@@ -1,6 +1,7 @@
 import { createSHA256 } from 'hash-wasm';
 import { api, APIError } from '../../api/client';
 import { putUploadPart } from './uploadTransport';
+import { ownedPath, resourceKey, type ResourceRef } from '../../api/owner';
 
 interface Part {
   part_number: number;
@@ -48,22 +49,48 @@ const sleep = (ms: number, signal: AbortSignal) =>
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('');
 
-function resumeKey(file: File, scope: string, userID: string) {
+type UploadTarget = { kind: 'memory'; memory: ResourceRef } | { kind: 'archive'; ownerID: string };
+
+function targetOwner(target: UploadTarget): string {
+  return target.kind === 'memory' ? target.memory.owner_id : target.ownerID;
+}
+
+function resumeKey(file: File, target: UploadTarget, userID: string) {
+  const scope =
+    target.kind === 'memory'
+      ? 'memory/' + resourceKey(target.memory)
+      : 'archive/' + encodeURIComponent(target.ownerID);
+  return `memoryplanet:upload:${userID}:v2:${scope}:${file.name}:${file.size}:${file.lastModified}`;
+}
+
+function legacyResumeKey(file: File, target: UploadTarget, userID: string) {
+  // An ownerless receipt can be adopted only for verified own-account storage.
+  // A shared album must never inherit an editor's old personal reservation.
+  if (targetOwner(target) !== userID) {
+    return;
+  }
+  const scope = target.kind === 'memory' ? target.memory.id : 'archive-import';
   return `memoryplanet:upload:${userID}:${scope}:${file.name}:${file.size}:${file.lastModified}`;
 }
-export function clearFileUploadResume(file: File, memoryID: string, userID: string) {
-  sessionStorage.removeItem(resumeKey(file, memoryID, userID));
+
+export function clearFileUploadResume(file: File, memory: ResourceRef, userID: string) {
+  const target: UploadTarget = { kind: 'memory', memory };
+  sessionStorage.removeItem(resumeKey(file, target, userID));
+  const legacy = legacyResumeKey(file, target, userID);
+  if (legacy) {
+    sessionStorage.removeItem(legacy);
+  }
 }
 
 export async function uploadFile(
   file: File,
-  memoryID: string,
+  memory: ResourceRef,
   userID: string,
   signal: AbortSignal,
   progress: (value: UploadProgress) => void,
   onSession: (id: string) => void,
 ): Promise<Upload> {
-  return transfer(file, memoryID, userID, signal, progress, onSession, false);
+  return transfer(file, { kind: 'memory', memory }, userID, signal, progress, onSession);
 }
 export async function uploadArchive(
   file: File,
@@ -72,7 +99,7 @@ export async function uploadArchive(
   progress: (value: UploadProgress) => void,
   onSession: (id: string) => void,
 ): Promise<Upload> {
-  return transfer(file, 'archive-import', userID, signal, progress, onSession, true);
+  return transfer(file, { kind: 'archive', ownerID: userID }, userID, signal, progress, onSession);
 }
 interface Resume {
   key: string;
@@ -80,16 +107,24 @@ interface Resume {
 }
 async function transfer(
   file: File,
-  scope: string,
+  target: UploadTarget,
   userID: string,
   signal: AbortSignal,
   progress: (value: UploadProgress) => void,
   onSession: (id: string) => void,
-  archive: boolean,
 ): Promise<Upload> {
-  const storageKey = resumeKey(file, scope, userID);
+  const storageKey = resumeKey(file, target, userID);
+  const ownerID = targetOwner(target);
   let upload: Upload;
-  const previous = sessionStorage.getItem(storageKey);
+  let previous = sessionStorage.getItem(storageKey);
+  const legacy = legacyResumeKey(file, target, userID);
+  if (previous === null && legacy) {
+    previous = sessionStorage.getItem(legacy);
+    if (previous !== null) {
+      sessionStorage.setItem(storageKey, previous);
+      sessionStorage.removeItem(legacy);
+    }
+  }
   let resume: Resume;
   try {
     resume = previous?.startsWith('{')
@@ -106,13 +141,16 @@ async function transfer(
   sessionStorage.setItem(storageKey, JSON.stringify(resume));
   if (resume.upload_id) {
     try {
-      upload = await api<Upload>('/uploads/' + resume.upload_id, { signal });
+      upload = await api<Upload>(
+        ownedPath('/uploads/' + encodeURIComponent(resume.upload_id), ownerID),
+        { signal },
+      );
     } catch (error) {
       if (!(error instanceof APIError && [404, 410].includes(error.status))) {
         throw error;
       }
       sessionStorage.removeItem(storageKey);
-      return transfer(file, scope, userID, signal, progress, onSession, archive);
+      return transfer(file, target, userID, signal, progress, onSession);
     }
   } else {
     // MediaRecorder can return unquoted codec lists (vp8,opus), which are not
@@ -129,10 +167,14 @@ async function transfer(
       key: resume.key,
     };
     try {
-      if (archive) {
-        upload = (await api<{ upload: Upload }>('/archives/imports', options)).upload;
+      if (target.kind === 'archive') {
+        upload = (await api<{ upload: Upload }>(ownedPath('/archives/imports', ownerID), options))
+          .upload;
       } else {
-        upload = await api<Upload>('/memories/' + scope + '/uploads', options);
+        upload = await api<Upload>(
+          ownedPath('/memories/' + encodeURIComponent(target.memory.id) + '/uploads', ownerID),
+          options,
+        );
       }
     } catch (error) {
       // A definitive admission rejection must not pin every later retry to the
@@ -151,7 +193,7 @@ async function transfer(
       ) {
         sessionStorage.removeItem(storageKey);
         if (previous && error.code === 'payload_too_large') {
-          return transfer(file, scope, userID, signal, progress, onSession, archive);
+          return transfer(file, target, userID, signal, progress, onSession);
         }
       }
       throw error;
@@ -170,7 +212,9 @@ async function transfer(
       throw new Error('upload initialization pending');
     }
     await sleep(350, signal);
-    upload = await api<Upload>('/uploads/' + id, { signal });
+    upload = await api<Upload>(ownedPath('/uploads/' + encodeURIComponent(id), ownerID), {
+      signal,
+    });
   }
   if (upload.state === 'STORED' || upload.state === 'FINALIZING') {
     sessionStorage.removeItem(storageKey);
@@ -223,17 +267,20 @@ async function transfer(
       }
       const pending = batch.filter((part) => !part.etag);
       const signed = pending.length
-        ? await api<{ parts: SignedPart[] }>('/uploads/' + id + '/part-urls', {
-            method: 'POST',
-            body: {
-              parts: pending.map(({ part_number, bytes, sha256 }) => ({
-                part_number,
-                bytes,
-                sha256,
-              })),
+        ? await api<{ parts: SignedPart[] }>(
+            ownedPath('/uploads/' + encodeURIComponent(id) + '/part-urls', ownerID),
+            {
+              method: 'POST',
+              body: {
+                parts: pending.map(({ part_number, bytes, sha256 }) => ({
+                  part_number,
+                  bytes,
+                  sha256,
+                })),
+              },
+              signal: transferController.signal,
             },
-            signal: transferController.signal,
-          })
+          )
         : { parts: [] };
       const sent = batch.map((part) => (part.etag ? part.bytes : 0));
       const report = () =>
@@ -292,7 +339,7 @@ async function transfer(
   } finally {
     signal.removeEventListener('abort', stop);
   }
-  await api('/uploads/' + id + '/complete', {
+  await api(ownedPath('/uploads/' + encodeURIComponent(id) + '/complete', ownerID), {
     method: 'POST',
     body: { parts, expected_sha256: fullHash.digest('hex') },
     key: 'complete:' + id,

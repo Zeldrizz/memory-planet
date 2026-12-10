@@ -4,15 +4,18 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { MediaAsset } from '../../api/client';
 import { ZoomablePhoto } from './ZoomablePhoto';
+import { previewURL } from './preview';
 import { useDialogFocus } from '../../components/useDialogFocus';
 
 export function PhotoViewer({
   photos,
+  ownerID,
   selected,
   onSelect,
   onClose,
 }: {
   photos: MediaAsset[];
+  ownerID: string;
   selected: string;
   onSelect: (id: string) => void;
   onClose: () => void;
@@ -69,9 +72,9 @@ export function PhotoViewer({
       </button>
       {variant && (
         <ZoomablePhoto
-          key={asset.id}
+          key={ownerID + ':' + asset.id}
           onBackdrop={onClose}
-          src={`/api/v1/media/${asset.id}/variants/${variant.id}/content`}
+          src={previewURL({ owner_id: ownerID, asset_id: asset.id, variant_id: variant.id })}
           alt={asset.caption || t('Фотография')}
           previous={() => {
             if (index > 0) {

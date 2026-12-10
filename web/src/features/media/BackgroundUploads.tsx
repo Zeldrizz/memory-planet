@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { LoaderCircle, Upload } from 'lucide-react';
 import { t } from '../../i18n/locale';
 import { useUploads } from './useUploads';
+import { resourceKey } from '../../api/owner';
 import { UploadStatus } from './UploadStatus';
 
 export function BackgroundUploads({
@@ -51,12 +52,12 @@ export function BackgroundUploads({
             {t('Можно переходить между воспоминаниями. Не закрывайте вкладку до конца загрузки.')}
           </p>
           {batches.map((batch) => (
-            <div key={batch.memoryID}>
+            <div key={resourceKey(batch.memory)}>
               <button
                 type="button"
                 className="text-button upload-memory-link"
                 onClick={() => {
-                  onOpen(batch.memoryID);
+                  onOpen(batch.memory.id);
                   setExpanded(false);
                 }}
               >

@@ -47,7 +47,9 @@ describe('file economy consent', () => {
       apply_after: '2026-09-24T10:00:00Z',
     });
     const onChanged = vi.fn();
-    const view = render(<MediaStorage assetID="file" version={7} onChanged={onChanged} />);
+    const view = render(
+      <MediaStorage assetID="file" ownerID="owner" version={7} onChanged={onChanged} />,
+    );
     expand(view.container);
     const save = await screen.findByRole('button', { name: 'Освободить место' });
     expect((save as HTMLButtonElement).disabled).toBe(true);
@@ -61,6 +63,10 @@ describe('file economy consent', () => {
       body: { variant_id: 'copy', accept_original_deletion: true },
     });
     expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([
+      '/media/file/economy?owner_id=owner',
+      '/media/file/economy?owner_id=owner',
+    ]);
   });
   it('shows persisted pending work and lets the owner cancel without consenting again', async () => {
     mocks.api
@@ -71,7 +77,9 @@ describe('file economy consent', () => {
         apply_after: '2026-09-24T10:00:00Z',
       })
       .mockResolvedValueOnce({ ...preview, state: 'CANCELLED', version: 8 });
-    const view = render(<MediaStorage assetID="file" version={7} onChanged={() => {}} />);
+    const view = render(
+      <MediaStorage assetID="file" ownerID="owner" version={7} onChanged={() => {}} />,
+    );
     expand(view.container);
     fireEvent.click(await screen.findByRole('button', { name: 'Оставить оригинал' }));
     await screen.findByRole('checkbox');
@@ -82,7 +90,9 @@ describe('file economy consent', () => {
       .mockResolvedValueOnce(preview)
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ ...preview, state: 'PENDING' });
-    const view = render(<MediaStorage assetID="file" version={7} onChanged={() => {}} />);
+    const view = render(
+      <MediaStorage assetID="file" ownerID="owner" version={7} onChanged={() => {}} />,
+    );
     expand(view.container);
     await screen.findByRole('checkbox');
     fireEvent.click(screen.getByRole('checkbox'));
@@ -97,4 +107,16 @@ describe('file economy consent', () => {
     await screen.findByRole('button', { name: 'Оставить оригинал' });
     expect(mocks.api.mock.calls[2][1].key).toBe(mocks.api.mock.calls[1][1].key);
   });
+});
+
+it('routes the retained copy download by the explicit storage owner', async () => {
+  mocks.api.mockResolvedValue({ ...preview, state: 'APPLIED' });
+  const view = render(
+    <MediaStorage assetID="file" ownerID="storage-owner" version={7} onChanged={() => {}} />,
+  );
+  expand(view.container);
+  const download = await screen.findByRole('link', { name: 'Скачать сжатую версию' });
+  expect(download.getAttribute('href')).toBe(
+    '/api/v1/media/file/variants/copy/content?owner_id=storage-owner',
+  );
 });

@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Video, ImagePlus } from 'lucide-react';
 import { t } from '../../i18n/locale';
 import { errorMessage } from '../../api/client';
+import { resourceKey, type ResourceRef } from '../../api/owner';
 import { CameraCapture } from './CameraCapture';
 import { uploadManager } from './uploadManager';
 import { useUploads } from './useUploads';
 import { UploadStatus } from './UploadStatus';
 
 export function UploadQueue({
-  memoryID,
+  memory,
   userID,
   title,
   onChanged,
 }: {
-  memoryID: string;
+  memory: ResourceRef;
   userID: string;
   title: string;
   onChanged: () => void | Promise<void>;
@@ -22,13 +23,15 @@ export function UploadQueue({
   const [camera, setCamera] = useState<'photo' | 'video' | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const directory = useRef<HTMLInputElement>(null);
-  const batch = useUploads(userID).find((item) => item.memoryID === memoryID);
+  const { id: memoryID, owner_id: ownerID } = memory;
+  const key = resourceKey(memory);
+  const batch = useUploads(userID).find((item) => resourceKey(item.memory) === key);
   const refresh = useRef(onChanged);
   refresh.current = onChanged;
   useEffect(() => {
     let mounted = true;
-    const unsubscribe = uploadManager.onCompleted((id) => {
-      if (id === memoryID) {
+    const unsubscribe = uploadManager.onCompleted((completed) => {
+      if (completed.id === memoryID && completed.owner_id === ownerID) {
         void Promise.resolve()
           .then(() => refresh.current())
           .catch((error) => {
@@ -42,12 +45,12 @@ export function UploadQueue({
       mounted = false;
       unsubscribe();
     };
-  }, [memoryID]);
+  }, [memoryID, ownerID]);
   function choose(files: FileList | File[] | null) {
     if (!files?.length) {
       return;
     }
-    uploadManager.enqueue(userID, memoryID, title, Array.from(files));
+    uploadManager.enqueue(userID, memory, title, Array.from(files));
     if (input.current) {
       input.current.value = '';
     }

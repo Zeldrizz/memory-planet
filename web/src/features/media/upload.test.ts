@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, APIError } from '../../api/client';
-import { uploadFile } from './upload';
+import { uploadFile, uploadArchive, clearUploadResume } from './upload';
 import { putUploadPart } from './uploadTransport';
 import { webcrypto } from 'node:crypto';
 
@@ -16,8 +16,9 @@ const file = new File(['photo'], 'camera.jpg', {
   type: 'image/jpeg',
   lastModified: 1,
 });
+const memory = { id: 'memory', owner_id: 'owner' };
 const send = () =>
-  uploadFile(file, 'memory', 'owner', new AbortController().signal, vi.fn(), vi.fn());
+  uploadFile(file, memory, 'owner', new AbortController().signal, vi.fn(), vi.fn());
 const key = (index: number) => request.mock.calls[index][1]?.key;
 afterEach(() => {
   sessionStorage.clear();
@@ -56,6 +57,42 @@ describe('upload admission retries', () => {
   });
 });
 
+describe('owner-qualified resume receipts', () => {
+  it('adopts an own-account legacy creation receipt without changing its idempotency key', async () => {
+    const old = 'memoryplanet:upload:owner:memory:camera.jpg:5:1';
+    sessionStorage.setItem(old, JSON.stringify({ key: 'original-creation' }));
+    request.mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    expect(request.mock.calls[0][1]?.key).toBe('original-creation');
+    expect(sessionStorage.getItem(old)).toBeNull();
+    expect(Object.keys(sessionStorage)).toEqual([
+      'memoryplanet:upload:owner:v2:memory/owner/memory:camera.jpg:5:1',
+    ]);
+  });
+
+  it('never adopts an editor personal receipt for a shared storage owner, and logout clears both', async () => {
+    const old = 'memoryplanet:upload:editor:memory:camera.jpg:5:1';
+    const receipt = JSON.stringify({ key: 'personal-creation', upload_id: 'personal-upload' });
+    sessionStorage.setItem(old, receipt);
+    request.mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+    await expect(
+      uploadFile(
+        file,
+        { id: 'memory', owner_id: 'album-owner' },
+        'editor',
+        new AbortController().signal,
+        vi.fn(),
+        vi.fn(),
+      ),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(request.mock.calls[0][0]).toBe('/memories/memory/uploads?owner_id=album-owner');
+    expect(request.mock.calls[0][1]?.key).not.toBe('personal-creation');
+    expect(sessionStorage.getItem(old)).toBe(receipt);
+    clearUploadResume('editor');
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
 describe('multipart transfer', () => {
   const makeFile = () => {
     const content = new Uint8Array([1, 2, 3, 4, 5, 6, 7]);
@@ -72,7 +109,8 @@ describe('multipart transfer', () => {
   const prepare = () => {
     vi.stubGlobal('crypto', webcrypto);
     request.mockImplementation(async (path, options) => {
-      if (path.endsWith('/uploads')) {
+      const pathname = new URL(path, 'https://memoryplanet.test').pathname;
+      if (pathname.endsWith('/uploads')) {
         return {
           upload_id: 'session',
           state: 'UPLOADING',
@@ -81,7 +119,7 @@ describe('multipart transfer', () => {
           parts: [],
         } as never;
       }
-      if (path.endsWith('/part-urls')) {
+      if (pathname.endsWith('/part-urls')) {
         const body = options?.body as { parts: { part_number: number }[] };
         return {
           parts: body.parts.map((part) => ({
@@ -91,12 +129,99 @@ describe('multipart transfer', () => {
           })),
         } as never;
       }
-      if (path.endsWith('/complete')) {
+      if (pathname.endsWith('/complete')) {
         return undefined as never;
       }
       throw new Error('Unexpected API call');
     });
   };
+  it('keeps the album storage owner on every API request when an editor uploads', async () => {
+    prepare();
+    put.mockResolvedValue('receipt');
+    await uploadFile(
+      makeFile(),
+      { id: 'memory', owner_id: 'album-owner' },
+      'editor',
+      new AbortController().signal,
+      vi.fn(),
+      vi.fn(),
+    );
+    expect(request.mock.calls.length).toBeGreaterThan(2);
+    for (const [path] of request.mock.calls) {
+      expect(new URL(path, 'https://memoryplanet.test').searchParams.get('owner_id')).toBe(
+        'album-owner',
+      );
+    }
+  });
+
+  it('resumes and polls a shared upload on its original storage owner', async () => {
+    prepare();
+    const normal = request.getMockImplementation()!;
+    let reads = 0;
+    request.mockImplementation(async (path, options) => {
+      if (new URL(path, 'https://memoryplanet.test').pathname === '/uploads/resumed') {
+        reads++;
+        return {
+          upload_id: 'resumed',
+          state: reads === 1 ? 'INITIALIZING' : 'UPLOADING',
+          part_size: 7,
+          part_count: 1,
+          parts: [],
+        } as never;
+      }
+      return normal(path, options);
+    });
+    sessionStorage.setItem(
+      'memoryplanet:upload:editor:v2:memory/album-owner/memory:clip.mp4:7:2',
+      JSON.stringify({ key: 'original-creation', upload_id: 'resumed' }),
+    );
+    put.mockResolvedValue('receipt');
+    await uploadFile(
+      makeFile(),
+      { id: 'memory', owner_id: 'album-owner' },
+      'editor',
+      new AbortController().signal,
+      vi.fn(),
+      vi.fn(),
+    );
+    expect(reads).toBe(2);
+    expect(request.mock.calls[0][0]).toBe('/uploads/resumed?owner_id=album-owner');
+    expect(
+      request.mock.calls.every(
+        ([path]) =>
+          new URL(path, 'https://memoryplanet.test').searchParams.get('owner_id') === 'album-owner',
+      ),
+    ).toBe(true);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('keeps archive imports in the signed-in account and does not change signed object URLs', async () => {
+    prepare();
+    const normal = request.getMockImplementation()!;
+    request.mockImplementation(async (path, options) => {
+      if (new URL(path, 'https://memoryplanet.test').pathname === '/archives/imports') {
+        return {
+          upload: {
+            upload_id: 'archive-upload',
+            state: 'UPLOADING',
+            part_size: 7,
+            part_count: 1,
+            parts: [],
+          },
+        } as never;
+      }
+      return normal(path, options);
+    });
+    put.mockResolvedValue('receipt');
+    await uploadArchive(makeFile(), 'editor', new AbortController().signal, vi.fn(), vi.fn());
+    for (const [path] of request.mock.calls) {
+      expect(new URL(path, 'https://memoryplanet.test').searchParams.get('owner_id')).toBe(
+        'editor',
+      );
+    }
+    expect(put.mock.calls[0][0]).toBe('https://storage.invalid/1');
+  });
+
   it('bounds parallel buffers, reports intermediate bytes and completes in file order', async () => {
     prepare();
     const finish = new Map<number, () => void>();
@@ -119,7 +244,7 @@ describe('multipart transfer', () => {
     const progress = vi.fn();
     const pending = uploadFile(
       makeFile(),
-      'memory',
+      memory,
       'owner',
       new AbortController().signal,
       progress,
@@ -134,8 +259,9 @@ describe('multipart transfer', () => {
     await vi.waitFor(() => expect(finish.size).toBe(4));
     finish.get(4)!();
     await pending;
-    const completion = request.mock.calls.find(([path]) => path.endsWith('/complete'))![1]!
-      .body as {
+    const completion = request.mock.calls.find(([path]) =>
+      new URL(path, 'https://memoryplanet.test').pathname.endsWith('/complete'),
+    )![1]!.body as {
       parts: { part_number: number; etag: string }[];
       expected_sha256: string;
     };
@@ -158,7 +284,7 @@ describe('multipart transfer', () => {
           });
         }),
     );
-    const pending = uploadFile(makeFile(), 'memory', 'owner', controller.signal, vi.fn(), vi.fn());
+    const pending = uploadFile(makeFile(), memory, 'owner', controller.signal, vi.fn(), vi.fn());
     const rejection = expect(pending).rejects.toMatchObject({
       name: 'AbortError',
     });
@@ -166,7 +292,11 @@ describe('multipart transfer', () => {
     controller.abort();
     await rejection;
     expect(signals.every((signal) => signal.aborted)).toBe(true);
-    expect(request.mock.calls.some(([path]) => path.endsWith('/complete'))).toBe(false);
+    expect(
+      request.mock.calls.some(([path]) =>
+        new URL(path, 'https://memoryplanet.test').pathname.endsWith('/complete'),
+      ),
+    ).toBe(false);
     expect(sessionStorage.length).toBe(1);
   });
   it('retries only the failed part and retains successful sibling receipts', async () => {
@@ -180,8 +310,12 @@ describe('multipart transfer', () => {
       }
       return 'receipt-' + url.split('/').pop();
     });
-    await uploadFile(makeFile(), 'memory', 'owner', new AbortController().signal, vi.fn(), vi.fn());
+    await uploadFile(makeFile(), memory, 'owner', new AbortController().signal, vi.fn(), vi.fn());
     expect([...attempts.values()].sort()).toEqual([1, 1, 1, 2]);
-    expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(1);
+    expect(
+      request.mock.calls.filter(([path]) =>
+        new URL(path, 'https://memoryplanet.test').pathname.endsWith('/complete'),
+      ),
+    ).toHaveLength(1);
   });
 });
