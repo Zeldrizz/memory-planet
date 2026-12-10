@@ -4,6 +4,7 @@ package journal
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,11 +20,16 @@ type Envelope = wire.Envelope
 type Receipt = wire.Receipt
 
 type Store struct {
-	dir        string
-	mu         sync.Mutex
-	snapshotMu sync.Mutex
-	index      *bolt.DB
-	lock       *os.File
+	dir         string
+	mu          sync.Mutex
+	snapshotMu  sync.Mutex
+	index       *bolt.DB
+	lock        *os.File
+	lifetime    context.Context
+	cancel      context.CancelFunc
+	closing     bool
+	publisher   sync.WaitGroup
+	publication *snapshotPublication
 }
 
 func Open(directory string) (*Store, error) {
@@ -34,6 +40,7 @@ func Open(directory string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{dir: directory}
+	store.lifetime, store.cancel = context.WithCancel(context.Background())
 	descriptor, err := syscall.Open(filepath.Join(directory, "writer.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
@@ -61,6 +68,11 @@ func Open(directory string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.mu.Lock()
+	s.closing = true
+	s.cancel()
+	s.mu.Unlock()
+	s.publisher.Wait()
 	s.snapshotMu.Lock()
 	defer s.snapshotMu.Unlock()
 	s.mu.Lock()
@@ -84,7 +96,7 @@ func (s *Store) Append(event Envelope) (Receipt, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lock == nil || s.index == nil {
+	if s.closing || s.lock == nil || s.index == nil {
 		return Receipt{}, errors.New("journal closed")
 	}
 	var existing indexRecord

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -17,6 +18,8 @@ import (
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
 )
+
+var errReplicaTimeout = errors.New("journal replica request timed out")
 
 const replicaRequestTimeout = 150 * time.Millisecond
 
@@ -107,9 +110,19 @@ func (p remoteReplica) request(ctx context.Context, method, path string, body []
 	}
 	response, err := p.client.Do(request)
 	if err != nil {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return nil, errReplicaTimeout
+		}
 		return nil, ErrUnavailable
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusServiceUnavailable && response.Header.Get("Retry-After") == "1" {
+		return nil, ErrSnapshotStale
+	}
+	if response.StatusCode == http.StatusBadRequest {
+		return nil, ErrCursor
+	}
 	if response.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}

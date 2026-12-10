@@ -61,7 +61,7 @@ func (s *Store) snapshotCut() (snapshotMetadata, error) {
 	var m snapshotMetadata
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.index == nil || s.lock == nil {
+	if s.closing || s.index == nil || s.lock == nil {
 		return m, errors.New("journal closed")
 	}
 	err := s.index.Update(func(tx *bolt.Tx) error {
@@ -97,7 +97,7 @@ func (s *Store) snapshotBatchAfter(ctx context.Context, after []byte, cut uint64
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.index == nil || s.lock == nil {
+	if s.closing || s.index == nil || s.lock == nil {
 		return nil, nil, false, errors.New("journal closed")
 	}
 	records := make([]indexRecord, 0, snapshotBatch)

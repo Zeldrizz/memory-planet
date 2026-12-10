@@ -16,7 +16,7 @@ var ErrCorrupt = errors.New("journal integrity failure")
 func (s *Store) Read(id string) ([]byte, Envelope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lock == nil || s.index == nil {
+	if s.closing || s.lock == nil || s.index == nil {
 		return nil, Envelope{}, errors.New("journal closed")
 	}
 	var record indexRecord
@@ -41,7 +41,7 @@ func (s *Store) Manifest() (wire.Manifest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	manifest := wire.Manifest{Items: []wire.Receipt{}}
-	if s.lock == nil || s.index == nil {
+	if s.closing || s.lock == nil || s.index == nil {
 		return manifest, errors.New("journal closed")
 	}
 	err := s.index.View(func(tx *bolt.Tx) error {

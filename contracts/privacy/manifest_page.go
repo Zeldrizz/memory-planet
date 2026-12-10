@@ -43,3 +43,31 @@ func ReceiptBytes(receipt Receipt) ([48]byte, error) {
 	copy(encoded[16:], digest)
 	return encoded, nil
 }
+
+// Validate checks a single page. Only ManifestVerifier can attest the complete
+// count, cross-page ordering and root after the final page has arrived.
+func (p ManifestPage) Validate() error {
+	if !validID(p.SnapshotID) || !validHash(p.Digest) || p.Items == nil || len(p.Items) > MaxManifestPage || uint64(len(p.Items)) > p.Count || (p.Count != 0 && len(p.Items) == 0) {
+		return ErrManifest
+	}
+	if p.NextCursor != nil && (len(*p.NextCursor) < 1 || len(*p.NextCursor) > 1024) {
+		return ErrManifest
+	}
+	previous := ""
+	for _, item := range p.Items {
+		if item.Digest != item.Reference || (previous != "" && item.ID <= previous) {
+			return ErrManifest
+		}
+		if _, err := ReceiptBytes(item.Receipt); err != nil {
+			return ErrManifest
+		}
+		previous = item.ID
+	}
+	if p.Count == uint64(len(p.Items)) {
+		var verifier ManifestVerifier
+		if err := verifier.Add(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}

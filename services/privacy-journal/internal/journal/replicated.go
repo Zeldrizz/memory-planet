@@ -84,35 +84,6 @@ func (s *Replicated) Read(ctx context.Context, id string) ([]byte, Envelope, err
 	return raw[0], event, nil
 }
 
-// Manifest refuses an incomplete or disagreeing pair. Snapshot pagination and
-// an independent checkpoint are separate requirements; no union can substitute
-// for them by silently hiding an event missing from one acknowledged replica.
-func (s *Replicated) Manifest(ctx context.Context) (wire.Manifest, error) {
-	manifests, failures := parallel(ctx, s.replicas, func(ctx context.Context, peer remoteReplica) (wire.Manifest, error) {
-		var manifest wire.Manifest
-		raw, err := peer.read(ctx, "/replica/v1/manifest", 32<<20)
-		if err != nil {
-			return manifest, err
-		}
-		if json.Unmarshal(raw, &manifest) != nil || manifest.Validate() != nil {
-			return wire.Manifest{}, ErrCorrupt
-		}
-		return manifest, nil
-	})
-	if err := ctx.Err(); err != nil {
-		return wire.Manifest{}, err
-	}
-	for _, err := range failures {
-		if err != nil {
-			return wire.Manifest{}, ErrUnavailable
-		}
-	}
-	if manifests[0].Digest != manifests[1].Digest || manifests[0].Count != manifests[1].Count {
-		return wire.Manifest{}, ErrCorrupt
-	}
-	return manifests[0], nil
-}
-
 func (s *Replicated) Ready(ctx context.Context) error {
 	_, failures := parallel(ctx, s.replicas, func(ctx context.Context, peer remoteReplica) (struct{}, error) {
 		return struct{}{}, peer.ready(ctx)

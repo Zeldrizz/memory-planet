@@ -48,7 +48,8 @@ func Activate(
 	if err != nil {
 		return out, err
 	}
-	if journal.Digest != in.Plan.Stamp.JournalDigest {
+	defer journal.Close()
+	if journal.Summary().Digest != in.Plan.Stamp.JournalDigest {
 		return out, errors.New("privacy journal changed after reconciliation")
 	}
 	conn, err := pgx.Connect(ctx, cfg.DSN)

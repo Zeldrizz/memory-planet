@@ -163,6 +163,10 @@ paths:
       x-scenarios:
       - SUPPORT
       summary: Прочитать страницу зафиксированного манифеста
+      description: >-
+        При подготовке нового снимка возвращается 503 с Retry-After: 1.
+        Повтор получения первой страницы допускается в пределах общего срока операции.
+        Продолжение обхода всегда относится к тому же неизменяемому снимку.
       parameters:
       - name: cursor
         in: query
@@ -224,7 +228,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          description: Зависимый сервис недоступен.
+          description: Снимок еще не готов или зависимый сервис недоступен.
+          headers:
+            Retry-After:
+              description: Пауза перед повтором первой страницы, если снимок готовится.
+              schema:
+                type: integer
+                minimum: 1
           content:
             application/problem+json:
               schema:

@@ -36,9 +36,15 @@ func (c Client) read(ctx context.Context, path string, limit int64) ([]byte, err
 	}
 	response, err := c.HTTP.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrUnavailable
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusServiceUnavailable && response.Header.Get("Retry-After") == "1" {
+		return nil, ErrManifestPending
+	}
 	if response.StatusCode != 200 {
 		return nil, ErrUnavailable
 	}
@@ -47,17 +53,6 @@ func (c Client) read(ctx context.Context, path string, limit int64) ([]byte, err
 		return nil, ErrUnavailable
 	}
 	return raw, nil
-}
-func (c Client) Manifest(ctx context.Context) (wire.Manifest, error) {
-	var m wire.Manifest
-	raw, err := c.read(ctx, "/internal/v1/manifest", 32<<20)
-	if err != nil {
-		return m, err
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return m, ErrReceipt
-	}
-	return m, m.Validate()
 }
 
 // ReadVerified requires the immutable receipt from a validated current journal
