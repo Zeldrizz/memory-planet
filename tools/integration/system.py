@@ -770,11 +770,12 @@ def run(postgres_image: str, codec_image: str, cities_archive: Path):
         wait_for_apis(state, processes, configs, addresses)
         emit("actual_services_ready", services=len(SERVICES), sql_primaries=2)
         from system_scenarios import exercise
+        from system_sharing import exercise_shared
 
         try:
-            exercise(
-                "http://" + addresses["web-bff"], dependencies.smtp, processes.check
-            )
+            origin = "http://" + addresses["web-bff"]
+            exercise(origin, dependencies.smtp, processes.check)
+            exercise_shared(origin, dependencies.smtp, processes.check)
             processes.check()
         except BaseException:
             failure_diagnostics(state, dependencies)
