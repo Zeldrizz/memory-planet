@@ -149,6 +149,24 @@ func TestActivationRequiresAllPhysicalPrimaries(t *testing.T) {
 		t.Fatal("another primary's destination identity was accepted")
 	}
 	released[second.shard.Key()] = missing
+	enabledReceipts := make(map[string]wire.ActivationReceipt, len(released))
+	for key, receipt := range released {
+		receipt.Stage = "ENABLED"
+		enabledReceipts[key] = receipt
+	}
+	confirm := func(db activationDB) (wire.ActivationReceipt, error) {
+		t.Helper()
+		return recovery.ActivateRestore(ctx, db.conn, db.target, wire.ActivationCommand{
+			Action: "confirm", Plan: p, Receipts: enabledReceipts,
+		}, nil)
+	}
+	if _, err := confirm(first); err == nil {
+		t.Fatal("confirmation accepted a released but disabled primary")
+	}
+	if conn, err := pgx.Connect(ctx, first.db.RuntimeDSN); err == nil {
+		conn.Close(ctx)
+		t.Fatal("confirmation changed the runtime grant")
+	}
 	for _, database := range primaries {
 		enabled, err := call(database, "enable", p, released)
 		if err != nil || enabled.Stage != "ENABLED" {
@@ -159,7 +177,22 @@ func TestActivationRequiresAllPhysicalPrimaries(t *testing.T) {
 			t.Fatal("lost ACK could not be recovered", database.shard.Key(), err)
 		}
 		checkActivatedRoute(t, database, sourceEpoch, targetEpoch)
+		if fresh, err := confirm(database); err != nil || fresh != enabled {
+			t.Fatal("confirmation differs from actual activation", database.shard.Key(), err)
+		}
 	}
+	dbName := pgx.Identifier{first.target.TargetDatabase}.Sanitize()
+	if _, err := first.conn.Exec(ctx, "REVOKE CONNECT ON DATABASE "+dbName+" FROM mp_identity_runtime"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := confirm(first); err == nil {
+		t.Fatal("confirmation accepted stale enable receipts after revocation")
+	}
+	if conn, err := pgx.Connect(ctx, first.db.RuntimeDSN); err == nil {
+		conn.Close(ctx)
+		t.Fatal("confirmation restored a revoked grant")
+	}
+
 }
 
 func stageActivationPrimary(t *testing.T, primary wire.ActivationShard, restoreID, sourceEpoch, targetEpoch string, fence recovery.Fence) (activationDB, wire.Stamp) {

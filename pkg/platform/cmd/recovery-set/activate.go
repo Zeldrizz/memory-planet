@@ -35,6 +35,7 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 	flags := flag.NewFlagSet("activate", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "private configuration for all physical primaries")
+	confirmOnly := flags.Bool("confirm-only", false, "inspect every primary against already saved ENABLED receipts without altering database state")
 	timeout := flags.Duration("timeout", 30*time.Minute, "total deadline for database activation")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *config == "" || *timeout <= 0 {
 		return errors.New("private activation configuration and positive timeout required")
@@ -62,6 +63,20 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 	keys, err := activationInputs(cfg, plan.Layout)
 	if err != nil {
 		return err
+	}
+	if *confirmOnly {
+		path := filepath.Join(cfg.Receipts, plan.Stamp.RestoreID+"-enable.json")
+		saved, err := readStep(path, plan, "ENABLED")
+		if err != nil {
+			return err
+		}
+		fresh, err := runPrimaryCommands(ctx, cfg, plan, keys, activationStep{"confirm", "ENABLED"}, saved)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(output).Encode(map[string]any{
+			"restore_id": plan.Stamp.RestoreID, "confirmed_primaries": len(fresh), "application_opened": false,
+		})
 	}
 	var receipts map[string]wire.ActivationReceipt
 	for _, step := range []activationStep{{"prepare", "PREPARED"}, {"release", "RELEASED"}, {"enable", "ENABLED"}} {
@@ -111,6 +126,21 @@ func collectStep(ctx context.Context, cfg activationConfig, plan wire.Activation
 	if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("invalid saved %s receipts: %w", step.action, err)
 	}
+	found, err := runPrimaryCommands(ctx, cfg, plan, keys, step, previous)
+	if err != nil {
+		return nil, err
+	}
+	if err = recoveryset.Publish(path, found); err != nil {
+		saved, readErr := readStep(path, plan, step.stage)
+		if readErr != nil {
+			return nil, fmt.Errorf("publish %s receipts: %w", step.action, err)
+		}
+		return saved, nil
+	}
+	return found, nil
+}
+
+func runPrimaryCommands(ctx context.Context, cfg activationConfig, plan wire.ActivationPlan, keys []string, step activationStep, previous map[string]wire.ActivationReceipt) (map[string]wire.ActivationReceipt, error) {
 	input, err := json.Marshal(wire.ActivationCommand{Action: step.action, Plan: plan, Receipts: previous})
 	if err != nil {
 		return nil, err
@@ -142,13 +172,6 @@ func collectStep(ctx context.Context, cfg activationConfig, plan wire.Activation
 	}
 	if err = plan.CheckReceipts(found, step.stage); err != nil {
 		return nil, err
-	}
-	if err = recoveryset.Publish(path, found); err != nil {
-		saved, readErr := readStep(path, plan, step.stage)
-		if readErr != nil {
-			return nil, fmt.Errorf("publish %s receipts: %w", step.action, err)
-		}
-		return saved, nil
 	}
 	return found, nil
 }
