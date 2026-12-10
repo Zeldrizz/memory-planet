@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import ssl
 import subprocess
 import tempfile
 import time
@@ -18,7 +19,7 @@ import urllib.request
 from contextlib import ExitStack
 from pathlib import Path
 
-from pki import private_write
+from pki import openssl, private_write
 from redis_cluster import local_docker_only
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,9 +125,35 @@ def cleanup(name: str, token: str) -> None:
         )
 
 
-def start_witness_store(stack: ExitStack, directory: Path) -> Path:
+def start_witness_store(
+    stack: ExitStack, directory: Path, *, tls: bool = False
+) -> Path:
     local_docker_only()
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    certificate = directory / "certs/public.crt"
+    if tls:
+        certificate.parent.mkdir(mode=0o700)
+        openssl(
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-noenc",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-keyout",
+            str(certificate.parent / "private.key"),
+            "-out",
+            str(certificate),
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
+        )
     token = secrets.token_hex(8)
     access, secret = "fixture-" + token, secrets.token_urlsafe(32)
     private_write(directory / "access-key", access)
@@ -169,7 +196,7 @@ def start_witness_store(stack: ExitStack, directory: Path) -> Path:
         "MINIO_REGION_NAME=us-east-1",
         image(),
         "--certs-dir",
-        "/tmp/certs",
+        "/run/credentials/certs" if tls else "/tmp/certs",
         "server",
         "/data",
         "--address",
@@ -181,12 +208,16 @@ def start_witness_store(stack: ExitStack, directory: Path) -> Path:
     host, separator, port = published.partition(":")
     if host != "127.0.0.1" or separator != ":" or not port.isdigit():
         raise RuntimeError("S3 witness fixture requires one loopback port")
-    endpoint = "http://127.0.0.1:" + port
+    endpoint = ("https" if tls else "http") + "://127.0.0.1:" + port
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(
-                endpoint + "/minio/health/ready", timeout=1
+                endpoint + "/minio/health/ready",
+                timeout=1,
+                context=ssl.create_default_context(cafile=str(certificate))
+                if tls
+                else None,
             ) as response:
                 if response.status == 200:
                     break
@@ -205,6 +236,7 @@ def start_witness_store(stack: ExitStack, directory: Path) -> Path:
                 "bucket": "fixture-" + token,
                 "access_key": access,
                 "secret_key": secret,
+                **({"ca_file": str(certificate)} if tls else {}),
             }
         ),
     )

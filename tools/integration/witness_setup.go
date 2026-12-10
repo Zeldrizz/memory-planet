@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +26,7 @@ func prepareWitness(ctx context.Context) error {
 	}
 	var fixture struct {
 		Endpoint, Region, Bucket string
+		CAFile                   string `json:"ca_file"`
 		AccessKey                string `json:"access_key"`
 		SecretKey                string `json:"secret_key"`
 	}
@@ -31,14 +34,22 @@ func prepareWitness(ctx context.Context) error {
 		return errors.New("invalid isolated S3 metadata")
 	}
 	origin, err := url.Parse(fixture.Endpoint)
-	if err != nil || origin.Scheme != "http" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
-		return errors.New("S3 fixture requires loopback HTTP")
+	if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
+		return errors.New("S3 fixture requires an explicit loopback origin")
 	}
 	address := net.ParseIP(origin.Hostname())
 	if address == nil || !address.IsLoopback() {
-		return errors.New("S3 fixture requires loopback HTTP")
+		return errors.New("S3 fixture requires an explicit loopback origin")
 	}
 	httpClient := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("S3 fixture redirect denied") }}
+	if origin.Scheme == "https" {
+		raw, err := os.ReadFile(fixture.CAFile)
+		roots := x509.NewCertPool()
+		if err != nil || !roots.AppendCertsFromPEM(raw) {
+			return errors.New("S3 fixture trust bundle unavailable")
+		}
+		httpClient.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}}
+	}
 	client := s3.NewFromConfig(aws.Config{Region: fixture.Region, Credentials: credentials.NewStaticCredentialsProvider(fixture.AccessKey, fixture.SecretKey, ""), HTTPClient: httpClient, RetryMaxAttempts: 1}, func(o *s3.Options) { o.BaseEndpoint = aws.String(fixture.Endpoint); o.UsePathStyle = true })
 	_, err = client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(fixture.Bucket)})
 	if err != nil {
