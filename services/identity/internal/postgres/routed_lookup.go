@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -54,21 +53,17 @@ func (s *RoutedLookup) CredentialByID(ctx context.Context, id string) (identity.
 	return out, nil
 }
 
-// The locator is addressed by purpose and a digest of the complete old token.
-// A lookup that finds no row is final; there is never a fallback shard scan.
-func legacyBucket(key identity.TokenLookup) int {
-	input := append([]byte(key.Purpose+"\x00"), key.Hash...)
-	digest := sha256.Sum256(input)
-	return int(digest[0])<<4 | int(digest[1])>>4
-}
-
 func (s *RoutedLookup) token(ctx context.Context, key identity.TokenLookup, purpose string, fn func(context.Context, *Store) (string, error)) error {
 	if !key.Valid(purpose) {
 		return fault.New("invalid_token")
 	}
 	if key.Legacy {
+		bucket, err := key.LegacyLocatorBucket()
+		if err != nil {
+			return fault.New("invalid_token")
+		}
 		var owner string
-		err := s.router.WithBucket(ctx, legacyBucket(key), func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
+		err = s.router.WithBucket(ctx, bucket, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
 			return tx.QueryRow(ctx, `SELECT owner_id::text FROM app.legacy_token_locators WHERE purpose=$1 AND token_hash=$2`, key.Purpose, key.Hash).Scan(&owner)
 		})
 		if err != nil {
