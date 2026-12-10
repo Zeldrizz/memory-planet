@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"memoryplanet/contracts/privacy"
 )
 
 // Evidence is the finite set of immutable metadata files covered by a manifest.
@@ -91,6 +93,18 @@ func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, err
 				}
 				if oldest.IsZero() || point.FrozenAt.Before(oldest) {
 					oldest = point.FrozenAt
+				}
+				return nil
+			}
+		}
+		if m.Version == VerifiedPointVersion && value == m.Journal.Manifest {
+			verify = func(input io.Reader) error {
+				summary, err := privacy.ReadManifestStream(ctx, input)
+				if err != nil {
+					return err
+				}
+				if summary.Count != m.Journal.Count || summary.Digest != m.Journal.ReplayDigest {
+					return errors.New("journal stream differs from the signed replay count or digest")
 				}
 				return nil
 			}

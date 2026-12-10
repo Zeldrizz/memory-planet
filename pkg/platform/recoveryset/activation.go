@@ -24,6 +24,9 @@ func (v Verified) AuthorizeActivation(ctx context.Context, p wire.ActivationPlan
 		p.Storage.ReplicaID != m.Objects.ReplicaID || len(layout.Primaries) != len(m.Databases) {
 		return errors.New("activation plan differs from the signed recovery set")
 	}
+	if m.Journal.ReplayDigest == "" || p.Stamp.JournalDigest != m.Journal.ReplayDigest {
+		return errors.New("applied journal digest differs from the signed recovery set")
+	}
 	for _, database := range m.Databases {
 		expected := database.Shard
 		primary, ok := layout.Primaries[shardKey(expected)]

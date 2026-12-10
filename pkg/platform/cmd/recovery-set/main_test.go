@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"memoryplanet/contracts/privacy"
 	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/platform/recoveryset"
 )
@@ -134,6 +135,16 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	}
 
 	manifest.Version, manifest.BarrierEpoch = recoveryset.VerifiedPointVersion, 2
+	digest := sha256.Sum256(nil)
+	manifest.Journal.ReplayDigest = hex.EncodeToString(digest[:])
+	raw, err = json.Marshal(privacy.ManifestPage{
+		SnapshotID: uuid.NewString(), Digest: manifest.Journal.ReplayDigest, Items: []privacy.ManifestReceipt{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Journal.Manifest = object("journal/recorded.jsonl", append(raw, '\n'))
+
 	manifest.Objects.Inventory = recoveryset.Object{}
 	manifest.Objects.Sections = []recoveryset.MediaSection{{
 		Shard: media, File: object("objects/"+media.ID+"/inventory.jsonl", inventory.Bytes()),
@@ -185,7 +196,8 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	}
 	binding := verifiedSet.MediaBinding()
 	activation := wire.ActivationPlan{
-		Stamp: wire.Stamp{SnapshotID: binding.SetID, SnapshotEpoch: binding.BarrierEpoch, Epoch: binding.TargetEpoch},
+		Stamp: wire.Stamp{SnapshotID: binding.SetID, SnapshotEpoch: binding.BarrierEpoch, Epoch: binding.TargetEpoch,
+			JournalDigest: manifest.Journal.ReplayDigest},
 		Storage: wire.StorageTarget{SourceBucket: binding.SourceBucket, TargetBucket: binding.ReplicaBucket,
 			ReplicaID: binding.ReplicaID},
 		Layout: &wire.ActivationLayout{SourceEpoch: binding.SourceEpoch, ManifestSHA256: binding.Digest,
@@ -198,6 +210,12 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	if err = verifiedSet.AuthorizeActivation(t.Context(), activation, directory); err != nil {
 		t.Fatal(err)
 	}
+	activation.Stamp.JournalDigest = strings.Repeat("b", 64)
+	if err = verifiedSet.AuthorizeActivation(t.Context(), activation, directory); err == nil {
+		t.Fatal("a different replayed journal allowed activation")
+	}
+	activation.Stamp.JournalDigest = manifest.Journal.ReplayDigest
+
 	mediaKey := media.Service + "/" + media.ID
 	member := activation.Layout.Primaries[mediaKey]
 	delete(activation.Layout.Primaries, mediaKey)

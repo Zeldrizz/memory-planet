@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"memoryplanet/contracts/privacy"
 )
 
 func TestVerifiedPointChecksActualDatabaseEvidence(t *testing.T) {
@@ -36,7 +39,15 @@ func TestVerifiedPointChecksActualDatabaseEvidence(t *testing.T) {
 	m.Fence.Infrastructure = object(m.Fence.Infrastructure)
 	m.Journal.Cut = object(m.Journal.Cut)
 	m.Fence.WitnessCut = m.Journal.Cut
-	m.Journal.Manifest = object(m.Journal.Manifest)
+	digest := sha256.Sum256(nil)
+	m.Journal.ReplayDigest, m.Journal.Count = hex.EncodeToString(digest[:]), 0
+	page, err := json.Marshal(privacy.ManifestPage{
+		SnapshotID: uuid.NewString(), Digest: m.Journal.ReplayDigest, Items: []privacy.ManifestReceipt{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Journal.Manifest = write(m.Journal.Manifest.Key, append(page, '\n'))
 	media := m.Databases[3].Shard
 	var inventory bytes.Buffer
 	encoder := json.NewEncoder(&inventory)
@@ -76,6 +87,11 @@ func TestVerifiedPointChecksActualDatabaseEvidence(t *testing.T) {
 	if _, err := VerifyEvidence(t.Context(), m, root); err != nil {
 		t.Fatal(err)
 	}
+	m.Journal.Count = 1
+	if _, err := VerifyEvidence(t.Context(), m, root); err == nil {
+		t.Fatal("signed count differed from the journal stream")
+	}
+	m.Journal.Count = 0
 	point := points[0]
 	point.LSN = "0/3005681"
 	m.Databases[0].CutProof = writePoint(point)
