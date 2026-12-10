@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -210,21 +208,19 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, Pri
 }
 
 // Resolve handles before the SQL transaction; only Identity owns uniqueness.
-// Keep the exact request body so the legacy idempotency hash remains unchanged.
+// Keep the exact request body so the public command binding remains unchanged.
 func (s *Server) prepareTarget(w http.ResponseWriter, r *http.Request, p *Principal) ([]string, error) {
-	extra := []string{}
+	extra, err := collectionParticipants(w, r)
+	if err != nil {
+		return nil, err
+	}
 	handle := r.PathValue("handle")
 	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/friend-requests" {
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil {
-			return nil, fault.New("payload_too_large")
-		}
-		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var input struct {
 			Handle string `json:"target_handle"`
 		}
-		if err = json.Unmarshal(raw, &input); err != nil {
-			return nil, fault.New("invalid_request")
+		if err := inspectRoutingBody(w, r, &input); err != nil {
+			return nil, err
 		}
 		handle = input.Handle
 	}
