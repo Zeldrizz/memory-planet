@@ -43,7 +43,7 @@ it('renders the author, capture date and cover directly from a summary', async (
     '/api/v1/media/asset/variants/thumbnail/content?owner_id=storage-owner',
   );
   fireEvent.click(screen.getByText('У реки'));
-  expect(select).toHaveBeenCalledWith('one');
+  expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'one', owner_id: 'owner' }));
 });
 
 it('cancels paging and ignores late rows after selecting another cluster', async () => {
@@ -72,4 +72,20 @@ it('cancels paging and ignores late rows after selecting another cluster', async
   await act(async () => finish({ items: [summary('late', 'Устаревший ответ')] }));
   expect(screen.queryByText('Устаревший ответ')).toBeNull();
   expect(screen.getByText('Вторая ячейка')).toBeTruthy();
+});
+
+it('keeps owner-qualified identities on subsequent cluster pages', async () => {
+  mocks.api
+    .mockResolvedValueOnce({ items: [summary('same', 'Первая запись')], next_cursor: 'next' })
+    .mockResolvedValueOnce({
+      items: [{ ...summary('same', 'Другая запись'), owner_id: 'other-owner' }],
+      next_cursor: '',
+    });
+  const select = vi.fn();
+  render(<ClusterPanel token="cell" onClose={vi.fn()} onSelect={select} />);
+  await screen.findByText('Первая запись');
+  fireEvent.click(await screen.findByRole('button', { name: t('Показать ещё') }));
+  fireEvent.click(await screen.findByText('Другая запись'));
+  expect(screen.getByText('Первая запись')).toBeTruthy();
+  expect(select).toHaveBeenCalledWith({ id: 'same', owner_id: 'other-owner' });
 });

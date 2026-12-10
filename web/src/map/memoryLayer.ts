@@ -1,6 +1,7 @@
 import type { Map as GlobeMap, GeoJSONSource } from 'maplibre-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import type { Pin } from './Globe';
+import type { ResourceRef } from '../api/owner';
 import { ClusterFan } from './clusterFan';
 import { fanSpacing } from './fanLayout';
 import { cameraLimits } from './camera';
@@ -34,13 +35,13 @@ export class MemoryMapLayer {
 
   constructor(
     private map: GlobeMap,
-    select: (id: string) => void,
+    select: (memory: ResourceRef) => void,
     openCluster: (token: string) => void,
     private reportError: () => void,
   ) {
-    const selectMemory = (id: string) => {
+    const selectMemory = (memory: ResourceRef) => {
       this.fan.close(false);
-      select(id);
+      select(memory);
     };
     this.previews = new MapPreviewMarkers(map, selectMemory, (token) => this.openCluster(token));
     this.fan = new ClusterFan(map, selectMemory, openCluster, (key) =>
@@ -211,6 +212,7 @@ export class MemoryMapLayer {
         properties: {
           map_key: mapItemKey(pin),
           id: pin.id,
+          owner_id: pin.owner_id,
           title: pin.title,
           count: pin.count ?? 1,
           cluster_token: pin.cluster_token,

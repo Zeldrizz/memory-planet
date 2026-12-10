@@ -3,6 +3,7 @@ import { t } from '../i18n/locale';
 import { ClusterPreviewPages, type ClusterPreviewFeed } from './clusterPreviewPages';
 import { previewURL, type Preview } from '../features/media/preview';
 import type { Pin } from './Globe';
+import { resourceKey, type ResourceRef } from '../api/owner';
 import type { PinFrame } from './pinTransitions';
 
 export const previewZoom = 8;
@@ -33,7 +34,7 @@ type Entry = {
 // across refreshes so that its carousel and MapLibre feature state survive.
 export function mapItemKey(pin: Pin): string {
   if (pin.type !== 'cluster') {
-    return pin.id;
+    return resourceKey(pin);
   }
   const b = pin.bounds;
   return 'cluster:' + (b ? [b.west, b.south, b.east, b.north] : [pin.lon, pin.lat]).join(':');
@@ -61,7 +62,7 @@ export class MapPreviewMarkers {
 
   constructor(
     private map: GlobeMap,
-    private select: (id: string) => void,
+    private select: (memory: ResourceRef) => void,
     private openCluster: (token: string) => void,
   ) {
     this.pages = new ClusterPreviewPages(
@@ -216,7 +217,7 @@ export class MapPreviewMarkers {
           this.openCluster(entry.pin.cluster_token);
         }
       } else {
-        this.select(entry.pin.id);
+        this.select({ id: entry.pin.id, owner_id: entry.pin.owner_id });
       }
     });
     return entry;

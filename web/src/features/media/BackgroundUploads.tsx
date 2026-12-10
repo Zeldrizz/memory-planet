@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { LoaderCircle, Upload } from 'lucide-react';
 import { t } from '../../i18n/locale';
 import { useUploads } from './useUploads';
-import { resourceKey } from '../../api/owner';
+import { resourceKey, type ResourceRef } from '../../api/owner';
 import { UploadStatus } from './UploadStatus';
 
 export function BackgroundUploads({
@@ -10,7 +10,7 @@ export function BackgroundUploads({
   onOpen,
 }: {
   userID: string;
-  onOpen: (id: string) => void;
+  onOpen: (memory: ResourceRef) => void;
 }) {
   const batches = useUploads(userID);
   const [expanded, setExpanded] = useState(false);
@@ -57,7 +57,7 @@ export function BackgroundUploads({
                 type="button"
                 className="text-button upload-memory-link"
                 onClick={() => {
-                  onOpen(batch.memory.id);
+                  onOpen(batch.memory);
                   setExpanded(false);
                 }}
               >

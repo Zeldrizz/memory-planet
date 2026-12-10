@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi, type Mock } from 'vitest';
 import type { Map as GlobeMap } from 'maplibre-gl';
 import type { Pin } from './Globe';
+import type { ResourceRef } from '../api/owner';
 import { api, APIError } from '../api/client';
 vi.mock('../api/client', async (original) => ({
   ...(await original<typeof import('../api/client')>()),
@@ -78,8 +79,8 @@ const cluster: Pin = {
 let map: FakeMap;
 let layer: MapPreviewMarkers;
 let motion: MediaQueryList;
-let select: Mock<(id: string) => void>;
-let open: Mock<(id: string) => void>;
+let select: Mock<(memory: ResourceRef) => void>;
+let open: Mock<(token: string) => void>;
 const images = () => [...map.container.querySelectorAll('img')];
 const current = () => images().findIndex((image) => image.classList.contains('is-current'));
 const finish = (event = 'load') => {
@@ -292,10 +293,13 @@ test('picking, zooming out and removing filtered memories clear previews and cou
   layer.update([cluster], false);
   expect(images()).toHaveLength(0);
   map.zoom = 12;
-  layer.update([{ ...cluster, type: 'pin', id: 'memory', preview: previews[0] }], false);
+  layer.update(
+    [{ ...cluster, type: 'pin', owner_id: 'owner', id: 'memory', preview: previews[0] }],
+    false,
+  );
   finish();
   map.container.querySelector('button')!.click();
-  expect(select).toHaveBeenCalledWith('memory');
+  expect(select).toHaveBeenCalledWith({ id: 'memory', owner_id: 'owner' });
   layer.update([], false);
   expect(images()).toHaveLength(0);
 });
@@ -528,4 +532,10 @@ test('changing only a cover owner changes the image request instead of reusing i
   layer.update([{ ...cluster, previews: [{ ...cover, owner_id: 'second-owner' }] }], false);
   vi.advanceTimersByTime(previewInterval);
   expect(images()[0].src).toContain('owner_id=second-owner');
+});
+
+test('memory marker identity includes storage owner while cluster geometry remains stable', () => {
+  const pin: Pin = { id: 'same', owner_id: 'a', title: '', lon: 1, lat: 2 };
+  expect(mapItemKey(pin)).not.toBe(mapItemKey({ ...pin, owner_id: 'b' }));
+  expect(mapItemKey({ ...cluster, cluster_token: 'fresh-token' })).toBe(mapItemKey(cluster));
 });

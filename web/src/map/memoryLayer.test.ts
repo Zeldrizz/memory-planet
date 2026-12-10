@@ -30,8 +30,8 @@ vi.mock('./clusterFan', () => ({
     dispose = vi.fn();
   },
 }));
-const old: Pin = { id: 'old', title: 'Old', lon: 1, lat: 2 };
-const next: Pin = { id: 'next', title: 'Next', lon: 2, lat: 3 };
+const old: Pin = { owner_id: 'owner', id: 'old', title: 'Old', lon: 1, lat: 2 };
+const next: Pin = { owner_id: 'owner', id: 'next', title: 'Next', lon: 2, lat: 3 };
 let layer: MemoryMapLayer;
 let moving = false;
 let zooming = false;

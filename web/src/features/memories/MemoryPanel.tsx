@@ -1,3 +1,4 @@
+import { ownedPath, resourceKey, type ResourceRef } from '../../api/owner';
 import { MemoryDetails } from './MemoryDetails';
 import { memoryAuthor } from './attribution';
 import { useOperationPolling } from '../../hooks/useOperationPolling';
@@ -24,7 +25,7 @@ import { AudiencePreview, ProposedAudience } from './AudiencePreview';
 type CaptureTime = NonNullable<Memory['capture_time']>;
 
 interface Props {
-  id: string | 'new';
+  target: ResourceRef | 'new';
   session: Session;
   categories: LibraryNode[];
   tags: LibraryNode[];
@@ -40,18 +41,18 @@ interface Props {
 }
 export function MemoryPanel(props: Props) {
   const { onDirty } = props;
+  const id = props.target === 'new' ? 'new' : props.target.id;
+  const ownerID = props.target === 'new' ? '' : props.target.owner_id;
   const panel = useRef<HTMLElement>(null);
   const confirmation = useRef<HTMLDivElement>(null);
   const confirmationOpener = useRef<HTMLElement | null>(null);
   const focusEditor = useRef(false);
   const [record, setRecord] = useState<Memory | null>(null);
-  const [editing, setEditing] = useState(props.id === 'new');
+  const [editing, setEditing] = useState(id === 'new');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [category, setCategory] = useState('');
-  const [location, setLocation] = useState<Location | null>(
-    props.id === 'new' ? props.picked : null,
-  );
+  const [location, setLocation] = useState<Location | null>(id === 'new' ? props.picked : null);
   const [date, setDate] = useState('');
   const [timezone, setTimezone] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,7 +62,7 @@ export function MemoryPanel(props: Props) {
   const [confirm, setConfirm] = useState<'trash' | 'unpublish' | null>(null);
   const [tagIDs, setTagIDs] = useState<string[]>([]);
   const [collectionIDs, setCollectionIDs] = useState<string[]>(
-    props.id === 'new' && props.initialCollection ? [props.initialCollection] : [],
+    id === 'new' && props.initialCollection ? [props.initialCollection] : [],
   );
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [dateChanged, setDateChanged] = useState(false);
@@ -156,11 +157,11 @@ export function MemoryPanel(props: Props) {
     setDirty(false);
   };
   useEffect(() => {
-    if (props.id === 'new') {
+    if (id === 'new') {
       return;
     }
     const abort = new AbortController();
-    void api<Memory>('/memories/' + props.id, { signal: abort.signal })
+    void api<Memory>(ownedPath('/memories/' + id, ownerID), { signal: abort.signal })
       .then((value) => {
         if (!abort.signal.aborted) {
           fill(value);
@@ -172,7 +173,7 @@ export function MemoryPanel(props: Props) {
         }
       });
     return () => abort.abort();
-  }, [props.id]);
+  }, [id, ownerID]);
   useEffect(() => {
     if (props.picked) {
       setLocation(props.picked);
@@ -210,7 +211,7 @@ export function MemoryPanel(props: Props) {
     setError('');
     try {
       await removeMemoryFromAlbum(record, albumID);
-      const updated = await api<Memory>('/memories/' + record.id);
+      const updated = await api<Memory>(ownedPath('/memories/' + record.id, record.owner_id));
       setRecord(updated);
       fill(updated);
       props.onSaved(updated);
@@ -258,10 +259,13 @@ export function MemoryPanel(props: Props) {
     };
     try {
       const version = record
-        ? memoryEditVersion(record, await api<Memory>('/memories/' + record.id))
+        ? memoryEditVersion(
+            record,
+            await api<Memory>(ownedPath('/memories/' + record.id, record.owner_id)),
+          )
         : undefined;
       const result = await api<Memory | Operation>(
-        record ? '/memories/' + record.id : '/memories',
+        ownedPath(record ? '/memories/' + record.id : '/memories', storageOwner),
         {
           method: record ? 'PATCH' : 'POST',
           body: input,
@@ -275,16 +279,16 @@ export function MemoryPanel(props: Props) {
       if ('operation_id' in result) {
         setPrivacy(result);
       }
-      let saved = await api<Memory>('/memories/' + result.id);
+      let saved = await api<Memory>(ownedPath('/memories/' + result.id, storageOwner));
       // Retain the durable draft before the second command; retry edits that ID.
       setRecord(saved);
-      if (props.id === 'new' && saved.state === 'DRAFT') {
+      if (id === 'new' && saved.state === 'DRAFT') {
         try {
-          await api('/memories/' + saved.id + '/publish', {
+          await api(ownedPath('/memories/' + saved.id + '/publish', saved.owner_id), {
             method: 'POST',
             version: { kind: 'memory', id: saved.id, value: saved.version },
           });
-          saved = await api<Memory>('/memories/' + saved.id);
+          saved = await api<Memory>(ownedPath('/memories/' + saved.id, saved.owner_id));
         } catch (failure) {
           setError(
             t('Черновик сохранён. Не удалось добавить его на карту. Повторите сохранение: ') +
@@ -312,7 +316,10 @@ export function MemoryPanel(props: Props) {
     setPrivacy(null);
     try {
       const result = await api<Memory | Operation>(
-        '/memories/' + record.id + (action === 'trash' ? '' : '/' + action),
+        ownedPath(
+          '/memories/' + record.id + (action === 'trash' ? '' : '/' + action),
+          record.owner_id,
+        ),
         {
           method: action === 'trash' ? 'DELETE' : 'POST',
           version: { kind: 'memory', id: record.id, value: record.version },
@@ -327,7 +334,7 @@ export function MemoryPanel(props: Props) {
         props.onClose();
         return;
       }
-      fill(await api<Memory>('/memories/' + record.id));
+      fill(await api<Memory>(ownedPath('/memories/' + record.id, record.owner_id)));
       setConfirm(null);
     } catch (failure) {
       setError(errorMessage(failure));
@@ -337,14 +344,12 @@ export function MemoryPanel(props: Props) {
   };
   const owned = !record || record.owner_id === props.session.user.id;
   const editable = owned || !!record?.can_edit;
-  const creatingInSharedAlbum =
-    !record &&
-    props.collections.some(
-      (album) =>
-        collectionIDs.includes(album.id) &&
-        album.owner_id &&
-        album.owner_id !== props.session.user.id,
-    );
+  const creationOwner =
+    props.collections.find((album) => collectionIDs.includes(album.id))?.owner_id ??
+    props.session.user.id;
+  const storageOwner =
+    record?.owner_id ?? (props.target === 'new' ? creationOwner : props.target.owner_id);
+  const creatingInSharedAlbum = !record && storageOwner !== props.session.user.id;
   const availableAlbums = props.collections.filter(
     (item) =>
       !item.owner_id ||
@@ -384,7 +389,7 @@ export function MemoryPanel(props: Props) {
           </button>
         ) : (
           <span className="eyebrow">
-            {props.id === 'new'
+            {id === 'new'
               ? t('НОВОЕ ВОСПОМИНАНИЕ')
               : record?.state === 'DRAFT'
                 ? t('ЧЕРНОВИК')
@@ -405,7 +410,7 @@ export function MemoryPanel(props: Props) {
           <label>
             {t('Название')}
             <input
-              required={props.id === 'new'}
+              required={id === 'new'}
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
@@ -740,7 +745,7 @@ export function MemoryPanel(props: Props) {
                         t('Загрузить сохранённую версию? Несохранённые изменения будут потеряны.'),
                       )
                     ) {
-                      void api<Memory>('/memories/' + record.id)
+                      void api<Memory>(ownedPath('/memories/' + record.id, record.owner_id))
                         .then((value) => {
                           fill(value);
                           setError('');
@@ -758,16 +763,13 @@ export function MemoryPanel(props: Props) {
             <button
               className="primary-button"
               disabled={
-                busy ||
-                tagPending ||
-                albumPending ||
-                (props.id === 'new' && (!title.trim() || !location))
+                busy || tagPending || albumPending || (id === 'new' && (!title.trim() || !location))
               }
             >
               <Save size={17} />
               {busy
                 ? t('Сохраняем…')
-                : props.id === 'new'
+                : id === 'new'
                   ? t('Сохранить на карте')
                   : t('Сохранить изменения')}
             </button>
@@ -854,7 +856,7 @@ export function MemoryPanel(props: Props) {
             memory={record}
             userID={props.session.user.id}
             onChanged={() =>
-              api<Memory>('/memories/' + record.id)
+              api<Memory>(ownedPath('/memories/' + record.id, record.owner_id))
                 .then((value) => {
                   setRecord(value);
                   props.onSaved();
@@ -862,7 +864,7 @@ export function MemoryPanel(props: Props) {
                 .catch((failure) => setError(errorMessage(failure)))
             }
           />
-          <MemoryDetails key={record.id} memory={record} />
+          <MemoryDetails key={resourceKey(record)} memory={record} />
           {owned && (
             <details
               className="audience-details"
