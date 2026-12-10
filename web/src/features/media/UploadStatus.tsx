@@ -38,7 +38,7 @@ export function UploadStatus({ batch }: { batch: UploadBatch }) {
           disabled={cancelling}
           aria-label={paused ? t('Продолжить загрузку') : t('Приостановить загрузку')}
           onClick={() =>
-            paused ? uploadManager.resume(batch.memoryID) : uploadManager.pause(batch.memoryID)
+            paused ? uploadManager.resume(batch.memory) : uploadManager.pause(batch.memory)
           }
         >
           {paused ? <Play size={18} /> : <Pause size={18} />}
@@ -48,7 +48,7 @@ export function UploadStatus({ batch }: { batch: UploadBatch }) {
           className="icon-button"
           disabled={cancelling}
           aria-label={t('Отменить загрузку')}
-          onClick={() => void uploadManager.cancel(batch.memoryID)}
+          onClick={() => void uploadManager.cancel(batch.memory)}
         >
           <X size={18} />
         </button>

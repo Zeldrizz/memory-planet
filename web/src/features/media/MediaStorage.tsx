@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../../api/client';
 import type { components } from '../../api/schema';
+import { ownedPath } from '../../api/owner';
+import { previewURL } from './preview';
 import { formatBytes, formatInstant, t } from '../../i18n/locale';
 
 type Preview = components['schemas']['EconomyPreview'];
 
 export function MediaStorage({
   assetID,
+  ownerID,
   version,
   onChanged,
 }: {
   assetID: string;
+  ownerID: string;
   version: number;
   onChanged: () => void | Promise<void>;
 }) {
@@ -25,7 +29,9 @@ export function MediaStorage({
       return;
     }
     const controller = new AbortController();
-    void api<Preview>(`/media/${assetID}/economy`, { signal: controller.signal })
+    void api<Preview>(ownedPath('/media/' + encodeURIComponent(assetID) + '/economy', ownerID), {
+      signal: controller.signal,
+    })
       .then((value) => {
         setPreview(value);
         setAccepted(false);
@@ -38,7 +44,7 @@ export function MediaStorage({
         }
       });
     return () => controller.abort();
-  }, [open, assetID, version]);
+  }, [open, assetID, ownerID, version]);
   async function change(method: 'POST' | 'DELETE') {
     if (!preview || busy || (method === 'POST' && !accepted)) {
       return;
@@ -49,14 +55,17 @@ export function MediaStorage({
       key.current = { method, value: crypto.randomUUID() };
     }
     try {
-      const next = await api<Preview>(`/media/${assetID}/economy`, {
-        method,
-        key: key.current.value,
-        version: { kind: 'media', id: assetID, value: preview.version },
-        ...(method === 'POST'
-          ? { body: { variant_id: preview.variant_id, accept_original_deletion: true } }
-          : {}),
-      });
+      const next = await api<Preview>(
+        ownedPath('/media/' + encodeURIComponent(assetID) + '/economy', ownerID),
+        {
+          method,
+          key: key.current.value,
+          version: { kind: 'media', id: assetID, value: preview.version },
+          ...(method === 'POST'
+            ? { body: { variant_id: preview.variant_id, accept_original_deletion: true } }
+            : {}),
+        },
+      );
       setPreview(next);
       setAccepted(false);
       key.current = null;
@@ -95,7 +104,11 @@ export function MediaStorage({
                   {preview.variant_id && (
                     <a
                       className="secondary-button"
-                      href={`/api/v1/media/${assetID}/variants/${preview.variant_id}/content`}
+                      href={previewURL({
+                        owner_id: ownerID,
+                        asset_id: assetID,
+                        variant_id: preview.variant_id,
+                      })}
                       download
                     >
                       {t('Скачать сжатую версию')}

@@ -1,9 +1,10 @@
 import { api } from '../../api/client';
+import { ownedPath, resourceKey, type ResourceRef } from '../../api/owner';
 import { clearFileUploadResume, uploadFile, type UploadProgress } from './upload';
 
 type Status = 'queued' | 'uploading' | 'paused' | 'failed' | 'cancelling';
 export interface UploadBatch {
-  readonly memoryID: string;
+  readonly memory: ResourceRef;
   readonly title: string;
   readonly status: Status;
   readonly completed: number;
@@ -12,7 +13,7 @@ export interface UploadBatch {
   readonly error?: unknown;
 }
 interface Batch {
-  memoryID: string;
+  memory: ResourceRef;
   title: string;
   userID: string;
   files: File[];
@@ -25,7 +26,7 @@ interface Batch {
 }
 interface Dependencies {
   transfer: typeof uploadFile;
-  cancel: (id: string) => Promise<void>;
+  cancel: (upload: ResourceRef) => Promise<void>;
 }
 
 // File objects belong to the signed-in application, not to a mounted gallery.
@@ -36,14 +37,17 @@ export class UploadManager {
   private batches = new Map<string, Batch>();
   private snapshot: readonly UploadBatch[] = [];
   private listeners = new Set<() => void>();
-  private completedListeners = new Set<(memoryID: string) => void>();
+  private completedListeners = new Set<(memory: ResourceRef) => void>();
   private running = false;
 
   constructor(
     private dependencies: Dependencies = {
       transfer: uploadFile,
-      cancel: async (id) => {
-        await api('/uploads/' + id + '/cancel', { method: 'POST' });
+      cancel: async (upload) => {
+        await api(
+          ownedPath('/uploads/' + encodeURIComponent(upload.id) + '/cancel', upload.owner_id),
+          { method: 'POST' },
+        );
       },
     },
   ) {}
@@ -56,7 +60,7 @@ export class UploadManager {
       this.listeners.delete(listener);
     };
   };
-  onCompleted = (listener: (memoryID: string) => void) => {
+  onCompleted = (listener: (memory: ResourceRef) => void) => {
     this.completedListeners.add(listener);
     return () => {
       this.completedListeners.delete(listener);
@@ -75,14 +79,15 @@ export class UploadManager {
     this.publish();
   }
 
-  enqueue(userID: string, memoryID: string, title: string, files: readonly File[]) {
+  enqueue(userID: string, memory: ResourceRef, title: string, files: readonly File[]) {
     if (!files.length) {
       return;
     }
     if (!userID || userID !== this.userID) {
       throw new Error('upload session changed');
     }
-    const existing = this.batches.get(memoryID);
+    const key = resourceKey(memory);
+    const existing = this.batches.get(key);
     if (existing) {
       if (existing.status === 'cancelling') {
         return;
@@ -90,9 +95,9 @@ export class UploadManager {
       existing.files.push(...files);
     } else {
       const file = files[0];
-      this.batches.set(memoryID, {
+      this.batches.set(key, {
         userID,
-        memoryID,
+        memory: { id: memory.id, owner_id: memory.owner_id },
         title,
         files: [...files],
         completed: 0,
@@ -104,8 +109,9 @@ export class UploadManager {
     void this.run();
   }
 
-  pause(memoryID: string) {
-    const batch = this.batches.get(memoryID);
+  pause(memory: ResourceRef) {
+    const key = resourceKey(memory);
+    const batch = this.batches.get(key);
     if (!batch || batch.status === 'cancelling') {
       return;
     }
@@ -114,8 +120,9 @@ export class UploadManager {
     this.publish();
   }
 
-  resume(memoryID: string) {
-    const batch = this.batches.get(memoryID);
+  resume(memory: ResourceRef) {
+    const key = resourceKey(memory);
+    const batch = this.batches.get(key);
     if (!batch || batch.status === 'cancelling') {
       return;
     }
@@ -125,8 +132,9 @@ export class UploadManager {
     void this.run();
   }
 
-  async cancel(memoryID: string) {
-    const batch = this.batches.get(memoryID);
+  async cancel(memory: ResourceRef) {
+    const key = resourceKey(memory);
+    const batch = this.batches.get(key);
     if (!batch || batch.status === 'cancelling') {
       return;
     }
@@ -135,18 +143,18 @@ export class UploadManager {
     this.publish();
     try {
       if (batch.uploadID) {
-        await this.dependencies.cancel(batch.uploadID);
-        if (this.batches.get(memoryID) !== batch) {
+        await this.dependencies.cancel({ id: batch.uploadID, owner_id: batch.memory.owner_id });
+        if (this.batches.get(key) !== batch) {
           return;
         }
-        clearFileUploadResume(batch.files[batch.completed], batch.memoryID, batch.userID);
+        clearFileUploadResume(batch.files[batch.completed], batch.memory, batch.userID);
       }
-      if (this.batches.get(memoryID) !== batch) {
+      if (this.batches.get(key) !== batch) {
         return;
       }
-      this.batches.delete(memoryID);
+      this.batches.delete(key);
     } catch (error) {
-      if (this.batches.get(memoryID) !== batch) {
+      if (this.batches.get(key) !== batch) {
         return;
       }
       batch.status = 'failed';
@@ -158,7 +166,7 @@ export class UploadManager {
 
   private publish() {
     this.snapshot = [...this.batches.values()].map((batch) => ({
-      memoryID: batch.memoryID,
+      memory: batch.memory,
       title: batch.title,
       status: batch.status,
       completed: batch.completed,
@@ -180,9 +188,9 @@ export class UploadManager {
       return;
     }
     this.running = true;
+    const key = resourceKey(batch.memory);
     const controller = new AbortController();
-    const current = () =>
-      this.batches.get(batch.memoryID) === batch && batch.controller === controller;
+    const current = () => this.batches.get(key) === batch && batch.controller === controller;
     const file = batch.files[batch.completed];
     batch.controller = controller;
     batch.status = 'uploading';
@@ -197,7 +205,7 @@ export class UploadManager {
     try {
       await this.dependencies.transfer(
         file,
-        batch.memoryID,
+        batch.memory,
         batch.userID,
         controller.signal,
         (progress) => {
@@ -217,16 +225,19 @@ export class UploadManager {
       }
       batch.completed++;
       if (batch.completed === batch.files.length) {
-        this.batches.delete(batch.memoryID);
+        this.batches.delete(key);
       } else {
         batch.status = 'queued';
         // Let another memory make progress between files in a large batch.
-        this.batches.delete(batch.memoryID);
-        this.batches.set(batch.memoryID, batch);
+        this.batches.delete(key);
+        this.batches.set(key, batch);
       }
       this.publish();
       for (const listener of this.completedListeners) {
-        listener(batch.memoryID);
+        if (this.userID !== batch.userID) {
+          break;
+        }
+        listener(batch.memory);
       }
     } catch (error) {
       if (current() && !controller.signal.aborted) {

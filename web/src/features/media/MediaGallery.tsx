@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, File, LoaderCircle, Pencil } from 'lucide-react';
 import { api, errorMessage, type Location, type MediaAsset, type Memory } from '../../api/client';
 import { UploadQueue } from './UploadQueue';
+import { ownedPath, resourceKey } from '../../api/owner';
+import { previewURL } from './preview';
 import { processingError } from './processingError';
 import { PhotoViewer } from './PhotoViewer';
 import { MediaPlayback } from './MediaPlayback';
@@ -13,24 +15,34 @@ interface Props {
   userID: string;
   onChanged: () => void | Promise<void>;
 }
-const content = (asset: MediaAsset, role: string) => {
+const content = (asset: MediaAsset, role: string, ownerID: string) => {
   const variant = asset.variants.find((item) => item.role === role);
-  return variant ? `/api/v1/media/${asset.id}/variants/${variant.id}/content` : undefined;
+  return variant
+    ? previewURL({ owner_id: ownerID, asset_id: asset.id, variant_id: variant.id })
+    : undefined;
 };
-function PhotoPreview({ asset, onOpen }: { asset: MediaAsset; onOpen: () => void }) {
+function PhotoPreview({
+  asset,
+  ownerID,
+  onOpen,
+}: {
+  asset: MediaAsset;
+  ownerID: string;
+  onOpen: () => void;
+}) {
   const thumbnail = asset.variants.find((variant) => variant.role === 'THUMBNAIL');
   const display = asset.variants.find((variant) => variant.role === 'DISPLAY');
   const preview = display ?? thumbnail;
   const srcSet =
     thumbnail?.width && display?.width && thumbnail.width !== display.width
-      ? `${content(asset, 'THUMBNAIL')} ${thumbnail.width}w, ${content(asset, 'DISPLAY')} ${display.width}w`
+      ? `${content(asset, 'THUMBNAIL', ownerID)} ${thumbnail.width}w, ${content(asset, 'DISPLAY', ownerID)} ${display.width}w`
       : undefined;
   const sizes =
     '(max-width: 800px) calc(100vw - 40px), (max-width: 950px) and (max-height: 500px) calc(100vw - 40px), 390px';
   return (
     <button className="photo-open" onClick={onOpen}>
       <img
-        src={content(asset, display ? 'DISPLAY' : 'THUMBNAIL')}
+        src={content(asset, display ? 'DISPLAY' : 'THUMBNAIL', ownerID)}
         srcSet={srcSet}
         sizes={sizes}
         width={preview?.width ?? undefined}
@@ -43,7 +55,7 @@ function PhotoPreview({ asset, onOpen }: { asset: MediaAsset; onOpen: () => void
   );
 }
 export function MediaGallery(props: Props) {
-  return <Gallery key={props.memory.id + ':' + props.userID} {...props} />;
+  return <Gallery key={resourceKey(props.memory) + ':' + props.userID} {...props} />;
 }
 
 function Gallery({ memory, userID, onChanged }: Props) {
@@ -121,10 +133,16 @@ function Gallery({ memory, userID, onChanged }: Props) {
     setSaving(true);
     setError('');
     try {
-      await api('/media/' + asset.id + (name === 'delete' ? '' : '/' + name), {
-        method: name === 'delete' ? 'DELETE' : 'POST',
-        version: { kind: 'media', id: asset.id, value: asset.version },
-      });
+      await api(
+        ownedPath(
+          '/media/' + encodeURIComponent(asset.id) + (name === 'delete' ? '' : '/' + name),
+          memory.owner_id,
+        ),
+        {
+          method: name === 'delete' ? 'DELETE' : 'POST',
+          version: { kind: 'media', id: asset.id, value: asset.version },
+        },
+      );
       await onChanged();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -135,7 +153,10 @@ function Gallery({ memory, userID, onChanged }: Props) {
   const proposals = async (asset: MediaAsset) => {
     try {
       const result = await api<{ location?: Location; capture_time?: unknown }>(
-        '/media/' + asset.id + '/metadata-proposals',
+        ownedPath(
+          '/media/' + encodeURIComponent(asset.id) + '/metadata-proposals',
+          memory.owner_id,
+        ),
       );
       setProposal({ asset: asset.id, ...result });
       setAcceptLocation(false);
@@ -149,15 +170,21 @@ function Gallery({ memory, userID, onChanged }: Props) {
       return;
     }
     try {
-      await api('/memories/' + memory.id + '/apply-metadata', {
-        method: 'POST',
-        body: {
-          asset_id: proposal.asset,
-          accept_location: acceptLocation,
-          accept_time: acceptTime,
+      await api(
+        ownedPath(
+          '/memories/' + encodeURIComponent(memory.id) + '/apply-metadata',
+          memory.owner_id,
+        ),
+        {
+          method: 'POST',
+          body: {
+            asset_id: proposal.asset,
+            accept_location: acceptLocation,
+            accept_time: acceptTime,
+          },
+          version: { kind: 'memory', id: memory.id, value: memory.version },
         },
-        version: { kind: 'memory', id: memory.id, value: memory.version },
-      });
+      );
       setProposal(null);
       await onChanged();
     } catch (failure) {
@@ -174,11 +201,14 @@ function Gallery({ memory, userID, onChanged }: Props) {
     setSaving(true);
     setError('');
     try {
-      await api('/memories/' + memory.id + '/media-order', {
-        method: 'PUT',
-        body: { asset_ids: ids },
-        version: { kind: 'memory', id: memory.id, value: memory.version },
-      });
+      await api(
+        ownedPath('/memories/' + encodeURIComponent(memory.id) + '/media-order', memory.owner_id),
+        {
+          method: 'PUT',
+          body: { asset_ids: ids },
+          version: { kind: 'memory', id: memory.id, value: memory.version },
+        },
+      );
       await onChanged();
     } catch (e) {
       setError(errorMessage(e));
@@ -193,7 +223,7 @@ function Gallery({ memory, userID, onChanged }: Props) {
     setSaving(true);
     setError('');
     try {
-      await api('/media/' + editing.id, {
+      await api(ownedPath('/media/' + encodeURIComponent(editing.id), memory.owner_id), {
         method: 'PATCH',
         body: { caption, display_name: name },
         version: { kind: 'media', id: editing.id, value: editing.version },
@@ -225,8 +255,8 @@ function Gallery({ memory, userID, onChanged }: Props) {
       {owner && (managing || memory.media.length === 0) && (
         <div className="media-add">
           <UploadQueue
-            key={memory.id + userID}
-            memoryID={memory.id}
+            key={resourceKey(memory) + userID}
+            memory={memory}
             userID={userID}
             title={memory.title}
             onChanged={onChanged}
@@ -239,25 +269,33 @@ function Gallery({ memory, userID, onChanged }: Props) {
             {asset.state === 'READY' ? (
               <>
                 {asset.kind === 'IMAGE' && (
-                  <PhotoPreview asset={asset} onOpen={() => setLightbox(asset.id)} />
+                  <PhotoPreview
+                    asset={asset}
+                    ownerID={memory.owner_id}
+                    onOpen={() => setLightbox(asset.id)}
+                  />
                 )}
                 {asset.kind === 'VIDEO' && (
                   <MediaPlayback
                     kind="video"
-                    src={content(asset, 'PLAYBACK')}
-                    poster={content(asset, 'POSTER')}
+                    src={content(asset, 'PLAYBACK', memory.owner_id)}
+                    poster={content(asset, 'POSTER', memory.owner_id)}
                     label={asset.caption || t('Видео')}
                   />
                 )}
                 {asset.kind === 'AUDIO' && (
                   <MediaPlayback
                     kind="audio"
-                    src={content(asset, 'PLAYBACK')}
+                    src={content(asset, 'PLAYBACK', memory.owner_id)}
                     label={asset.caption || t('Аудиозапись')}
                   />
                 )}
                 {asset.kind === 'ATTACHMENT' && (
-                  <a className="attachment-download" href={content(asset, 'DOWNLOAD')} download>
+                  <a
+                    className="attachment-download"
+                    href={content(asset, 'DOWNLOAD', memory.owner_id)}
+                    download
+                  >
                     <File size={23} />
                     <span>
                       {asset.display_name}
@@ -305,6 +343,7 @@ function Gallery({ memory, userID, onChanged }: Props) {
               <>
                 <MediaFileActions
                   asset={asset}
+                  ownerID={memory.owner_id}
                   ownerControls={memory.owner_id === userID}
                   index={index}
                   count={memory.media.length}
@@ -416,6 +455,7 @@ function Gallery({ memory, userID, onChanged }: Props) {
       )}
       {lightbox && (
         <PhotoViewer
+          ownerID={memory.owner_id}
           photos={memory.media.filter((asset) => asset.kind === 'IMAGE' && asset.state === 'READY')}
           selected={lightbox}
           onSelect={setLightbox}

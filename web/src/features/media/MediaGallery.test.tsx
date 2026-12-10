@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import type { Memory } from '../../api/client';
+import { api, type Memory } from '../../api/client';
 import { MediaGallery } from './MediaGallery';
 
 beforeEach(() =>
@@ -16,7 +16,13 @@ beforeEach(() =>
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
+
+vi.mock('../../api/client', async (original) => ({
+  ...(await original<object>()),
+  api: vi.fn(),
+}));
 
 vi.mock('./UploadQueue', () => ({ UploadQueue: () => <div>Upload controls</div> }));
 vi.mock('./MediaStorage', () => ({ MediaStorage: () => <div>Storage controls</div> }));
@@ -110,4 +116,35 @@ describe('MediaGallery viewing and management', () => {
       screen.getByRole('button', { name: 'Изменить материалы' }).getAttribute('aria-pressed'),
     ).toBe('false');
   });
+});
+
+it('uses the album storage owner for shared media, the lightbox and editor commands', async () => {
+  vi.mocked(api).mockResolvedValue(undefined);
+  const shared = { ...memory, owner_id: 'album-owner', can_edit: true };
+  render(<MediaGallery memory={shared} userID="editor" onChanged={vi.fn()} />);
+  expect(screen.getByAltText('Фотография').getAttribute('src')).toBe(
+    '/api/v1/media/photo/variants/display/content?owner_id=album-owner',
+  );
+  expect(document.querySelector('video')?.getAttribute('src')).toBe(
+    '/api/v1/media/video/variants/playback/content?owner_id=album-owner',
+  );
+  fireEvent.click(screen.getByAltText('Фотография'));
+  const dialog = screen.getByRole('dialog', { name: 'Просмотр фотографии' });
+  expect(dialog.querySelector('img')?.getAttribute('src')).toBe(
+    '/api/v1/media/photo/variants/display/content?owner_id=album-owner',
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть фотографию' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Изменить материалы' }));
+  expect(screen.queryByText('Дополнительные действия')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Изменить подпись IMG_4356.JPG' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Подпись' }), {
+    target: { value: 'Shared caption' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить подпись' }));
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith(
+      '/media/photo?owner_id=album-owner',
+      expect.objectContaining({ method: 'PATCH' }),
+    ),
+  );
 });

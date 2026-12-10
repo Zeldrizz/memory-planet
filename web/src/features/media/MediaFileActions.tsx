@@ -1,10 +1,12 @@
 import { ArrowDown, ArrowUp, Download, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import type { MediaAsset } from '../../api/client';
+import { ownedPath } from '../../api/owner';
 import { t } from '../../i18n/locale';
 import { MediaStorage } from './MediaStorage';
 
 interface Props {
   asset: MediaAsset;
+  ownerID: string;
   index: number;
   count: number;
   busy: boolean;
@@ -19,6 +21,7 @@ interface Props {
 // File operations belong to the explicit management mode, never the viewer.
 export function MediaFileActions({
   asset,
+  ownerID,
   index,
   count,
   busy,
@@ -84,7 +87,13 @@ export function MediaFileActions({
           <div className="media-actions">
             <div className="media-action-row">
               {asset.original_available && (
-                <a href={'/api/v1/media/' + asset.id + '/original'} download>
+                <a
+                  href={ownedPath(
+                    '/api/v1/media/' + encodeURIComponent(asset.id) + '/original',
+                    ownerID,
+                  )}
+                  download
+                >
                   <Download size={14} />
                   {t('Скачать файл')}
                 </a>
@@ -105,7 +114,12 @@ export function MediaFileActions({
             </div>
           </div>
           {asset.state === 'READY' && asset.kind !== 'ATTACHMENT' && (
-            <MediaStorage assetID={asset.id} version={asset.version} onChanged={onChanged} />
+            <MediaStorage
+              assetID={asset.id}
+              ownerID={ownerID}
+              version={asset.version}
+              onChanged={onChanged}
+            />
           )}
         </details>
       )}
