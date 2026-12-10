@@ -10,4 +10,5 @@ use (
 	./services/archives
 	./services/privacy-journal
 	./services/web-bff
+	./services/journey-prober
 )

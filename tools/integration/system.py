@@ -329,6 +329,7 @@ class Artifacts:
     parser: Path
     codec_prefix: list[str]
     web: Path
+    journey_client: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -356,7 +357,12 @@ class Listeners:
 
 
 def build_artifacts(
-    state: Path, stack: ExitStack, environment: dict, codec_image: str
+    state: Path,
+    stack: ExitStack,
+    environment: dict,
+    codec_image: str,
+    *,
+    journeys=False,
 ) -> Artifacts:
     binaries = {}
     for service in SERVICES:
@@ -408,7 +414,21 @@ def build_artifacts(
         env=environment,
         timeout=180,
     )
-    return Artifacts(binaries, parser, prefix, web)
+    journey_client = None
+    if journeys:
+        journey_client = state / "journey-http-check"
+        shards.command(
+            "go",
+            "test",
+            "-c",
+            "-race",
+            "-o",
+            str(journey_client),
+            "./services/journey-prober/internal/publicapi",
+            env=environment,
+            timeout=180,
+        )
+    return Artifacts(binaries, parser, prefix, web, journey_client)
 
 
 def start_broker(
@@ -1154,6 +1174,7 @@ def run(
     browser=False,
     poolers=False,
     defer_callbacks=False,
+    journeys=False,
 ):
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
@@ -1167,7 +1188,9 @@ def run(
         prefix="mp-system-"
     ) as temporary, ExitStack() as stack:
         state = Path(temporary)
-        artifacts = build_artifacts(state, stack, environment, codec_image)
+        artifacts = build_artifacts(
+            state, stack, environment, codec_image, journeys=journeys
+        )
         dependencies = start_dependencies(
             state, stack, artifacts, environment, postgres_image
         )
@@ -1257,6 +1280,18 @@ def run(
 
                 release_result_callbacks(dependencies)
                 emit("isolated_result_callbacks_resumed", production_changes=False)
+            if journeys:
+                from system_journey import verify_http_client
+
+                verify_http_client(
+                    artifacts.journey_client,
+                    state,
+                    environment,
+                    origin,
+                    dependencies.smtp,
+                    configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
+                )
+                processes.check()
             for owner in sorted(SQL_SERVICES):
                 application_cli(
                     artifacts.binaries[owner],
@@ -1328,6 +1363,11 @@ def main():
         action="store_true",
         help="Defer ASSET_RESULT jobs in fresh fixture databases to require real file_ready consumption",
     )
+    parser.add_argument(
+        "--journeys",
+        action="store_true",
+        help="Check the actual prober public HTTP client, 5 MiB S3 upload and quota cleanup",
+    )
     args = parser.parse_args()
     try:
         run(
@@ -1337,6 +1377,7 @@ def main():
             browser=args.browser,
             poolers=args.poolers,
             defer_callbacks=args.defer_result_callbacks,
+            journeys=args.journeys,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)
