@@ -59,7 +59,7 @@ def export(capacity: dict, destination: Path) -> int:
         raise ValueError("placement contains no nodes")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", newline="") as output:
-        writer = csv.DictWriter(output, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(output, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     return len(rows)

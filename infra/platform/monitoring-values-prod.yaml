@@ -52,18 +52,18 @@ prometheus:
   enabled: true
   prometheusSpec:
     replicas: 2
-    retention: 30d
+    retention: 7d
     walCompression: true
     serviceMonitorSelectorNilUsesHelmValues: false
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
     resources:
       requests:
-        cpu: 800m
-        memory: 3500Mi
+        cpu: '16'
+        memory: 96Gi
       limits:
-        cpu: '2'
-        memory: 4Gi
+        cpu: '24'
+        memory: 112Gi
     storageSpec:
       volumeClaimTemplate:
         spec:
@@ -72,8 +72,31 @@ prometheus:
           storageClassName: fast-retain
           resources:
             requests:
-              storage: 100Gi
+              storage: 4Ti
     podAntiAffinity: hard
     podAntiAffinityTopologyKey: topology.kubernetes.io/zone
     nodeSelector:
       memoryplanet.io/workload: data
+    scrapeInterval: 15s
+    scrapeTimeout: 5s
+    retentionSize: 3TB
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubelet:
+  serviceMonitor:
+    interval: 15s
+    cAdvisorMetricRelabelings:
+    - sourceLabels:
+      - __name__
+      action: keep
+      regex: container_(cpu_usage_seconds_total|cpu_cfs_periods_total|cpu_cfs_throttled_periods_total|memory_working_set_bytes|memory_rss|memory_cache|fs_usage_bytes|fs_limit_bytes|network_receive_bytes_total|network_transmit_bytes_total)
+    - sourceLabels:
+      - container
+      action: drop
+      regex: POD

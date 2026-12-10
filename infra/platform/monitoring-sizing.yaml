@@ -1,0 +1,38 @@
+# Preliminary planning envelopes; validate against TSDB head and scrape samples.
+# HA replicas contain the same series. They do not divide ingestion or storage.
+scrapeIntervalSeconds: 15
+retentionDays: 7
+statusValuesPerRoute: 32
+httpHistogramSeries: 14
+otherSeriesPerProcess: 1500
+# Includes matched HEAD, unmatched methods and dynamic route headroom.
+routeMethodPairs:
+  web-bff: 192
+  identity: 80
+  memories: 144
+  media: 80
+  discovery: 32
+  archives: 64
+  privacy-journal: 32
+# Five transaction outcomes, 10 finite buckets + Inf + sum + count,
+# three pool states + connection limit + shard admission. Four global gauges.
+shardBaseSeries: 23
+routerGlobalSeries: 4
+# prepare, inspect, COMMIT, ABORT: eight outcomes + 13 histogram series.
+preparedSeriesPerShard: 84
+preparedOwners: [memories]
+# Headroom for container/node metrics, CNPG and the rest of the platform.
+seriesPerNode: 4000
+seriesPerPostgresInstance: 2000
+otherPlatformSeries: 300000
+# Author estimates; none of these numbers is a throughput measurement.
+headBytesPerSeries: 4096
+memoryChurnFactor: '1.25'
+queryReserveGiB: 8
+samplesPerCPUSecond: 100000
+cpuReserveFactor: '1.25'
+blockBytesPerSample: 2
+blockReserveFactor: '1.5'
+walWindowHours: 4
+walBytesPerSample: 16
+headDiskGiB: 128

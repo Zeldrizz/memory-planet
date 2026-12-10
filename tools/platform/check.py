@@ -19,6 +19,7 @@ from config import Inputs, variables
 from connections import check as check_connections
 from schemas import documents, extract, kubernetes_crd
 from sizing import check as check_sizing
+from monitoring import check as check_monitoring
 from terraform import backends
 from terraform import check as check_terraform
 
@@ -158,6 +159,46 @@ def validate_application(
     if aliases != deployments:
         raise ValueError("application roles and rendered Deployments differ")
     profiles = yaml.safe_load(values.read_text())
+    monitors = {
+        item["metadata"]["name"]: item
+        for item in parsed
+        if item["kind"] == "ServiceMonitor"
+    }
+    if monitors.keys() != deployments:
+        raise ValueError(
+            "each application role needs exactly one private ServiceMonitor"
+        )
+    for name in deployments:
+        monitor = monitors[name]["spec"]
+        expected = {
+            "app.kubernetes.io/name": name,
+            "app.kubernetes.io/instance": "memoryplanet",
+        }
+        if monitor["selector"]["matchLabels"] != expected:
+            raise ValueError(f"scrape selector does not match the role: {name}")
+        if (
+            monitor["endpoints"]
+            != [
+                {
+                    "port": "diagnostics",
+                    "path": "/metrics",
+                    "interval": "15s",
+                    "scrapeTimeout": "5s",
+                    "relabelings": [
+                        {
+                            "sourceLabels": [
+                                "__meta_kubernetes_pod_label_app_kubernetes_io_name"
+                            ],
+                            "targetLabel": "service",
+                        }
+                    ],
+                }
+            ]
+            or monitor.get("sampleLimit") != 25000
+        ):
+            raise ValueError(
+                f"unexpected public, duplicate or unbounded scrape: {name}"
+            )
     for item in parsed:
         if item["kind"] != "Deployment":
             continue
@@ -495,6 +536,7 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         "manifests": [],
         "database_connections": {},
         "replica_sizing": check_sizing(ROOT),
+        "monitoring_sizing": check_monitoring(ROOT),
         "capacity": {},
         "terraform": "skipped",
         "backends": backends(ROOT),
