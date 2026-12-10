@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import io
-import zipfile
 import json
 import secrets
 import struct
+import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 
 from system_http import Browser, eventually
@@ -74,10 +75,14 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
     ).json()
     session = response.get("upload", response)
     upload_id = session["upload_id"]
+    owner = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get(
+        "owner_id", [browser.user["id"]]
+    )[0]
+    upload_path = "/api/v1/uploads/" + upload_id + "?owner_id=" + owner
 
     def initialized():
         check()
-        current = browser.request("GET", "/api/v1/uploads/" + upload_id).json()
+        current = browser.request("GET", upload_path).json()
         if current["state"] in ("FAILED", "CANCELLED", "EXPIRED"):
             raise RuntimeError("upload initialization failed: " + current["state"])
         return current if current["state"] == "UPLOADING" else None
@@ -90,7 +95,9 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
     digest = hashlib.sha256(payload).hexdigest()
     part = {"part_number": 1, "bytes": len(payload), "sha256": digest}
     target = browser.request(
-        "POST", "/api/v1/uploads/" + upload_id + "/part-urls", {"parts": [part]}
+        "POST",
+        "/api/v1/uploads/" + upload_id + "/part-urls?owner_id=" + owner,
+        {"parts": [part]},
     ).json()["parts"][0]
     request = urllib.request.Request(
         target["url"], data=payload, headers=target["headers"], method="PUT"
@@ -102,7 +109,7 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
         result.read(1024)
     browser.request(
         "POST",
-        "/api/v1/uploads/" + upload_id + "/complete",
+        "/api/v1/uploads/" + upload_id + "/complete?owner_id=" + owner,
         {"parts": [part], "expected_sha256": digest},
         expected=(200, 202, 204),
     )
