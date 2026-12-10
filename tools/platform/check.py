@@ -18,6 +18,7 @@ from capacity import check as check_capacity
 from config import Inputs, variables
 from connections import check as check_connections
 from schemas import documents, extract, kubernetes_crd
+from sizing import check as check_sizing
 from terraform import backends
 from terraform import check as check_terraform
 
@@ -493,6 +494,7 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         "kubernetes_schema": KUBERNETES_VERSION,
         "manifests": [],
         "database_connections": {},
+        "replica_sizing": check_sizing(ROOT),
         "capacity": {},
         "terraform": "skipped",
         "backends": backends(ROOT),

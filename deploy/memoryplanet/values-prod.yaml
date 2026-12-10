@@ -367,7 +367,7 @@ memories-worker:
     pullPolicy: IfNotPresent
   args:
   - worker
-  replicaCount: 3
+  replicaCount: 6
   service:
     enabled: false
     port: 8443
@@ -392,8 +392,8 @@ memories-worker:
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: true
-    minReplicas: 3
-    maxReplicas: 6
+    minReplicas: 6
+    maxReplicas: 9
     cpuTarget: 70
   pdb:
     enabled: true
@@ -455,7 +455,7 @@ media-control:
     pullPolicy: IfNotPresent
   args:
   - control-worker
-  replicaCount: 3
+  replicaCount: 6
   service:
     enabled: false
     port: 8443
@@ -480,8 +480,8 @@ media-control:
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: true
-    minReplicas: 3
-    maxReplicas: 6
+    minReplicas: 6
+    maxReplicas: 9
     cpuTarget: 70
   pdb:
     enabled: true
@@ -499,7 +499,7 @@ media-transfer:
     pullPolicy: IfNotPresent
   args:
   - transfer-worker
-  replicaCount: 3
+  replicaCount: 9
   service:
     enabled: false
     port: 8443
@@ -524,8 +524,8 @@ media-transfer:
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: true
-    minReplicas: 3
-    maxReplicas: 6
+    minReplicas: 9
+    maxReplicas: 12
     cpuTarget: 70
   pdb:
     enabled: true
@@ -543,7 +543,7 @@ media-codec:
     pullPolicy: IfNotPresent
   args:
   - codec-worker
-  replicaCount: 21
+  replicaCount: 117
   service:
     enabled: false
     port: 8443
@@ -569,8 +569,8 @@ media-codec:
       ephemeral-storage: 9Gi
   autoscaling:
     enabled: true
-    minReplicas: 21
-    maxReplicas: 27
+    minReplicas: 117
+    maxReplicas: 147
     cpuTarget: 70
   pdb:
     enabled: true

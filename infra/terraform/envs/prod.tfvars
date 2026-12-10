@@ -7,10 +7,10 @@ network_cidr     = "10.64.0.0/16"
 
 node_groups = {
   application = {
-    nodes_per_zone = 28
+    nodes_per_zone = 30
     cpus           = 32
     memory_mb      = 131072
-    boot_disk_gb   = 100
+    boot_disk_gb   = 150
     workload       = "application"
   }
   data = {

@@ -1,0 +1,154 @@
+# Planning assumptions; not measured production throughput.
+protocolReserve: '1.10'
+survivingZones: 2
+totalZones: 3
+maximumReserve: '1.25'
+roles:
+  web-bff:
+    links:
+      '1': '1'
+    perReplica: '2200'
+    unit: requests/s
+    basis: Публичный JSON API; средний ответ около 111 КБ по TRAFFIC. Первичный бюджет
+      сериализации и маршрутизации при 1 CPU.
+    assumedRequests:
+      cpu: 1000m
+      memory: 512Mi
+  identity:
+    links:
+      '2': '1'
+      '6': '1'
+      '7': '1'
+    perReplica: '2200'
+    unit: requests/s
+    basis: Проверка сеанса и пакетные факты статуса; один RPC считается целиком с
+      внутренним fan-out. Первичный CPU-бюджет при 1 CPU.
+    assumedRequests:
+      cpu: 1000m
+      memory: 512Mi
+  memories:
+    links:
+      '3': '1'
+      '10': '1'
+      '32': '1'
+    perReplica: '800'
+    selectedMinimum: 378
+    unit: requests/s
+    basis: Смесь карт, страниц и карточек; до 50 результатов, распределение владельцев
+      из LOAD. Дополнительно к расчётному минимуму сохранены 15 реплик.
+    assumedRequests:
+      cpu: 1000m
+      memory: 512Mi
+  media:
+    links:
+      '4': '1'
+      '9': '1'
+    perReplica: '600'
+    unit: requests/s
+    basis: Управление загрузкой и права на вложение; байты оригинала идут прямо в
+      S3. Первичный CPU-бюджет при 0,5 CPU.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi
+  discovery:
+    links:
+      '8': '1'
+      '30': '1'
+    perReplica: '1100'
+    unit: requests/s
+    basis: Пакет кандидатов карты с Redis и SQL; исходная доля попаданий и размеры
+      ответа из LOAD и TRAFFIC.
+    assumedRequests:
+      cpu: 1000m
+      memory: 512Mi
+  archives:
+    extraDemand: '1'
+    perReplica: '100'
+    unit: requests/s
+    basis: Операционный бюджет вне S1–S5; API состояния и запуска архивов, без обработки
+      файлов в HTTP.
+    assumedRequests:
+      cpu: 250m
+      memory: 256Mi
+  privacy-journal:
+    links:
+      '23': '1'
+      '25': '1'
+      '26': '1'
+    perReplica: '200'
+    unit: appends/s
+    basis: Шифрованный конверт до 4 КБ и подтверждение двух региональных копий; первичный
+      бюджет координатора при 2 CPU.
+    assumedRequests:
+      cpu: '2'
+      memory: 4Gi
+  identity-worker:
+    extraDemand: '1'
+    perReplica: '5'
+    unit: jobs/s
+    basis: Операционный бюджет регистрации и почты вне S1–S5; предварительная ёмкость
+      включает ожидание внешнего SMTP.
+    assumedRequests:
+      cpu: 250m
+      memory: 256Mi
+  memories-worker:
+    links:
+      '17': '1'
+      '21': '1'
+    perReplica: '150'
+    unit: jobs/s
+    basis: Сумма публикаций outbox и обработки file_ready; средний бюджет 6,7 мс на
+      единицу работы в независимых циклах.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi
+  discovery-projector:
+    links:
+      '20': '1'
+    perReplica: '150'
+    unit: messages/s
+    basis: Одно сообщение memory_changed со свежим чтением источника; средний бюджет
+      6,7 мс на сообщение, последовательный consumer.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi
+  media-control:
+    links:
+      '18': '1'
+      '22': '1'
+    perReplica: '100'
+    unit: jobs/s
+    basis: Публикация file_ready и приём attachment_bound; средний бюджет 10 мс на
+      единицу работы. Очистка покрывается общим резервом.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi
+  media-transfer:
+    links:
+      '16': '2'
+    perReplica: '60'
+    unit: jobs/s
+    basis: UPLOAD_INIT и UPLOAD_COMPLETE на файл S4; два обработчика, средний бюджет
+      33 мс на задание. Передача тела через worker нужна отдельно для импорта архивов.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi
+  media-codec:
+    links:
+      '16': '1'
+    perReplica: '2'
+    unit: files/s
+    basis: Один обработчик; средний бюджет 0,5 с на контрольный файл 5 МиБ при 2 CPU.
+      Длительное видео требует отдельной смеси и перерасчёта.
+    assumedRequests:
+      cpu: 2000m
+      memory: 2048Mi
+  archives-worker:
+    extraDemand: '0.05'
+    perReplica: '0.05'
+    unit: jobs/s
+    basis: Операционный бюджет импорта и экспорта вне S1–S5; среднее задание 20 с.
+      Общий реестр ограничивает объём временных архивов.
+    assumedRequests:
+      cpu: 500m
+      memory: 512Mi

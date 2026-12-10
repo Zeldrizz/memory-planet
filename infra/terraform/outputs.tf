@@ -18,7 +18,7 @@ output "ingress_ip" {
 
 output "node_groups" {
   value = { for name, group in local.groups : name => {
-    nodes = group.nodes_per_zone
+    nodes = group.count
     cpus  = group.cpus
     ram   = group.memory_mb
     zone  = group.zone
