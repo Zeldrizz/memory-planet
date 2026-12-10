@@ -60,18 +60,23 @@ func (s *Store) ApplyAction(ctx context.Context, action wire.Action) (wire.Actio
 			return err
 		} else if actual.OwnerID != owner || actual.MemoryID != action.Fence.MemoryID || actual.UploadID != action.Fence.UploadID {
 			return fault.New("state_conflict")
-		} else if actual.AssetGeneration != action.Fence.AssetGeneration || actual.OwnerGeneration != action.Fence.OwnerGeneration ||
+		} else if actual.AssetGeneration > action.Fence.AssetGeneration || actual.OwnerGeneration != action.Fence.OwnerGeneration ||
 			actual.RecoveryEpoch != action.Fence.RecoveryEpoch || actual.MemoryGeneration > action.Fence.MemoryGeneration {
 			receipt.State = "OBSOLETE"
+		} else if actual.AssetGeneration < action.Fence.AssetGeneration {
+			// A later logical action can arrive before its physical predecessor.
+			// Do not persist a terminal obsolete receipt for work that still must
+			// execute once that predecessor has advanced the same asset lineage.
+			return fault.New("dependency_unavailable")
 		} else if state == "PURGED" {
 			receipt.State = "COMPLETE"
 		} else {
 			if action.ManifestID != "" && (manifest == nil || *manifest != action.ManifestID) {
 				return fault.New("state_conflict")
 			}
-			if action.Kind == "CANCEL_UPLOAD" && state == "READY" {
-				return fault.New("state_conflict")
-			}
+			// Physical processing can finish before Memories accepts file_ready.
+			// An exact, authorized cancellation of that logical generation still
+			// closes the file, even when the physical row has reached READY.
 			next := action.Fence.AssetGeneration + 1
 			if action.Kind == "REPROCESS" {
 				var applying bool
