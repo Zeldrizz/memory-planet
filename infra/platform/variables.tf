@@ -162,3 +162,23 @@ variable "journey_config_secret" {
     error_message = "Укажите допустимое имя Secret конфигурации пробера."
   }
 }
+
+variable "backup_s3_endpoint" {
+  description = "HTTPS endpoint регионального S3 для базовых копий и WAL."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.backup_s3_endpoint == "" || var.backup_s3_endpoint == "https://s3.ru-1.storage.selcloud.ru"
+    error_message = "Резервные копии этого размещения используют S3 ru-1."
+  }
+}
+
+variable "backup_s3_bucket" {
+  description = "Имя бакета резервных копий из облачной конфигурации. Учетные данные хранятся отдельно в Secret."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.backup_s3_bucket == "" || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.backup_s3_bucket))
+    error_message = "Укажите допустимое имя бакета."
+  }
+}

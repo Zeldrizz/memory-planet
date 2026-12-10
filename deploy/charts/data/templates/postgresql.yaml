@@ -132,6 +132,9 @@ spec:
         secretAccessKey:
           name: {{ $.Values.postgresql.backup.credentialSecret }}
           key: AWS_SECRET_ACCESS_KEY
+        region:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_REGION
       wal:
         compression: gzip
         maxParallel: 4

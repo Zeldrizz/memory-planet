@@ -60,7 +60,7 @@ python tools/platform/check.py
 | `deploy/charts/` | Общий чарт роли, хранилища, подготовка, безопасность и сценарный пробер |
 | `infra/terraform/` | Облачные ресурсы; общая конфигурация с dev/prod tfvars |
 | `infra/platform/` | Helm-релизы платформы и приложений |
-| `deploy/bootstrap/` | Закрытые сертификаты и ключи вне Git и Terraform state |
+| `deploy/bootstrap/` | Подготовка PKI, каталогов SQL и закрытого набора запуска вне Git и Terraform state |
 | `tools/platform/` | Проверка конфигурации, расчёт реплик и размещения |
 
 [Сборщик образов](deploy/images/build.py) собирает компоненты последовательно. Например, для выбранного реестра и неизменяемой версии:

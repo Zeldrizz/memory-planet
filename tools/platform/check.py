@@ -268,6 +268,41 @@ def validate_application(
             != "/run/shards/catalog.json"
         ):
             raise ValueError(f"runtime does not point at the mounted catalogue: {role}")
+    policies = {
+        item["metadata"]["name"]: item["spec"]
+        for item in parsed
+        if item["kind"] == "NetworkPolicy"
+    }
+    external = policies["application-egress"]["egress"][-1]
+    if {port["port"] for port in external["ports"]} != {25, 443, 587}:
+        raise ValueError(
+            "external egress must match HTTPS and the actual STARTTLS client"
+        )
+    peer_rule = policies["privacy-journal-replication"]
+    if peer_rule["podSelector"] != {
+        "matchLabels": {"app.kubernetes.io/name": "privacy-journal"}
+    } or peer_rule["egress"] != [
+        {
+            "to": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {
+                            "kubernetes.io/metadata.name": "memoryplanet-journal"
+                        }
+                    },
+                    "podSelector": {
+                        "matchLabels": {
+                            "app.kubernetes.io/name": "privacy-journal-replica"
+                        }
+                    },
+                }
+            ],
+            "ports": [{"protocol": "TCP", "port": 8443}],
+        }
+    ]:
+        raise ValueError(
+            "journal peer egress must be scoped to its private namespace and coordinator"
+        )
     gateways = [item for item in parsed if item["kind"] == "Gateway"]
     routes = [item for item in parsed if item["kind"] == "VirtualService"]
     if len(gateways) != 1 or len(routes) != 1:

@@ -118,6 +118,30 @@ spec:
         - protocol: TCP
           port: 443
         - protocol: TCP
-          port: 465
+          port: 25
         - protocol: TCP
           port: 587
+        - protocol: TCP
+          port: 587
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: privacy-journal-replication
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: privacy-journal
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: memoryplanet-journal
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: privacy-journal-replica
+      ports:
+        - {protocol: TCP, port: 8443}

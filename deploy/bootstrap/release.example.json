@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "placement": "initial",
+  "publicHostname": "memoryplanet.example.org",
+  "publicTLS": {
+    "certificateFile": "fullchain.pem",
+    "keyFile": "privkey.pem"
+  },
+  "imageRegistry": "ghcr.io/zeldrizz",
+  "imageTag": "1.0.0",
+  "registryAuth": null,
+  "mapStyleURL": "https://tiles.memoryplanet.example.org/style.json",
+  "placeSearchURL": "https://photon.komoot.io/api/",
+  "trustedProxyCIDRs": [],
+  "smtp": {
+    "hostname": "smtp.example.org",
+    "port": 587,
+    "username": "",
+    "password": "",
+    "from": "noreply@example.org"
+  },
+  "storage": {
+    "media": {
+      "region": "ru-6",
+      "bucket": "example-media",
+      "endpoint": "https://s3.ru-6.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
+    },
+    "cors": {
+      "region": "ru-6",
+      "bucket": "example-media",
+      "endpoint": "https://s3.ru-6.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
+    },
+    "backup": {
+      "region": "ru-1",
+      "bucket": "example-backup",
+      "endpoint": "https://s3.ru-1.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
+    },
+    "witness": {
+      "region": "ru-1",
+      "bucket": "example-witness",
+      "endpoint": "https://s3.ru-1.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
+    }
+  },
+  "journal": {
+    "ledgerID": "",
+    "site": "ru-6",
+    "epoch": 1,
+    "partitions": 32,
+    "replicas": {
+      "ru-6": "https://journal-ru6.example.org",
+      "ru-1": "https://journal-ru1.example.org"
+    }
+  }
+}

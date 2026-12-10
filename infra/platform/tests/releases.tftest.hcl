@@ -73,8 +73,8 @@ run "production_uses_one_epoch" {
     condition = (
       length(helm_release.cache_zone_3) == 1 && length(helm_release.cache_bootstrap) == 1 &&
       yamldecode(helm_release.database_bootstrap[0].values[1]).initializePlacement == false &&
-      yamldecode(helm_release.application[0].values[1]).identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[0]).recoveryEpoch &&
-      yamldecode(helm_release.application[0].values[1])["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[0]).recoveryEpoch
+      yamldecode(helm_release.application[0].values[1]).identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch &&
+      yamldecode(helm_release.application[0].values[1])["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch
     )
     error_message = "Production runtime and migration preparation must share an epoch without reinitializing bucket placement."
   }
@@ -145,4 +145,33 @@ run "private_bootstrap_epoch_reaches_every_participant" {
     )
     error_message = "All SQL catalogues, migration jobs, broker events and application roles must use the explicitly selected bootstrap epoch."
   }
+}
+
+run "private_backup_names_reach_every_primary" {
+  command = plan
+  variables {
+    environment            = "prod"
+    monitoring_values_file = "monitoring-values-prod.yaml"
+    deploy_workloads       = true
+    backup_s3_endpoint     = "https://s3.ru-1.storage.selcloud.ru"
+    backup_s3_bucket       = "example-private-backup"
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.data[0].values[1]).postgresql.backup.endpoint == var.backup_s3_endpoint &&
+      yamldecode(helm_release.data[0].values[1]).postgresql.backup.bucket == var.backup_s3_bucket &&
+      toset(keys(yamldecode(helm_release.data[0].values[1]).postgresql.backup)) == toset(["endpoint", "bucket"])
+    )
+    error_message = "Public cloud bucket parameters must reach backup configuration without S3 credentials in Terraform values."
+  }
+}
+
+run "partial_backup_override_is_rejected" {
+  command = plan
+  variables {
+    deploy_workloads   = true
+    backup_s3_endpoint = "https://s3.ru-1.storage.selcloud.ru"
+    backup_s3_bucket   = ""
+  }
+  expect_failures = [helm_release.data]
 }

@@ -20,13 +20,22 @@ resource "helm_release" "data" {
     yamlencode({
       deploymentRevision = "${var.bootstrap_revision}-${local.data_template_revision}"
       imagePullSecrets   = local.image_pull_secrets
-      postgresql         = { image = local.images["postgres"] }
-      nats               = { recoveryEpoch = local.recovery_epoch, bootstrap = { image = local.images["discovery"] } }
+      postgresql = merge({ image = local.images["postgres"] },
+        var.backup_s3_bucket != "" ? { backup = {
+          endpoint = var.backup_s3_endpoint
+          bucket   = var.backup_s3_bucket
+        } } : {}
+      )
+      nats = { recoveryEpoch = local.recovery_epoch, bootstrap = { image = local.images["discovery"] } }
     })
   ]
 
   lifecycle {
     prevent_destroy = true
+    precondition {
+      condition     = (var.backup_s3_endpoint == "") == (var.backup_s3_bucket == "")
+      error_message = "Endpoint и бакет резервных копий задаются вместе."
+    }
   }
 
   depends_on = [helm_release.postgresql_operator, helm_release.monitoring, helm_release.foundation]

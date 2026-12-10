@@ -41,6 +41,72 @@ flowchart TD
 
 CORS настраивается командой Media `configure-cors`. Ей передается отдельный Secret `media-cors-s3` с параметрами S3 и доступом к политике бакета. Каталог SQL, ключи шифрования приложения и межсервисные сертификаты этой команде не нужны. Разрешенный origin совпадает с публичным origin приложения. Правило разрешает подписанный `PUT` и возвращает браузеру заголовки `ETag` и контрольной суммы.
 
+## Закрытая конфигурация первоначального запуска
+
+Подготовка разделена на два этапа. [prepare.py](../../deploy/bootstrap/prepare.py) создаёт локальный CA, сертификаты сервисов, ключи шифрования и пароли служебных ролей. [release.py](../../deploy/bootstrap/release.py) связывает их с параметрами выбранного облака и собирает Secret, на которые ссылаются чарты. Оба каталога хранятся вне репозитория и Terraform state.
+
+В [примере входных параметров](../../deploy/bootstrap/release.example.json) оставлены пустыми учётные данные, UUID журнала и подсети доверенных прокси. Заполняются адрес приложения, сертификат и ключ публичного TLS, версия образов, SMTP с STARTTLS на порту 25 или 587, S3 и адреса региональных реплик. `trustedProxyCIDRs` содержит фактические адреса или подсети входного прокси. Нулевой маршрут `0.0.0.0/0` не допускается. Адрес стиля карты попадает и в Discovery, и в разрешённые CSP-источники браузера.
+
+Для Media, настройки CORS, резервных копий и witness нужны отдельные учётные данные. CORS управляет тем же бакетом, что и Media; резервные копии находятся в ru-1, основные файлы — в ru-6. Witness использует отдельный контрольный бакет. Права на стороне Selectel назначаются соответствующим служебным аккаунтам; наличие разных ключей само по себе не подтверждает их права.
+
+Пример подготовки из корня репозитория:
+
+```bash
+export MP_AUTHORITY_DIR="$HOME/.config/memoryplanet/bootstrap-prod"
+export MP_RELEASE_DIR="$HOME/.config/memoryplanet/release-prod"
+export MP_INPUTS_FILE="$HOME/.config/memoryplanet/inputs-prod.json"
+
+install -d -m 700 "$HOME/.config/memoryplanet"
+if [ ! -e "$MP_INPUTS_FILE" ]; then
+  install -m 600 deploy/bootstrap/release.example.json "$MP_INPUTS_FILE"
+fi
+
+python3 deploy/bootstrap/prepare.py initialize \
+  --environment prod --directory "$MP_AUTHORITY_DIR"
+```
+
+Перед следующей командой заполняется `MP_INPUTS_FILE`. `fullchain.pem` и `privkey.pem` в примере заданы относительно каталога этого файла; они тоже сохраняются с правами 600. Для prod проверяются цепочка публичного сертификата, имя сервера, соответствие закрытого ключа и срок действия. Dev допускает явно предоставленный локальный сертификат.
+
+```bash
+python3 deploy/bootstrap/release.py assemble \
+  --environment prod --authority "$MP_AUTHORITY_DIR" \
+  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --initial-placement
+
+python3 deploy/bootstrap/release.py check \
+  --environment prod --authority "$MP_AUTHORITY_DIR" \
+  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR"
+```
+
+Флаг `--initial-placement` разрешает создать начальную карту всех 4 096 корзин. Карта содержит каждый physical shard из профиля окружения. Для API и обработчиков создаются DSN через PgBouncer, для миграций — отдельные DSN непосредственно к primary. Используются разные служебные логины, проверка имени TLS и корневой CA. Миграционный каталог не монтируется в API. Начальная карта не применяется для переноса уже размещённых корзин.
+
+| Файл подготовленного набора | Что содержит | Где используется |
+| --- | --- | --- |
+| `secrets.json` | Сертификаты, ключи и параметры сервисов; runtime/migration каталоги; S3, SMTP и доступ к реестру | Отдельная загрузка в Kubernetes API |
+| `platform.tfvars.json` | UUID эпохи, домен, образ, имена бакетов и Secret; без паролей | Дополнительный файл переменных Terraform |
+| `peers/ru-6/`, `peers/ru-1/` | Сертификат и ключ конкретной реплики, публичный CA | Подготовка регионального узла журнала |
+| `state.json` | Привязка к исходному bootstrap, входным параметрам и составу файлов | Проверка неизменности и повторный запуск |
+
+Закрытый ключ CA остаётся в каталоге bootstrap и не передаётся репликам. Готовый набор публикуется атомарно. Повтор с теми же входными параметрами сохраняет все байты; отличающийся набор останавливает команду, существующие ключи и Secret не перезаписываются.
+
+После установки foundation и проверки выбранного Kubernetes-контекста Secret загружаются отдельно:
+
+```bash
+python3 deploy/bootstrap/release.py apply \
+  --environment prod --authority "$MP_AUTHORITY_DIR" \
+  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --context "$KUBE_CONTEXT"
+
+terraform -chdir=infra/platform plan \
+  -var-file=envs/prod.tfvars \
+  -var-file="$MP_RELEASE_DIR/platform.tfvars.json" \
+  -var="deploy_workloads=true"
+```
+
+`KUBE_CONTEXT` выбирает подготовленный кластер prod. Перед созданием первого Secret проверяются окружение всех namespace и весь существующий набор. Уже совпадающие Secret сохраняются; конфликт не перезаписывается. Для обычных последующих выпусков после первоначального размещения добавляется `-var="initialize_placement=false"`.
+
+Подготовка региональных сертификатов не запускает сами реплики. Координатор обращается к их HTTPS-интерфейсу на порту 443; внутри выделенного namespace разрешён доступ только к Pod реплики на 8443. Отдельно проверяются развёртывание региональных узлов, их тома и доступность witness. Эти условия нужны до запуска рабочего приложения.
+
 ## Одна конфигурация выпуска
 
 `image_registry` и `image_tag` задают собственные образы API, обработчиков и подготовки. Например, миграции Discovery, настройка NATS и работающий Discovery используют одну версию. В Helm values и Terraform variables указаны имена готовых Secret. Пароли и закрытые ключи хранятся отдельно от конфигурации релизов.

@@ -166,78 +166,97 @@ def certificate_files(state: Path, binary: str, metadata: dict) -> list[dict]:
         object_secret("workload-ca", DATA_NAMESPACE, {"ca.crt": read(ca)}, metadata)
     ]
     for profile in CERTIFICATES:
-        target = state / "certificates" / profile.secret
-        target.mkdir(mode=0o700, parents=True)
-        cert, key = target / "tls.crt", target / "tls.key"
-        csr, extensions = target / "request.pem", target / "extensions.conf"
-        names = [f"DNS:{value}" for value in profile.dns]
-        names.extend(
-            (
-                f"URI:spiffe://memoryplanet.local/service/{profile.identity}",
-                f"email:{profile.identity}@memoryplanet.local",
-            )
-        )
-        if "localhost" in profile.dns:
-            names.append("IP:127.0.0.1")
-        write(
-            extensions,
-            "\n".join(
-                (
-                    "basicConstraints=critical,CA:FALSE",
-                    "keyUsage=critical,digitalSignature",
-                    "extendedKeyUsage=" + ",".join(profile.usages),
-                    "subjectAltName=" + ",".join(names),
-                    "",
-                )
-            ),
-        )
-        openssl(
-            binary,
-            "req",
-            "-new",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:prime256v1",
-            "-noenc",
-            "-subj",
-            f"/CN={profile.identity}",
-            "-keyout",
-            str(key),
-            "-out",
-            str(csr),
-        )
-        openssl(
-            binary,
-            "x509",
-            "-req",
-            "-in",
-            str(csr),
-            "-CA",
-            str(ca),
-            "-CAkey",
-            str(private),
-            "-set_serial",
-            "0x" + secrets.token_hex(16),
-            "-days",
-            "365",
-            "-extfile",
-            str(extensions),
-            "-out",
-            str(cert),
-        )
-        csr.unlink()
-        extensions.unlink()
         result.append(
-            object_secret(
-                profile.secret,
-                profile.namespace,
-                {"tls.crt": read(cert), "tls.key": read(key), "ca.crt": read(ca)},
+            issue_certificate(
+                state / "certificates" / profile.secret,
+                ca,
+                private,
+                binary,
+                profile,
                 metadata,
-                "kubernetes.io/tls",
             )
         )
+
     return result
+
+
+def issue_certificate(
+    target: Path,
+    ca: Path,
+    private: Path,
+    binary: str,
+    profile: Certificate,
+    metadata: dict,
+) -> dict:
+    """Issue one leaf without copying the offline authority into a workload bundle."""
+    target.mkdir(mode=0o700, parents=True)
+    cert, key = target / "tls.crt", target / "tls.key"
+    csr, extensions = target / "request.pem", target / "extensions.conf"
+    names = [f"DNS:{value}" for value in profile.dns]
+    names.extend(
+        (
+            f"URI:spiffe://memoryplanet.local/service/{profile.identity}",
+            f"email:{profile.identity}@memoryplanet.local",
+        )
+    )
+    if "localhost" in profile.dns:
+        names.append("IP:127.0.0.1")
+    write(
+        extensions,
+        "\n".join(
+            (
+                "basicConstraints=critical,CA:FALSE",
+                "keyUsage=critical,digitalSignature",
+                "extendedKeyUsage=" + ",".join(profile.usages),
+                "subjectAltName=" + ",".join(names),
+                "",
+            )
+        ),
+    )
+    openssl(
+        binary,
+        "req",
+        "-new",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:prime256v1",
+        "-noenc",
+        "-subj",
+        f"/CN={profile.identity}",
+        "-keyout",
+        str(key),
+        "-out",
+        str(csr),
+    )
+    openssl(
+        binary,
+        "x509",
+        "-req",
+        "-in",
+        str(csr),
+        "-CA",
+        str(ca),
+        "-CAkey",
+        str(private),
+        "-set_serial",
+        "0x" + secrets.token_hex(16),
+        "-days",
+        "365",
+        "-extfile",
+        str(extensions),
+        "-out",
+        str(cert),
+    )
+    csr.unlink()
+    extensions.unlink()
+    return object_secret(
+        profile.secret,
+        profile.namespace,
+        {"tls.crt": read(cert), "tls.key": read(key), "ca.crt": read(ca)},
+        metadata,
+        "kubernetes.io/tls",
+    )
 
 
 def application_keys(state: Path, binary: str, metadata: dict) -> list[dict]:
