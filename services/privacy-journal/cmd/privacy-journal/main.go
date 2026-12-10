@@ -16,6 +16,15 @@ import (
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	if len(os.Args) > 1 && os.Args[1] == "manifest-verify" {
+		if len(os.Args) != 2 {
+			return errors.New("manifest-verify accepts pages on stdin only")
+		}
+		return verifyManifestStream(ctx, os.Stdin, os.Stdout)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "manifest" {
+		return offlineManifest(ctx, os.Args[2:], os.Stdout)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "probe" {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
 	}
@@ -54,7 +63,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 }
 
 func main() {
-	logger := diagnostics.NewLogger(os.Stdout, "privacy-journal")
+	output := os.Stdout
+	if len(os.Args) > 1 && (os.Args[1] == "manifest" || os.Args[1] == "manifest-verify") {
+		output = os.Stderr
+	}
+	logger := diagnostics.NewLogger(output, "privacy-journal")
 	slog.SetDefault(logger)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

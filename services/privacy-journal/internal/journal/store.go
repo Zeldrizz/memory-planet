@@ -19,10 +19,11 @@ type Envelope = wire.Envelope
 type Receipt = wire.Receipt
 
 type Store struct {
-	dir   string
-	mu    sync.Mutex
-	index *bolt.DB
-	lock  *os.File
+	dir        string
+	mu         sync.Mutex
+	snapshotMu sync.Mutex
+	index      *bolt.DB
+	lock       *os.File
 }
 
 func Open(directory string) (*Store, error) {
@@ -60,6 +61,8 @@ func Open(directory string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.snapshotMu.Lock()
+	defer s.snapshotMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result error
