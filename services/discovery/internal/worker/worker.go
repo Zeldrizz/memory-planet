@@ -161,15 +161,5 @@ func ConfigureBroker(ctx context.Context) error {
 	}
 	defer conn.Close()
 	epoch := os.Getenv("MP_RECOVERY_EPOCH")
-	if _, err = events.ConfigureStream(ctx, js, epoch, policy); err != nil {
-		return err
-	}
-	_, err = events.ConfigureConsumer(
-		ctx,
-		js,
-		epoch,
-		ConsumerName,
-		[]string{"mp." + epoch + ".memories.owner.changed.v1"},
-	)
-	return err
+	return events.ConfigureApplication(ctx, js, epoch, policy)
 }

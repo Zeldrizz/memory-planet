@@ -77,3 +77,38 @@ func TestExistingStreamCannotSilentlyLoseDurabilityOrHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestConsumerPreparationCannotSilentlyChangeDeliverySemantics(t *testing.T) {
+	expected := jetstream.ConsumerConfig{
+		Durable: "test-consumer", FilterSubjects: []string{"mp.epoch.media.asset.ready.v1"},
+		AckPolicy: jetstream.AckExplicitPolicy, AckWait: 30 * time.Second, MaxAckPending: 128,
+		MaxRequestBatch: 32, MaxDeliver: -1, MaxWaiting: 512, Replicas: 3,
+	}
+	if !compatibleConsumerPolicy(expected, expected) {
+		t.Fatal("normal consumer rejected")
+	}
+	inherited := expected
+	inherited.Replicas = 0
+	if !compatibleConsumerPolicy(inherited, expected) {
+		t.Fatal("inherited stream replication rejected")
+	}
+	future := time.Now().Add(time.Hour)
+	for _, change := range []func(*jetstream.ConsumerConfig){
+		func(c *jetstream.ConsumerConfig) { c.Replicas = 1 },
+		func(c *jetstream.ConsumerConfig) { c.MemoryStorage = true },
+		func(c *jetstream.ConsumerConfig) { c.FilterSubjects = []string{"mp.other.>"} },
+		func(c *jetstream.ConsumerConfig) { c.AckPolicy = jetstream.AckNonePolicy },
+		func(c *jetstream.ConsumerConfig) { c.DeliverPolicy = jetstream.DeliverNewPolicy },
+		func(c *jetstream.ConsumerConfig) { c.DeliverSubject = "push" },
+		func(c *jetstream.ConsumerConfig) { c.PauseUntil = &future },
+		func(c *jetstream.ConsumerConfig) { c.MaxDeliver = 1 },
+		func(c *jetstream.ConsumerConfig) { c.HeadersOnly = true },
+		func(c *jetstream.ConsumerConfig) { c.RateLimit = 1 },
+	} {
+		actual := expected
+		change(&actual)
+		if compatibleConsumerPolicy(actual, expected) {
+			t.Fatal("incompatible durable subscription accepted", actual)
+		}
+	}
+}

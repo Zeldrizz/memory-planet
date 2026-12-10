@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -110,7 +111,11 @@ func ConfigureConsumer(
 	epoch, name string,
 	subjects []string,
 ) (jetstream.Consumer, error) {
-	if len(subjects) == 0 || name == "" {
+	parsed, err := uuid.Parse(epoch)
+	if err != nil || parsed == uuid.Nil || parsed.String() != epoch {
+		return nil, errors.New("consumer requires a canonical recovery epoch")
+	}
+	if len(subjects) == 0 || !consumerName.MatchString(name) {
 		return nil, errors.New("consumer requires name and explicit subjects")
 	}
 	for _, subject := range subjects {
@@ -118,8 +123,73 @@ func ConfigureConsumer(
 			return nil, errors.New("consumer subject belongs to another epoch")
 		}
 	}
-	return js.CreateOrUpdateConsumer(ctx, StreamName(epoch), jetstream.ConsumerConfig{
-		Durable: name, FilterSubjects: subjects, AckPolicy: jetstream.AckExplicitPolicy,
-		AckWait: 30 * time.Second, MaxAckPending: 128, MaxRequestBatch: 32, MaxDeliver: -1,
-	})
+	stream, err := js.Stream(ctx, StreamName(epoch))
+	if err != nil {
+		return nil, err
+	}
+	streamInfo, err := stream.Info(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if streamInfo.Config.Replicas != 1 && streamInfo.Config.Replicas != 3 {
+		return nil, errors.New("consumer requires an explicitly replicated stream")
+	}
+	expected := jetstream.ConsumerConfig{
+		Durable: name, FilterSubjects: append([]string(nil), subjects...), AckPolicy: jetstream.AckExplicitPolicy,
+		AckWait: 30 * time.Second, MaxAckPending: 128, MaxRequestBatch: 32, MaxDeliver: -1, MaxWaiting: 512,
+		Replicas: streamInfo.Config.Replicas,
+	}
+	consumer, err := js.Consumer(ctx, StreamName(epoch), name)
+	if errors.Is(err, jetstream.ErrConsumerNotFound) {
+		consumer, err = js.CreateConsumer(ctx, StreamName(epoch), expected)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := consumer.Info(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !compatibleConsumerPolicy(info.Config, expected) {
+		return nil, errors.New("existing consumer differs from deployment policy; explicit reconfiguration is required")
+	}
+	return consumer, nil
+}
+
+var consumerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// A normal preparation never mutates a durable subscription or its ACK floor.
+// Zero replicas means inheriting the stream replication policy on NATS servers.
+func compatibleConsumerPolicy(actual, expected jetstream.ConsumerConfig) bool {
+	return actual.Durable == expected.Durable &&
+		reflect.DeepEqual(actual.FilterSubjects, expected.FilterSubjects) && actual.FilterSubject == "" &&
+		actual.AckPolicy == expected.AckPolicy && actual.AckWait == expected.AckWait &&
+		actual.MaxAckPending == expected.MaxAckPending && actual.MaxRequestBatch == expected.MaxRequestBatch &&
+		actual.MaxDeliver == expected.MaxDeliver && actual.MaxWaiting == expected.MaxWaiting &&
+		(actual.Replicas == 0 || actual.Replicas == expected.Replicas) && !actual.MemoryStorage &&
+		actual.DeliverPolicy == jetstream.DeliverAllPolicy && actual.OptStartSeq == 0 && actual.OptStartTime == nil &&
+		actual.DeliverSubject == "" && actual.DeliverGroup == "" &&
+		actual.ReplayPolicy == jetstream.ReplayInstantPolicy && len(actual.BackOff) == 0 &&
+		actual.InactiveThreshold == 0 && actual.PauseUntil == nil && !actual.HeadersOnly &&
+		actual.RateLimit == 0 && actual.MaxRequestExpires == 0 && actual.MaxRequestMaxBytes == 0 &&
+		actual.PriorityPolicy == jetstream.PriorityPolicyNone && actual.PinnedTTL == 0 && len(actual.PriorityGroups) == 0
+}
+
+const MemoriesMediaConsumerName = "memories-media-events-v1"
+
+// ConfigureApplication prepares every deployed subscription with an operator
+// identity. It preserves existing events and delivery positions on every retry.
+func ConfigureApplication(ctx context.Context, js jetstream.JetStream, epoch string, policy StreamPolicy) error {
+	if _, err := ConfigureStream(ctx, js, epoch, policy); err != nil {
+		return err
+	}
+	for _, consumer := range []struct{ name, event string }{
+		{DiscoveryConsumerName, "memories.owner.changed.v1"},
+		{MemoriesMediaConsumerName, "media.asset.ready.v1"},
+	} {
+		if _, err := ConfigureConsumer(ctx, js, epoch, consumer.name, []string{"mp." + epoch + "." + consumer.event}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
