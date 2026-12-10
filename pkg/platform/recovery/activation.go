@@ -99,6 +99,11 @@ func ActivateRestore(
 			out.Stage = "ENABLED"
 			return nil
 		}
+		// A completed historical activation may be read idempotently above;
+		// every new prepare/release/enable must certify all deployed consumers.
+		if e := in.Plan.Broker.ValidateCurrent(); e != nil {
+			return e
+		}
 		if connected || activity {
 			return errors.New("restore runtime must remain disconnected")
 		}

@@ -10,10 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nats-io/nats.go/jetstream"
 
+	event "memoryplanet/contracts/events"
 	wire "memoryplanet/contracts/recovery"
 )
 
-const DiscoveryConsumerName = "discovery-projector-v1"
+const DiscoveryConsumerName = event.DiscoveryConsumerName
 
 // PrepareRestoreBroker exclusively uses a fresh epoch namespace. It refuses an
 // existing stream with any delivered/purged history and never updates it into
@@ -81,56 +82,50 @@ func PrepareRestoreBroker(
 		info.State.LastSeq != 0 {
 		return out, errors.New("restore broker stream is not a fresh isolated epoch")
 	}
-	filter := "mp." + p.Stamp.Epoch + ".memories.owner.changed.v1"
-	cc := jetstream.ConsumerConfig{
-		Durable:         out.Consumer,
-		FilterSubjects:  []string{filter},
-		AckPolicy:       jetstream.AckExplicitPolicy,
-		AckWait:         30 * time.Second,
-		MaxAckPending:   128,
-		MaxRequestBatch: 32,
-		MaxDeliver:      -1,
-		Metadata:        metadata,
-	}
-	consumer, err := js.Consumer(ctx, out.Stream, out.Consumer)
-	if errors.Is(err, jetstream.ErrConsumerNotFound) {
-		consumer, err = js.CreateConsumer(ctx, out.Stream, cc)
-	}
-	if err != nil {
-		return out, fmt.Errorf("restore broker consumer unavailable: %w", err)
-	}
-	ci, err := consumer.Info(ctx)
-	if err != nil {
-		return out, err
-	}
-	cg := ci.Config
-	if cg.Durable != cc.Durable || cg.AckPolicy != cc.AckPolicy || cg.AckWait != cc.AckWait ||
-		cg.MaxAckPending != cc.MaxAckPending ||
-		cg.MaxRequestBatch != cc.MaxRequestBatch ||
-		cg.MaxDeliver != cc.MaxDeliver ||
-		!reflect.DeepEqual(cg.FilterSubjects, cc.FilterSubjects) ||
-		cg.FilterSubject != "" ||
-		!restoreMetadataMatches(cg.Metadata, metadata) ||
-		cg.DeliverSubject != "" || cg.DeliverGroup != "" || len(cg.BackOff) != 0 ||
-		cg.ReplayPolicy != jetstream.ReplayInstantPolicy || cg.RateLimit != 0 ||
-		cg.InactiveThreshold != 0 || cg.HeadersOnly || cg.MaxRequestExpires != 0 ||
-		cg.MaxRequestMaxBytes != 0 || cg.OptStartSeq != 0 || cg.OptStartTime != nil ||
-		cg.DeliverPolicy != jetstream.DeliverAllPolicy ||
-		ci.Delivered.Stream != 0 ||
-		ci.AckFloor.Stream != 0 ||
-		ci.NumAckPending != 0 ||
-		ci.NumPending != 0 {
-		return out, errors.New("restore broker consumer checkpoint is not empty")
+	for _, subscription := range event.ApplicationSubscriptions() {
+		cc := jetstream.ConsumerConfig{
+			Durable: subscription.Name, FilterSubjects: []string{subscription.Subject(p.Stamp.Epoch)},
+			AckPolicy: jetstream.AckExplicitPolicy, AckWait: 30 * time.Second, MaxAckPending: 128,
+			MaxRequestBatch: 32, MaxDeliver: -1, MaxWaiting: 512, Replicas: policy.Replicas, Metadata: metadata,
+		}
+		consumer, err := js.Consumer(ctx, out.Stream, subscription.Name)
+		if errors.Is(err, jetstream.ErrConsumerNotFound) {
+			consumer, err = js.CreateConsumer(ctx, out.Stream, cc)
+		}
+		if err != nil {
+			return out, fmt.Errorf("restore broker consumer unavailable: %w", err)
+		}
+		ci, err := consumer.Info(ctx)
+		if err != nil {
+			return out, err
+		}
+		if !compatibleConsumerPolicy(ci.Config, cc) || !restoreMetadataMatches(ci.Config.Metadata, metadata) ||
+			ci.Delivered.Stream != 0 || ci.Delivered.Consumer != 0 || ci.AckFloor.Stream != 0 || ci.AckFloor.Consumer != 0 ||
+			ci.NumAckPending != 0 || ci.NumPending != 0 || ci.NumWaiting != 0 || ci.NumRedelivered != 0 {
+			return out, errors.New("restore broker consumer checkpoint is not empty or differs from policy")
+		}
+		receipt := wire.BrokerConsumer{Name: subscription.Name, Subject: subscription.Subject(p.Stamp.Epoch), CreatedAt: ci.Created.UTC()}
+		switch subscription.Owner {
+		case "discovery":
+			out.Consumers.Discovery = receipt
+			out.ConsumerCreatedAt = receipt.CreatedAt
+		case "memories":
+			out.Consumers.Memories = receipt
+		case "media":
+			out.Consumers.Media = receipt
+		}
 	}
 	info, err = stream.Info(ctx)
 	if err != nil {
 		return out, err
 	}
-	if info.State.Consumers != 1 || info.State.LastSeq != 0 || info.State.Msgs != 0 {
+	if info.State.Consumers != len(event.ApplicationSubscriptions()) || info.State.LastSeq != 0 || info.State.Msgs != 0 {
 		return out, errors.New("unexpected restore broker traffic or consumers")
 	}
 	out.StreamCreatedAt = info.Created.UTC()
-	out.ConsumerCreatedAt = ci.Created.UTC()
+	if err := out.ValidateCurrent(); err != nil {
+		return out, err
+	}
 	return out, nil
 }
 
@@ -145,12 +140,11 @@ func AcknowledgeRestoreBroker(
 	if err != nil {
 		return err
 	}
-	if owner.Stamp != p.Stamp || b.Stamp != p.Stamp || p.Checkpoints[owner.Owner] != owner.Checkpoint ||
+	checkpoint, known := p.Checkpoints[owner.Owner]
+	if !known || owner.Stamp != p.Stamp || b.Stamp != p.Stamp || checkpoint != owner.Checkpoint ||
 		b.CheckpointsSHA256 != digest ||
 		b.Stream != StreamName(p.Stamp.Epoch) ||
-		b.Consumer != DiscoveryConsumerName ||
-		b.StreamCreatedAt.IsZero() ||
-		b.ConsumerCreatedAt.IsZero() {
+		b.ValidateCurrent() != nil {
 		return errors.New("broker proof does not match owner checkpoint")
 	}
 	tag, err := tx.Exec(

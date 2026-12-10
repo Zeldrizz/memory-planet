@@ -16,7 +16,10 @@ func RestoreKnownType(producer, kind string) bool {
 			return true
 		}
 	case "memories":
-		return kind == "memories.owner.changed.v1"
+		// Binding is derived from the logical/physical attachment graph, which
+		// is independently reconciled before activation. Old outbox bytes stay
+		// in their original epoch; accepting the history does not replay them.
+		return kind == "memories.owner.changed.v1" || kind == "memories.attachment.bound.v1"
 	case "media":
 		switch kind {
 		case "media.asset.changed.v1",

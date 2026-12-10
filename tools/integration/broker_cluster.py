@@ -157,7 +157,7 @@ def issue_server(state: Path, destination: Path, *, route: bool) -> None:
         ca_key.unlink()
 
 
-def verify_stream(state: Path, client_port: int) -> None:
+def verify_stream(state: Path, client_port: int, *, degraded: bool = False) -> None:
     env = os.environ | {
         "MP_FIXTURE_DIR": str(state),
         "MP_TEST_NATS_URL": f"tls://127.0.0.1:{client_port}",
@@ -165,6 +165,12 @@ def verify_stream(state: Path, client_port: int) -> None:
         "MP_TEST_NATS_STREAM_MAX_BYTES": str(512 << 20),
         "GOMAXPROCS": "2",
     }
+    checks = [
+        "TestBrokerConfiguredDurability",
+        "TestRestoreBrokerPreparesAllSubscriptions",
+    ]
+    if not degraded:
+        checks.append("TestRestoreBrokerRejectsForeignOrUsedTopology")
     result = subprocess.run(
         [
             "go",
@@ -176,7 +182,7 @@ def verify_stream(state: Path, client_port: int) -> None:
             "-parallel",
             "1",
             "-run",
-            "^TestBrokerConfiguredDurability$",
+            "^(" + "|".join(checks) + ")$",
             "-v",
             "./pkg/platform/events",
         ],
@@ -301,9 +307,9 @@ def run() -> None:
             "One broker stopped. Reading committed history and publishing through the remaining quorum.",
             flush=True,
         )
-        verify_stream(state, nodes[1][1])
+        verify_stream(state, nodes[1][1], degraded=True)
         print(
-            "Three-replica stream remained readable and writable with one broker unavailable.",
+            "Three-replica history and all restore subscriptions remained available with one broker stopped.",
             flush=True,
         )
 
