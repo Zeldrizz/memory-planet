@@ -50,8 +50,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -109,8 +109,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -126,8 +126,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/access-categories/{id}:
     get:
       operationId: getAccessCategoriesId
@@ -161,8 +161,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -220,8 +220,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -237,15 +237,15 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/access-categories/{id}/deletion:
     post:
       operationId: postAccessCategoriesIdDeletion
       summary: Удалить категорию с переносом записей
       description: Операция одной транзакцией переносит воспоминания в указанную категорию того же владельца
-        и удаляет исходную. Если исходная категория не пуста, категория назначения обязательна. Категория Private
-        не удаляется.
+        и удаляет исходную. Если исходная категория не пуста, категория назначения обязательна. Категория
+        Private не удаляется.
       security:
       - Workload: []
         Delegation: []
@@ -283,8 +283,8 @@ paths:
               schema:
                 type: string
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -299,8 +299,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       requestBody:
@@ -318,8 +318,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/audience-groups:
     get:
       operationId: getAudienceGroups
@@ -363,8 +363,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -422,8 +422,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -439,8 +439,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/audience-groups/{id}:
     get:
       operationId: getAudienceGroupsId
@@ -474,8 +474,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -533,8 +533,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -550,8 +550,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteAudienceGroupsId
       summary: Удалить группу друзей
@@ -592,8 +592,8 @@ paths:
               schema:
                 type: string
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -608,15 +608,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/tags:
     get:
       operationId: getTags
@@ -660,8 +660,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -719,8 +719,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -736,8 +736,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/tags/{id}:
     get:
       operationId: getTagsId
@@ -771,8 +771,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -830,8 +830,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -847,8 +847,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteTagsId
       summary: Удалить тег
@@ -893,8 +893,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/collections:
     get:
       operationId: getCollections
@@ -925,8 +925,8 @@ paths:
         required: false
         schema:
           type: boolean
-        description: При включении параметра ответ содержит альбомы с записями, доступными по разрешениям категорий.
-          По умолчанию возвращаются альбомы самого пользователя.
+        description: При включении параметра ответ содержит альбомы с записями, доступными по разрешениям
+          категорий. По умолчанию возвращаются альбомы самого пользователя.
       responses:
         '200':
           description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
@@ -946,8 +946,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1007,8 +1007,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1024,8 +1024,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/collections/{id}:
     get:
       operationId: getCollectionsId
@@ -1061,8 +1061,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1122,8 +1122,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1139,8 +1139,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteCollectionsId
       summary: Удалить альбом
@@ -1187,8 +1187,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/access-categories/{id}/grants:
     put:
       operationId: putAccessCategoriesIdGrants
@@ -1237,15 +1237,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LibraryNode'
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -1260,8 +1260,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       requestBody:
@@ -1284,8 +1284,8 @@ paths:
       x-scenarios:
       - S5
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/friends:
     get:
       operationId: getFriends
@@ -1329,8 +1329,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1404,8 +1404,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1463,8 +1463,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1486,8 +1486,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/me/blocks:
     get:
       operationId: getMeBlocks
@@ -1531,8 +1531,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1603,8 +1603,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1614,8 +1614,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/friend-requests/{id}:
     delete:
       operationId: deleteFriendRequestsId
@@ -1661,8 +1661,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     get:
       operationId: getFriendRequest
       summary: Получить заявку в друзья
@@ -1696,8 +1696,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1743,8 +1743,8 @@ paths:
               schema:
                 type: string
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -1759,15 +1759,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/me/blocks/{id}:
     put:
       operationId: putMeBlocksId
@@ -1803,8 +1803,8 @@ paths:
               schema:
                 type: string
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -1819,15 +1819,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteMeBlocksId
       summary: Снять блокировку пользователя
@@ -1866,8 +1866,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/audience-groups/{id}/members:
     get:
       operationId: getAudienceGroupsIdMembers
@@ -1917,8 +1917,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -1995,8 +1995,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2006,8 +2006,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteAudienceGroupsIdMembersUserId
       summary: Удалить друга из группы
@@ -2061,15 +2061,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LibraryNode'
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -2084,15 +2084,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/access-categories/{id}/audience-preview:
     post:
       operationId: postAccessCategoriesIdAudiencePreview
@@ -2150,8 +2150,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2228,8 +2228,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2279,8 +2279,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2408,8 +2408,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2455,8 +2455,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2472,13 +2472,14 @@ paths:
       x-scenarios:
       - S3
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}:
     get:
       operationId: getMemoriesId
       summary: Открыть карточку воспоминания
-      description: Ссылка содержит ID записи и ID владельца. Сервис выбирает шард по владельцу и проверяет право читателя.
+      description: Ссылка содержит ID записи и ID владельца. Сервис выбирает шард по владельцу и проверяет
+        право читателя.
       security:
       - Workload: []
         Delegation: []
@@ -2486,7 +2487,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -2515,8 +2517,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2574,8 +2576,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2596,8 +2598,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       requestBody:
@@ -2609,8 +2611,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteMemoriesId
       summary: Переместить воспоминание в корзину
@@ -2658,15 +2660,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Memory'
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -2681,15 +2683,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/publish:
     post:
       operationId: postMemoriesIdPublish
@@ -2738,8 +2740,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2749,8 +2751,8 @@ paths:
       x-scenarios:
       - S3
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/unpublish:
     post:
       operationId: postMemoriesIdUnpublish
@@ -2799,15 +2801,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Memory'
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -2822,15 +2824,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/restore:
     post:
       operationId: postMemoriesIdRestore
@@ -2879,8 +2881,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -2890,8 +2892,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/purge:
     post:
       operationId: postMemoriesIdPurge
@@ -2940,15 +2942,15 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Memory'
         '202':
-          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё
-            ожидаться.
+          description: Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может
+            ещё ожидаться.
           content:
             application/json:
               schema:
@@ -2963,8 +2965,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       requestBody:
@@ -2982,8 +2984,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/media-order:
     put:
       operationId: putMemoriesIdMediaOrder
@@ -3032,8 +3034,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3060,8 +3062,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/apply-metadata:
     post:
       operationId: postMemoriesIdApplyMetadata
@@ -3110,8 +3112,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3132,8 +3134,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         default:
           $ref: '#/components/responses/Problem'
       requestBody:
@@ -3158,8 +3160,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memory-filters:
     get:
       operationId: getMemoryFilters
@@ -3203,8 +3205,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3236,7 +3238,8 @@ paths:
           type: string
           enum:
           - memories
-        description: Имя сервиса, который вернул Location. BFF направляет опрос только этому владельцу операции.
+        description: Имя сервиса, который вернул Location. BFF направляет опрос только этому владельцу
+          операции.
       responses:
         '200':
           description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
@@ -3256,8 +3259,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3379,9 +3382,9 @@ paths:
         schema:
           type: number
           maximum: 22
-        description: Масштаб камеры должен быть конечным числом не больше 22. На глобусе он зависит от широты
-          и может быть отрицательным. Все значения не выше нуля используют обзорную сетку кластеризации для
-          нулевого масштаба.
+        description: Масштаб камеры должен быть конечным числом не больше 22. На глобусе он зависит от
+          широты и может быть отрицательным. Все значения не выше нуля используют обзорную сетку кластеризации
+          для нулевого масштаба.
       - name: viewport_id
         in: query
         required: false
@@ -3407,8 +3410,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3423,8 +3426,9 @@ paths:
     post:
       operationId: postMapClustersExpand
       summary: Раскрыть кластер в страницу списка
-      description: 'Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан к пользователю,
-        фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются повторно.'
+      description: 'Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан
+        к пользователю, фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются
+        повторно.'
       security:
       - Workload: []
         Delegation: []
@@ -3456,8 +3460,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3491,8 +3495,9 @@ paths:
     post:
       operationId: postMapClustersPreviews
       summary: Получить страницу обложек кластера
-      description: 'Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан к пользователю,
-        фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются повторно.'
+      description: 'Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан
+        к пользователю, фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются
+        повторно.'
       security:
       - Workload: []
         Delegation: []
@@ -3524,8 +3529,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3598,8 +3603,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3615,8 +3620,8 @@ paths:
       x-scenarios:
       - S4
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/media/{id}/processing:
     get:
       operationId: getMediaIdProcessing
@@ -3650,8 +3655,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3695,8 +3700,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3738,8 +3743,8 @@ paths:
         description: Строгая метка версии в формате `"media:<resource UUID>:<version>"`.
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -3756,8 +3761,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3779,8 +3784,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/media/{id}:
     patch:
       operationId: patchMediaId
@@ -3829,8 +3834,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3855,8 +3860,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteMediaId
       summary: Удалить вложение
@@ -3887,8 +3892,8 @@ paths:
         description: Строгая метка версии в формате `"media:<resource UUID>:<version>"`.
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -3906,8 +3911,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3917,8 +3922,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/collections/{id}/memories/{memory_id}:
     put:
       operationId: putCollectionMemory
@@ -3975,8 +3980,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -3986,8 +3991,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: deleteCollectionMemory
       summary: Удалить воспоминание из альбома
@@ -4043,8 +4048,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4054,14 +4059,15 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/users/by-handle/{handle}:
     get:
       operationId: getUserByHandle
       summary: Найти профиль по имени
-      description: Поиск одного профиля по имени доступен после входа и ограничен по частоте. Блокировка в любую
-        сторону скрывает карточку. Почта, приватные счётчики и массовый каталог пользователей не выдаются.
+      description: Поиск одного профиля по имени доступен после входа и ограничен по частоте. Блокировка
+        в любую сторону скрывает карточку. Почта, приватные счётчики и массовый каталог пользователей
+        не выдаются.
       security:
       - Workload: []
         Delegation: []
@@ -4092,8 +4098,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4139,8 +4145,8 @@ paths:
         description: Строгая метка версии в формате `"media:<resource UUID>:<version>"`.
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -4157,8 +4163,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4180,8 +4186,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/media/{id}/economy:
     get:
       operationId: getMediaEconomy
@@ -4216,8 +4222,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4231,7 +4237,8 @@ paths:
     post:
       operationId: requestMediaEconomy
       summary: Запросить отложенное удаление оригинала
-      description: Владелец запрашивает удаление оригинала через 24 часа. Проверенные очищенные копии сохраняются. Место освобождается после подтверждения удаления объекта.
+      description: Владелец запрашивает удаление оригинала через 24 часа. Проверенные очищенные копии
+        сохраняются. Место освобождается после подтверждения удаления объекта.
       security:
       - Workload: []
         Delegation: []
@@ -4259,8 +4266,8 @@ paths:
         description: Строгая метка версии в формате `"media:<resource UUID>:<version>"`.
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -4277,8 +4284,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4305,8 +4312,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
     delete:
       operationId: cancelMediaEconomy
       summary: Отменить удаление оригинала
@@ -4338,8 +4345,8 @@ paths:
         description: Строгая метка версии в формате `"media:<resource UUID>:<version>"`.
       responses:
         '200':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -4356,8 +4363,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -4367,8 +4374,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/memories/{id}/activity:
     get:
       operationId: getMemoriesIdActivity
@@ -4380,7 +4387,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -4657,7 +4665,8 @@ paths:
     get:
       operationId: proveUploadPreparation
       summary: Получить подтверждение подготовки загрузки
-      description: Media передаёт известного владельца загрузки. Memories проверяет свежий статус владельца, состояние записи и точную привязку загрузки; поиск ID по другим шардам не выполняется.
+      description: Media передаёт известного владельца загрузки. Memories проверяет свежий статус владельца,
+        состояние записи и точную привязку загрузки; поиск ID по другим шардам не выполняется.
       security:
       - Workload: []
       x-caller: media
@@ -4678,7 +4687,8 @@ paths:
         schema:
           type: string
           format: uuid
-        description: Владелец данных из принятой подготовки или фонового задания. Параметр передаётся один раз; значение по умолчанию отсутствует.
+        description: Владелец данных из принятой подготовки или фонового задания. Параметр передаётся
+          один раз; значение по умолчанию отсутствует.
       responses:
         '200':
           description: Текущая подготовка совпадает с владельцем и ID загрузки.
@@ -4936,8 +4946,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Токен подписан Identity и содержит получателя audience, разрешённые действия scope и проверяемый
-        session_id.
+      description: Токен подписан Identity и содержит получателя audience, разрешённые действия scope
+        и проверяемый session_id.
   parameters:
     CSRF:
       name: X-CSRF-Token
@@ -4955,8 +4965,8 @@ components:
         minLength: 1
         maxLength: 128
       description: Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match.
-        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
-        хранится и после обычного срока 24 часа.
+        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат
+        команды хранится и после обычного срока 24 часа.
   schemas:
     UploadPreparationProof:
       type: object
@@ -5335,6 +5345,17 @@ components:
             $ref: '#/components/schemas/MediaAsset'
         can_edit:
           type: boolean
+        created_by:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: ID участника, добавившего воспоминание. Может отличаться от владельца хранилища.
+            Значение null означает, что автор неизвестен.
+        creator_name:
+          type: string
+          description: Текущее публичное имя автора. Пустая строка означает, что автор неизвестен или
+            его аккаунт удален.
       required:
       - title
       - body_markdown
@@ -5411,6 +5432,21 @@ components:
           format: uuid
         owner_name:
           type: string
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlbumMember'
+          description: Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой
+            массив отзывает явные разрешения.
+        share_with_friends:
+          type: boolean
+        category_id:
+          type: string
+          format: uuid
+        collaborative:
+          type: boolean
+          description: Совместная работа с участниками аудитории альбома. Индивидуальные права задаются
+            через members.
       required:
       - id
       - name
@@ -5434,6 +5470,22 @@ components:
         description:
           type: string
           maxLength: 2000
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlbumMember'
+          description: Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой
+            массив отзывает явные разрешения.
+        share_with_friends:
+          type: boolean
+        category_id:
+          type: string
+          description: Категория доступа; пустая строка отменяет выбор категории.
+          maxLength: 36
+        collaborative:
+          type: boolean
+          description: Совместная работа с участниками аудитории альбома. Индивидуальные права задаются
+            через members.
       required: []
       additionalProperties: false
     LibraryPatch:
@@ -5450,6 +5502,22 @@ components:
         description:
           type: string
           maxLength: 2000
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/AlbumMember'
+          description: Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой
+            массив отзывает явные разрешения.
+        share_with_friends:
+          type: boolean
+        category_id:
+          type: string
+          description: Категория доступа; пустая строка отменяет выбор категории.
+          maxLength: 36
+        collaborative:
+          type: boolean
+          description: Совместная работа с участниками аудитории альбома. Индивидуальные права задаются
+            через members.
       required: []
       additionalProperties: false
     Operation:
@@ -5678,13 +5746,16 @@ components:
             type:
               const: pin
         then:
-          required: [id, owner_id]
+          required:
+          - id
+          - owner_id
       - if:
           properties:
             type:
               const: cluster
         then:
-          required: [cluster_token]
+          required:
+          - cluster_token
       properties:
         type:
           type: string
@@ -5953,8 +6024,8 @@ components:
           minimum: 0
       required: []
       additionalProperties: true
-      description: Извлечённые подсказки доступны только владельцу. Набор метаданных зависит от кодека. Они
-        применяются к воспоминанию только по явной команде пользователя.
+      description: Извлечённые подсказки доступны только владельцу. Набор метаданных зависит от кодека.
+        Они применяются к воспоминанию только по явной команде пользователя.
     HandleCard:
       type: object
       properties:
@@ -6070,6 +6141,7 @@ components:
           type: string
           enum:
           - memory.created
+          - memory.imported
           - memory.updated
           - memory.publish
           - memory.unpublish
@@ -6131,21 +6203,21 @@ components:
       additionalProperties: false
     ProjectionDelta:
       type: object
-      description: Ответ содержит упорядоченные изменения после after_revision. Поле revision указывает редакцию
-        последнего элемента, а при пустом ответе — текущую редакцию источника. При пропуске истории complete=false,
-        и сегмент нужно пересобрать. Null в обеих координатах удаляет точку либо подтверждает изменение без
-        точки.
+      description: Ответ содержит упорядоченные изменения после after_revision. Поле revision указывает
+        редакцию последнего элемента, а при пустом ответе — текущую редакцию источника. При пропуске истории
+        complete=false, и сегмент нужно пересобрать. Null в обеих координатах удаляет точку либо подтверждает
+        изменение без точки.
       properties:
-        owner_id: &id002
+        owner_id: &id001
           type: string
           format: uuid
-        generation: &id003
+        generation: &id002
           type: integer
           minimum: 1
         revision:
           type: integer
           minimum: 0
-        recovery_epoch: *id002
+        recovery_epoch: *id001
         complete:
           type: boolean
         items:
@@ -6154,7 +6226,7 @@ components:
           items:
             type: object
             properties:
-              id: *id002
+              id: *id001
               revision:
                 type: integer
                 minimum: 1
@@ -6190,8 +6262,8 @@ components:
         after_revision:
           type: integer
           minimum: 0
-        generation: *id003
-        recovery_epoch: *id002
+        generation: *id002
+        recovery_epoch: *id001
       required:
       - after_revision
       - generation
@@ -6200,14 +6272,14 @@ components:
     AttachmentFence:
       type: object
       properties:
-        asset_id: *id002
-        upload_id: *id002
-        memory_id: *id002
-        owner_id: *id002
-        recovery_epoch: *id002
-        asset_generation: *id003
-        memory_generation: *id003
-        owner_generation: *id003
+        asset_id: *id001
+        upload_id: *id001
+        memory_id: *id001
+        owner_id: *id001
+        recovery_epoch: *id001
+        asset_generation: *id002
+        memory_generation: *id002
+        owner_generation: *id002
       required:
       - asset_id
       - upload_id
@@ -6273,8 +6345,8 @@ components:
       additionalProperties: false
     MemorySummary:
       type: object
-      description: Краткая карточка списка. Полный текст и описания вложений возвращаются
-        при открытии воспоминания. Подпись места в списке ограничена 300 символами.
+      description: Краткая карточка списка. Полный текст и описания вложений возвращаются при открытии
+        воспоминания. Подпись места в списке ограничена 300 символами.
       properties:
         id:
           type: string
@@ -6497,14 +6569,31 @@ components:
       - admission_hash
       - accepted
       additionalProperties: false
+    AlbumMember:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - viewer
+          - editor
+          default: viewer
+      required:
+      - user_id
+      - role
+      additionalProperties: false
   responses:
     Problem:
-      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса,
-        401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает
-        отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410,
-        для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка
-        проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус
-        500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса.
+      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат
+        запроса, 401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус
+        404 скрывает отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего
+        ресурса — 410, для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип
+        содержимого. Ошибка проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение
+        частоты — 429. Статус 500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 —
+        истечение срока запроса.
       headers:
         X-Request-ID:
           schema:

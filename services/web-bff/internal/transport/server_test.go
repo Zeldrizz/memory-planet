@@ -290,6 +290,11 @@ func TestContentRangeStreaming(t *testing.T) {
 		if owner != "media" || r.Header.Get("Range") != "bytes=2-4" {
 			t.Error("range forwarding")
 		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", "10")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		w.Header().Set("Content-Range", "bytes 2-4/10")
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Content-Length", "3")
@@ -307,15 +312,19 @@ func TestContentRangeStreaming(t *testing.T) {
 			"",
 			http.Header{"Range": []string{"bytes=2-4"}},
 		)
+		if method == http.MethodHead {
+			requireStatus(t, w, http.StatusOK)
+			if w.Header().Get("Content-Range") != "" || w.Header().Get("Content-Length") != "10" || w.Body.Len() != 0 {
+				t.Fatal("HEAD must preserve complete representation metadata without a body")
+			}
+			continue
+		}
 		requireStatus(t, w, 206)
 		if w.Header().Get("Content-Range") != "bytes 2-4/10" {
 			t.Fatal("missing range")
 		}
 		if method == "GET" && w.Body.String() != "234" {
 			t.Fatal("stream corrupted")
-		}
-		if method == "HEAD" && w.Body.Len() != 0 {
-			t.Fatal("HEAD body")
 		}
 	}
 }

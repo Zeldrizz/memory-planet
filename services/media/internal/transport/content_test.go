@@ -159,3 +159,42 @@ func TestContentChecksAccessAndPhysicalStateBeforeConditionalResponse(t *testing
 		})
 	}
 }
+
+func TestAuthorizedHEADIgnoresRangeHeaders(t *testing.T) {
+	owner, asset := uuid.NewString(), uuid.NewString()
+	for _, test := range []struct {
+		name, range_, ifRange, ifNone string
+		status                        int
+	}{
+		{name: "complete metadata", status: 200},
+		{name: "satisfiable range", range_: "bytes=0-7", status: 200},
+		{name: "unsatisfiable range", range_: "bytes=9999-", status: 200},
+		{name: "malformed range", range_: "invalid", status: 200},
+		{name: "mismatched range condition", range_: "bytes=0-7", ifRange: `"other"`, status: 200},
+		{name: "conditional still evaluated", range_: "invalid", ifNone: "*", status: 304},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			access := &memoryPermission{proof: wire.Permission{Owner: true, Fence: wire.Fence{AssetID: asset, OwnerID: owner, OwnerGeneration: 1}}}
+			physical := &physicalContent{}
+			blobs := &unreadableBlob{}
+			server := Server{Authority: contentAuthority{actor: owner, owner: identity.AccountStatus{ID: owner, Generation: 1, State: "ACTIVE", Provisioned: true}}, ContentAccess: access, Contents: physical, Blobs: blobs, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			request := httptest.NewRequest("HEAD", "/original", nil)
+			request.SetPathValue("id", asset)
+			request.Header.Set("Authorization", "Bearer delegated")
+			request.Header.Set("Range", test.range_)
+			request.Header.Set("If-Range", test.ifRange)
+			request.Header.Set("If-None-Match", test.ifNone)
+			response := httptest.NewRecorder()
+			server.serveContent(response, request)
+			if response.Code != test.status || response.Body.Len() != 0 || response.Header().Get("Content-Range") != "" {
+				t.Fatal("HEAD evaluated a byte range", response.Code, response.Header(), response.Body.Len())
+			}
+			if test.status == 200 && response.Header().Get("Content-Length") != "128" {
+				t.Fatal("HEAD length is not the full representation", response.Header())
+			}
+			if access.calls != 1 || physical.calls != 1 || blobs.reads != 0 || response.Header().Get("ETag") == "" {
+				t.Fatal("HEAD skipped fresh authorization or fetched file bytes", access.calls, physical.calls, blobs.reads)
+			}
+		})
+	}
+}

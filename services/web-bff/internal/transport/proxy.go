@@ -39,6 +39,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, owner, path, aut
 		return err
 	}
 	defer response.Body.Close()
+	// HEAD errors have no JSON body to decode. Preserve client rejection status
+	// without forwarding private representation headers. Server errors still use
+	// the facade's dependency_unavailable policy below.
+	if r.Method == http.MethodHead && response.StatusCode >= 400 && response.StatusCode < 500 {
+		if retry := response.Header.Get("Retry-After"); retry != "" {
+			w.Header().Set("Retry-After", retry)
+		}
+		w.WriteHeader(response.StatusCode)
+		return nil
+	}
 	// A range outside the representation still carries Content-Range: bytes */N.
 	if response.StatusCode >= 400 && response.StatusCode != 416 {
 		data, err := io.ReadAll(io.LimitReader(response.Body, (64<<10)+1))
