@@ -4,6 +4,7 @@ go 1.27.1
 
 require (
 	github.com/google/uuid v1.6.0
+	go.etcd.io/bbolt v1.5.0
 	memoryplanet/contracts v0.0.0
 	memoryplanet/platform v0.0.0
 )

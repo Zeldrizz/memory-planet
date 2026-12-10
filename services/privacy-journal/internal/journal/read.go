@@ -3,62 +3,80 @@ package journal
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
-	"sort"
 
+	bolt "go.etcd.io/bbolt"
 	wire "memoryplanet/contracts/privacy"
 )
 
 var ErrConflict = errors.New("immutable journal event conflict")
-
 var ErrNotFound = errors.New("journal event not found")
 var ErrCorrupt = errors.New("journal integrity failure")
 
-// Read exposes only a durable, indexed event and verifies its immutable receipt.
+// Read exposes only a durably indexed event, then verifies its actual file.
 func (s *Store) Read(id string) ([]byte, Envelope, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.readLocked(id)
+	if s.lock == nil || s.index == nil {
+		return nil, Envelope{}, errors.New("journal closed")
+	}
+	var record indexRecord
+	err := s.index.View(func(tx *bolt.Tx) error { var err error; record, err = lookupIndex(tx, id); return err })
+	if err != nil {
+		return nil, Envelope{}, err
+	}
+	return s.readRecord(record)
 }
 
-func (s *Store) readLocked(id string) ([]byte, Envelope, error) {
-	var event Envelope
-	if s.lock == nil {
-		return nil, event, errors.New("journal closed")
-	}
-	expected, ok := s.index[id]
-	if !ok {
-		return nil, event, ErrNotFound
-	}
-	data, err := os.ReadFile(filepath.Join(s.dir, id+".json"))
-	if err != nil || wire.HexHash(data) != expected || json.Unmarshal(data, &event) != nil ||
-		event.Validate() != nil ||
-		event.ID != id {
+func (s *Store) readRecord(record indexRecord) ([]byte, Envelope, error) {
+	raw, event, err := readEnvelope(s.eventPath(record.ID, record.Layout), record.ID)
+	if err != nil || wire.HexHash(raw) != record.Reference {
 		return nil, Envelope{}, ErrCorrupt
 	}
-	return data, event, nil
+	return raw, event, nil
 }
 
+// Manifest retains the existing complete-result contract for current callers.
+// The UUID B+tree cursor supplies order without an in-memory sort or map.
 func (s *Store) Manifest() (wire.Manifest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	manifest := wire.Manifest{Items: []wire.Receipt{}}
-	if s.lock == nil {
+	if s.lock == nil || s.index == nil {
 		return manifest, errors.New("journal closed")
 	}
-	for id, reference := range s.index {
-		if _, _, err := s.readLocked(id); err != nil {
-			return wire.Manifest{}, err
+	err := s.index.View(func(tx *bolt.Tx) error {
+		receipts := tx.Bucket(receiptBucket)
+		if receipts == nil {
+			return ErrCorrupt
 		}
-		manifest.Items = append(manifest.Items, wire.Receipt{ID: id, Reference: reference})
-	}
-	sort.Slice(manifest.Items, func(i, j int) bool { return manifest.Items[i].ID < manifest.Items[j].ID })
-	manifest.Count = len(manifest.Items)
-	data, err := json.Marshal(manifest.Items)
+		cursor := receipts.Cursor()
+		for key, value := cursor.First(); key != nil; key, value = cursor.Next() {
+			record, err := decodeRecord(key, value)
+			if err != nil {
+				return err
+			}
+			verified, err := lookupIndex(tx, record.ID)
+			if err != nil || verified != record {
+				return ErrCorrupt
+			}
+			if _, _, err = s.readRecord(record); err != nil {
+				return err
+			}
+			manifest.Items = append(manifest.Items, record.Receipt)
+		}
+		if uint64(len(manifest.Items)) != receipts.Sequence() {
+			return ErrCorrupt
+		}
+		return nil
+	})
 	if err != nil {
 		return wire.Manifest{}, err
 	}
-	manifest.Digest = wire.HexHash(data)
+	manifest.Count = len(manifest.Items)
+	raw, err := json.Marshal(manifest.Items)
+	if err != nil {
+		return wire.Manifest{}, err
+	}
+	manifest.Digest = wire.HexHash(raw)
 	return manifest, nil
 }

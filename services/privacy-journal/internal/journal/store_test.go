@@ -114,11 +114,11 @@ func TestMissingAcknowledgedDataFailsClosed(t *testing.T) {
 			if err := store.Close(); err != nil {
 				t.Fatal(err)
 			}
-			name := event.ID + ".json"
+			path := store.eventPath(event.ID, prefixedFile)
 			if missing == "index" {
-				name = "receipts.index"
+				path = filepath.Join(directory, indexFilename)
 			}
-			if err := os.Remove(filepath.Join(directory, name)); err != nil {
+			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
 			if reopened, err := Open(directory); err == nil {
@@ -140,7 +140,7 @@ func TestCorruptEventCannotBeServed(t *testing.T) {
 	if _, err := store.Append(event); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, event.ID+".json"), []byte("{}"), 0600); err != nil {
+	if err := os.WriteFile(store.eventPath(event.ID, prefixedFile), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.Read(event.ID); err == nil {

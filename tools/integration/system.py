@@ -900,7 +900,11 @@ def verify_journal_copies(state: Path, dependencies: Dependencies):
                     raise RuntimeError("DURABLE journal receipt is invalid")
                 for region in JOURNAL_REGIONS:
                     raw = (
-                        state / ("journal-replica-" + region) / (event_id + ".json")
+                        state
+                        / ("journal-replica-" + region)
+                        / "events"
+                        / hashlib.sha256(event_id.encode()).hexdigest()[:4]
+                        / (event_id + ".json")
                     ).read_bytes()
                     if hashlib.sha256(raw).hexdigest() != reference:
                         raise RuntimeError(
