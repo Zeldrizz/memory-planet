@@ -105,7 +105,7 @@ exec runuser -u postgres -- postgres -D /var/lib/postgresql/data \
  -c listen_addresses=0.0.0.0 -c unix_socket_directories=/tmp \
  -c ssl=on -c ssl_cert_file=/run/pg/cert.pem -c ssl_key_file=/run/pg/key.pem \
  -c ssl_ca_file=/run/pg/ca.pem -c ssl_min_protocol_version=TLSv1.3 \
- -c ssl_max_protocol_version=TLSv1.3 -c max_connections=30 \
+ -c ssl_max_protocol_version=TLSv1.3 -c max_connections={max_connections} \
  -c max_prepared_transactions=16 -c shared_buffers=32MB \
  -c max_wal_size=64MB -c min_wal_size=32MB -c checkpoint_timeout=30s \
  -c checkpoint_completion_target=0.5 \
@@ -171,7 +171,21 @@ def sql(container: str, source: str) -> None:
     )
 
 
-def start(stack: ExitStack, state: Path, image: str, token: str, index: int, *, cohorts: bool = True) -> dict:
+def start(
+    stack: ExitStack,
+    state: Path,
+    image: str,
+    token: str,
+    index: int,
+    *,
+    cohorts: bool = True,
+    max_connections: int = 30,
+    cpus: int = 1,
+) -> dict:
+    if not isinstance(max_connections, int) or max_connections < 6:
+        raise ValueError("PostgreSQL requires runtime and reserved fixture connections")
+    if not isinstance(cpus, int) or cpus < 1:
+        raise ValueError("positive PostgreSQL CPU allocation required")
     directory = state / f"input-{index}"
     directory.mkdir(mode=0o755)
     # The caller may use umask 077. Only this read-only mounted leaf must be
@@ -203,7 +217,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int, *, 
         "--cap-add=SETGID",
         "--security-opt=no-new-privileges",
         "--memory=1g",
-        "--cpus=1",
+        "--cpus=" + str(cpus),
         "--tmpfs",
         "/var/lib/postgresql/data:rw,mode=0700,uid=26,gid=26,size=768m",
         "--tmpfs",
@@ -220,7 +234,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int, *, 
         "sh",
         image,
         "-c",
-        START,
+        START.format(max_connections=max_connections),
     )
     stack.callback(cleanup, name, token)
     deadline = time.monotonic() + 40

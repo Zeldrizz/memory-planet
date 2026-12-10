@@ -77,7 +77,7 @@ def shared_file(owner, asset):
     return "/api/v1/media/" + asset["id"] + "/original?owner_id=" + owner.user["id"]
 
 
-def exercise_shared(origin, smtp, check):
+def exercise_shared(origin, smtp, check, *, observe=None):
     owner, editor = participants(origin, smtp, check)
     befriend(owner, editor)
     album = owner.request(
@@ -170,6 +170,8 @@ def exercise_shared(origin, smtp, check):
         "/api/v1/memories/" + memory["id"] + "/publish?owner_id=" + owner_id,
         headers={"If-Match": current.headers["etag"]},
     )
+    if observe is not None:
+        observe(owner, editor, memory)
     versioned(
         owner,
         "PATCH",

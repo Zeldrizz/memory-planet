@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the actual BFF and all owners against disposable local dependencies.
 
-This checks application contracts and physical object transfers on Linux. It is
-not a cloud failover, regional durability, browser-rendering or load-test proof.
+This checks application contracts and physical object transfers on Linux.
+The optional browser check renders shared records and uploads through real S3.
+It is not a cloud failover, regional durability or load-test proof.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +53,29 @@ SERVICES = (
     "discovery",
     "web-bff",
     "privacy-journal",
+)
+SQL_SERVICES = frozenset(SERVICES) - {"web-bff", "privacy-journal"}
+WORKER_ROLES = {
+    "identity": ("worker",),
+    "memories": ("worker",),
+    "media": ("control-worker", "transfer-worker", "codec-worker"),
+    "archives": ("worker",),
+    "discovery": ("worker",),
+}
+# Match the application's default API pool; bound independent worker processes.
+API_SHARD_CONNECTIONS = 4
+# Each fixture primary consolidates all five services' databases and workers.
+POSTGRES_CPUS = 2
+WORKER_SHARD_CONNECTIONS = 2
+# Three PostgreSQL admin-reserved slots and three fixture/diagnostic connections.
+POSTGRES_CONNECTION_RESERVE = 6
+POSTGRES_CONNECTIONS = (
+    len(SQL_SERVICES) * API_SHARD_CONNECTIONS
+    + sum(
+        len(roles) for service, roles in WORKER_ROLES.items() if service in SQL_SERVICES
+    )
+    * WORKER_SHARD_CONNECTIONS
+    + POSTGRES_CONNECTION_RESERVE
 )
 
 
@@ -445,7 +470,16 @@ def start_dependencies(
     certificates(state, key_algorithm="ec-p256")
     token, epoch = secrets.token_hex(8), str(uuid.uuid4())
     nodes = [
-        shards.start(stack, state, postgres_image, token, i, cohorts=False)
+        shards.start(
+            stack,
+            state,
+            postgres_image,
+            token,
+            i,
+            cohorts=False,
+            max_connections=POSTGRES_CONNECTIONS,
+            cpus=POSTGRES_CPUS,
+        )
         for i in range(2)
     ]
     nats = start_broker(state, stack, environment, artifacts.binaries, token, epoch)
@@ -535,10 +569,12 @@ def application_configs(
                 "MP_RECOVERY_EPOCH": epoch,
                 "MP_PUBLIC_ORIGIN": origin,
                 "MP_NATS_URL": nats,
-                "MP_DATABASE_MAX_CONNS_PER_SHARD": "2",
             }
         )
-        if name in ("identity", "memories", "media", "archives", "discovery"):
+        if name in SQL_SERVICES:
+            configs[name]["MP_DATABASE_MAX_CONNS_PER_SHARD"] = str(
+                API_SHARD_CONNECTIONS
+            )
             emit("initialize_service", service=name)
             runtime = initialize_database(
                 state, name, binaries[name], environment, nodes, epoch
@@ -592,6 +628,7 @@ def application_configs(
         "MP_COOKIE_NAME": "mp_session",
         "MP_CURSOR_KEYS_FILE": str(cursor),
         "MP_SECURE_COOKIES": "false",
+        "MP_CONNECT_ORIGINS": objects["endpoint"],
     }
     (state / "archive-scratch").mkdir(mode=0o700)
     (state / "codec-scratch").mkdir(mode=0o700)
@@ -624,15 +661,12 @@ def start_applications(
 ):
     for name in SERVICES:
         processes.start(artifacts.binaries[name], configs[name])
-    for name, roles in {
-        "identity": ("worker",),
-        "memories": ("worker",),
-        "media": ("control-worker", "transfer-worker", "codec-worker"),
-        "archives": ("worker",),
-        "discovery": ("worker",),
-    }.items():
+    for name, roles in WORKER_ROLES.items():
         for role in roles:
-            env = configs[name] | {"MP_DIAGNOSTICS_ADDR": listeners.address()}
+            env = configs[name] | {
+                "MP_DIAGNOSTICS_ADDR": listeners.address(),
+                "MP_DATABASE_MAX_CONNS_PER_SHARD": str(WORKER_SHARD_CONNECTIONS),
+            }
             processes.start(
                 artifacts.binaries[name],
                 env,
@@ -719,22 +753,31 @@ def failure_diagnostics(state: Path, dependencies: Dependencies):
             except ValueError:
                 pass
     for log in sorted(state.glob("*.log")):
-        for line in log.read_text(errors="replace").splitlines()[-8:]:
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if record.get("level") in ("ERROR", "WARN"):
-                emit(
-                    "process_diagnostic",
-                    process=log.stem,
-                    message=record.get("message"),
-                    cause=record.get("cause"),
-                    error_code=record.get("error_code"),
-                )
+        failures = deque(maxlen=16 if log.stem.endswith("-api") else 2)
+        with log.open(errors="replace") as stream:
+            for line in stream:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("level") in ("ERROR", "WARN"):
+                    failures.append(record)
+        for record in failures:
+            emit(
+                "process_diagnostic",
+                process=log.stem,
+                message=record.get("message"),
+                cause=record.get("cause"),
+                error_code=record.get("error_code"),
+                correlation_id=record.get("correlation_id"),
+                request_id=record.get("request_id"),
+                route=record.get("route"),
+                status=record.get("status"),
+                duration_ms=record.get("duration_ms"),
+            )
 
 
-def run(postgres_image: str, codec_image: str, cities_archive: Path):
+def run(postgres_image: str, codec_image: str, cities_archive: Path, *, browser=False):
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
     shards.local_docker_only()
@@ -763,6 +806,12 @@ def run(postgres_image: str, codec_image: str, cities_archive: Path):
             dependencies.epoch,
             cities,
         )
+        application_cli(
+            artifacts.binaries["media"],
+            "configure-cors",
+            env=configs["media"],
+            timeout=20,
+        )
         processes = Processes(state)
         # Stop applications before removing their dependencies and private files.
         stack.callback(processes.close)
@@ -775,7 +824,14 @@ def run(postgres_image: str, codec_image: str, cities_archive: Path):
         try:
             origin = "http://" + addresses["web-bff"]
             exercise(origin, dependencies.smtp, processes.check)
-            exercise_shared(origin, dependencies.smtp, processes.check)
+            observer = None
+            if browser:
+                from system_browser import exercise as observe_browser
+
+                observer = observe_browser
+            exercise_shared(
+                origin, dependencies.smtp, processes.check, observe=observer
+            )
             processes.check()
         except BaseException:
             failure_diagnostics(state, dependencies)
@@ -794,9 +850,19 @@ def main():
         required=True,
         help="Complete GeoNames cities500.zip; imported by the actual production CLI",
     )
+    parser.add_argument(
+        "--browser",
+        action="store_true",
+        help="Also exercise the actual SPA in local Chromium with signed S3 uploads",
+    )
     args = parser.parse_args()
     try:
-        run(args.postgres_image, args.codec_tools_image, args.cities_archive)
+        run(
+            args.postgres_image,
+            args.codec_tools_image,
+            args.cities_archive,
+            browser=args.browser,
+        )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)
         return 2
