@@ -5,7 +5,7 @@
 | Бакет | Регион | Содержимое |
 | --- | --- | --- |
 | `<prefix>-<env>-media` | `ru-6` | Оригиналы, производные файлы и архивы пользователей |
-| `<prefix>-<env>-backup` | `ru-1` | Базовые копии и WAL под префиксом `postgres/` |
+| `<prefix>-<env>-backup` | `ru-1` | Базовые копии и WAL под `postgres/`, подписанные наборы восстановления и зашифрованные ключи под `recovery/` |
 | `<prefix>-<env>-media-replica` | `ru-1` | Тёплая копия подтверждённых файлов под `restore/<replica-id>/blobs/` |
 | `<prefix>-<env>-journal-witness` | `ru-1` | Независимая история ограничений под `privacy-witness/<ledger UUID>/` |
 | `<prefix>-<env>-journey-annual` | `ru-1` | Снимки годовых сумм пользовательских проверок под `journey-annual/` |

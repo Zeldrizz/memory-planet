@@ -66,6 +66,7 @@ run "purpose_scoped_storage_policies" {
   }
   assert {
     condition = (
+      length([for rule in jsondecode(aws_s3_bucket_policy.backup.policy).Statement : rule if rule.Sid == "AllowPostgresRecoveryObjects" && rule.Principal.AWS == [var.s3_user_ids.recovery] && toset(rule.Action) == toset(["s3:GetObject", "s3:GetObjectVersion"]) && contains(rule.Resource, "arn:aws:s3:::memoryplanet-offline-dev-backup/recovery/*")]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "AllowWarmReplicaObjects" && rule.Principal.AWS == [var.s3_user_ids.replication_writer] && rule.Resource == ["arn:aws:s3:::memoryplanet-offline-dev-media-replica/restore/${var.object_replica_id}/blobs/*"]]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "AllowWarmReplicaInventory" && contains(rule.Action, "s3:ListBucket")]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "DenyWarmReplicaErase" && rule.Effect == "Deny" && toset(rule.Action) == toset(["s3:DeleteObject", "s3:DeleteObjectVersion"])]) == 1

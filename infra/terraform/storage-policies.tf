@@ -151,7 +151,7 @@ locals {
           Effect    = "Allow",
           Principal = { AWS = [local.storage_users.recovery] },
           Action    = ["s3:GetObject", "s3:GetObjectVersion"]
-          Resource  = ["${local.storage_arns.backup}/postgres/*"]
+          Resource  = ["${local.storage_arns.backup}/postgres/*", "${local.storage_arns.backup}/recovery/*"]
         },
         {
           Sid       = "AllowPostgresRecoveryInventory"
