@@ -14,17 +14,26 @@ import (
 type BrokerPlan struct {
 	Stamp       Stamp                      `json:"stamp"`
 	Checkpoints map[string]EventCheckpoint `json:"checkpoints"`
+	Sharded     bool                       `json:"sharded,omitempty"`
 }
 
 func (p BrokerPlan) Digest() (string, error) {
-	if !p.Stamp.Valid() || len(p.Checkpoints) != 5 {
+	if !p.Stamp.Valid() || len(p.Checkpoints) < 5 || len(p.Checkpoints) > 5*ActivationBuckets {
 		return "", errors.New("invalid broker recovery plan")
 	}
-	for _, owner := range []string{"identity", "memories", "media", "discovery", "archives"} {
-		c, ok := p.Checkpoints[owner]
-		if !ok || !c.Valid() || c.Quarantined != 0 {
+	owners := make(map[string]bool, 5)
+	for key, checkpoint := range p.Checkpoints {
+		owner, valid := key, activationOwner(key)
+		if p.Sharded {
+			owner, valid = physicalCheckpoint(key)
+		}
+		if !valid || !checkpoint.Valid() || checkpoint.Quarantined != 0 {
 			return "", errors.New("invalid owner event checkpoint")
 		}
+		owners[owner] = true
+	}
+	if len(owners) != 5 {
+		return "", errors.New("broker recovery owner missing")
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {

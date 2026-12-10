@@ -20,7 +20,11 @@ func VerifyRestoreActivation(ctx context.Context, tx pgx.Tx, owner string, p wir
 		Scan(&broker); err != nil {
 		return err
 	}
-	expected := wire.EventRecovery{Stamp: p.Stamp, Owner: owner, Checkpoint: p.Events.Checkpoints[owner]}
+	checkpoint, err := checkpointForPrimary(ctx, tx, owner, p.Events)
+	if err != nil {
+		return err
+	}
+	expected := wire.EventRecovery{Stamp: p.Stamp, Owner: owner, Checkpoint: checkpoint}
 	if receipt != expected || broker != p.Broker {
 		return errors.New("final event agreement differs")
 	}

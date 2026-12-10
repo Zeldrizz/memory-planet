@@ -140,8 +140,11 @@ func AcknowledgeRestoreBroker(
 	if err != nil {
 		return err
 	}
-	checkpoint, known := p.Checkpoints[owner.Owner]
-	if !known || owner.Stamp != p.Stamp || b.Stamp != p.Stamp || checkpoint != owner.Checkpoint ||
+	checkpoint, err := checkpointForPrimary(ctx, tx, owner.Owner, p)
+	if err != nil {
+		return err
+	}
+	if owner.Stamp != p.Stamp || b.Stamp != p.Stamp || checkpoint != owner.Checkpoint ||
 		b.CheckpointsSHA256 != digest ||
 		b.Stream != StreamName(p.Stamp.Epoch) ||
 		b.ValidateCurrent() != nil {

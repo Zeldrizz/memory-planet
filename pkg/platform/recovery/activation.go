@@ -79,6 +79,18 @@ func ActivateRestore(
 		if !bound || !privileged || (phase != "RESTORING" && phase != "RELEASED") {
 			return ErrFence
 		}
+		primary, epoch, err := activationPrimary(ctx, tx, target, in.Plan.Layout)
+		if err != nil {
+			return err
+		}
+		receiptKey := target.Owner
+		localPlan := in.Plan
+		if in.Plan.Layout != nil {
+			receiptKey = primary.Key()
+			newID = primary.DestinationID(target.ID)
+			out.DatabaseID, out.Shard = newID, primary.Shard
+			localPlan = in.Plan.ForPrimary(primary)
+		}
 		var saved wire.ActivationReceipt
 		var savedStage string
 		var releases, enables map[string]wire.ActivationReceipt
@@ -94,6 +106,9 @@ func ActivateRestore(
 		if savedStage == "ENABLED" {
 			if in.Action != "enable" || phase != "RELEASED" || actualID != newID || !connected ||
 				!reflect.DeepEqual(enables, in.Receipts) {
+				return ErrFence
+			}
+			if in.Plan.Layout != nil && epoch != target.Epoch {
 				return ErrFence
 			}
 			out.Stage = "ENABLED"
@@ -118,7 +133,15 @@ func ActivateRestore(
 		); e != nil {
 			return e
 		}
-		if e = verify(ctx, tx, in.Plan); e != nil {
+		if layout := in.Plan.Layout; layout != nil {
+			if epoch != layout.SourceEpoch {
+				return ErrFence
+			}
+			if e = verifyActivationRoutes(ctx, tx, primary, layout.SourceEpoch); e != nil {
+				return e
+			}
+		}
+		if e = verify(ctx, tx, localPlan); e != nil {
 			return e
 		}
 		switch in.Action {
@@ -136,7 +159,7 @@ func ActivateRestore(
 			)
 		case "release":
 			if !exists || (savedStage != "PREPARED" && savedStage != "RELEASED") ||
-				in.Receipts[target.Owner] != out {
+				in.Receipts[receiptKey] != out {
 				return ErrFence
 			}
 			if savedStage == "RELEASED" && !reflect.DeepEqual(releases, in.Receipts) {
@@ -160,11 +183,15 @@ func ActivateRestore(
 			expected := out
 			expected.Stage = "RELEASED"
 			if !exists || savedStage != "RELEASED" || phase != "RELEASED" ||
-				in.Receipts[target.Owner] != expected {
+				in.Receipts[receiptKey] != expected {
 				return ErrFence
 			}
-			// All five barriers have released, but runtime controls stay closed until
-			// this final local transaction grants access atomically with its receipt.
+			// The routing epoch and runtime grant become visible in the same commit.
+			if layout := in.Plan.Layout; layout != nil {
+				if e = enableActivationRoutes(ctx, tx, primary, layout.SourceEpoch, target.Epoch); e != nil {
+					return e
+				}
+			}
 			tag, updateErr := tx.Exec(
 				ctx,
 				`UPDATE app.runtime_control SET restore_required=false WHERE singleton AND recovery_epoch=$1`,

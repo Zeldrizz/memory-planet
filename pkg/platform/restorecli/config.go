@@ -12,16 +12,18 @@ import (
 
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/recoveryset"
 	"memoryplanet/platform/securetoken"
 )
 
 type Config struct {
-	Target      recovery.RestoreTarget         `json:"target"`
-	DSN         string                         `json:"database_url"`
-	JournalURL  string                         `json:"journal_url"`
-	TLS         identitytls.Files              `json:"tls"`
-	ProducerTLS *identitytls.Files             `json:"producer_tls,omitempty"`
-	Keys        map[string]securetoken.Keyring `json:"journal_keys"`
+	Target      recovery.RestoreTarget          `json:"target"`
+	DSN         string                          `json:"database_url"`
+	JournalURL  string                          `json:"journal_url"`
+	TLS         identitytls.Files               `json:"tls"`
+	ProducerTLS *identitytls.Files              `json:"producer_tls,omitempty"`
+	Keys        map[string]securetoken.Keyring  `json:"journal_keys"`
+	Activation  *recoveryset.ActivationEvidence `json:"activation_evidence,omitempty"`
 }
 
 func load(path, owner string) (Config, error) {

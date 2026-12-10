@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/platform/recoveryset"
 )
 
@@ -174,6 +175,49 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	if entry.BackupID != manifest.Databases[3].BackupID || entry.TargetName != manifest.Databases[3].RestorePoint ||
 		entry.TargetTLI != manifest.Databases[3].Timeline || entry.DatabaseID != manifest.Databases[3].Shard.DatabaseID {
 		t.Fatal("recovery target was changed when generating Helm values")
+	}
+	verifiedSet, err := recoveryset.OpenVerified(recoveryset.VerifyInput{
+		ManifestPath: current, TopologyPath: topologyPath, PublicKey: publicPath,
+		KeyID: "operator-v1", IncidentAt: cut.Add(5 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := verifiedSet.MediaBinding()
+	activation := wire.ActivationPlan{
+		Stamp: wire.Stamp{SnapshotID: binding.SetID, SnapshotEpoch: binding.BarrierEpoch, Epoch: binding.TargetEpoch},
+		Storage: wire.StorageTarget{SourceBucket: binding.SourceBucket, TargetBucket: binding.ReplicaBucket,
+			ReplicaID: binding.ReplicaID},
+		Layout: &wire.ActivationLayout{SourceEpoch: binding.SourceEpoch, ManifestSHA256: binding.Digest,
+			Primaries: map[string]wire.ActivationShard{}},
+	}
+	for _, d := range manifest.Databases {
+		primary := wire.ActivationShard{Owner: d.Shard.Service, Shard: d.Shard.ID, SourceDatabaseID: d.Shard.DatabaseID}
+		activation.Layout.Primaries[primary.Key()] = primary
+	}
+	if err = verifiedSet.AuthorizeActivation(t.Context(), activation, directory); err != nil {
+		t.Fatal(err)
+	}
+	mediaKey := media.Service + "/" + media.ID
+	member := activation.Layout.Primaries[mediaKey]
+	delete(activation.Layout.Primaries, mediaKey)
+	if err = verifiedSet.AuthorizeActivation(t.Context(), activation, directory); err == nil {
+		t.Fatal("activation dropped a physical primary from the signed set")
+	}
+	activation.Layout.Primaries[mediaKey] = member
+	infra := filepath.Join(directory, manifest.Fence.Infrastructure.Key)
+	old, err := os.ReadFile(infra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(infra, bytes.Repeat([]byte{0}, len(old)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = verifiedSet.AuthorizeActivation(t.Context(), activation, directory); err == nil {
+		t.Fatal("activation accepted replaced source-fencing evidence")
+	}
+	if err = os.WriteFile(infra, old, 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err = os.Remove(valuesPath); err != nil {
 		t.Fatal(err)
