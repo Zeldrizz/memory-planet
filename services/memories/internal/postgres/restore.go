@@ -12,6 +12,10 @@ import (
 // ReplayRestriction only narrows access. It does not re-emit user commands or
 // manufacture fresh journal events for an already acknowledged restriction.
 func ReplayRestriction(ctx context.Context, tx pgx.Tx, event privacysink.Verified, t wire.Restriction) error {
+	covered, err := localRestrictionCovered(ctx, tx, event)
+	if err != nil || covered {
+		return err
+	}
 	i := event.Intent
 	switch i.Action {
 	case "ACCOUNT_DELETE":
