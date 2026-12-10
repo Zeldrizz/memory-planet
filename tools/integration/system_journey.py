@@ -11,10 +11,12 @@ from pki import private_write
 from system_scenarios import emit, register_account
 
 
-def run_check(binary, config, environment, test):
+def run_check(
+    binary, config, environment, test, *, variable="MP_JOURNEY_HTTP_INTEGRATION"
+):
     checked = subprocess.run(
         [str(binary), f"-test.run=^{test}$"],
-        env=environment | {"MP_JOURNEY_HTTP_INTEGRATION": str(config)},
+        env=environment | {variable: str(config)},
         timeout=180,
         capture_output=True,
         text=True,
@@ -31,7 +33,9 @@ def run_check(binary, config, environment, test):
         # Only bounded static test diagnostics are printable. The actual HTTP
         # client error type never includes cookies, credentials or signed URLs.
         for line in (checked.stdout + checked.stderr).splitlines():
-            match = re.search(r"native_integration_test\.go:(\d+): (.{1,512})$", line)
+            match = re.search(
+                r"native_(?:mutations_)?integration_test\.go:(\d+): (.{1,512})$", line
+            )
             if match:
                 emit(
                     "journey_check_diagnostic",
@@ -99,3 +103,63 @@ def verify_http_client(
     ):
         raise RuntimeError("actual read journeys returned an invalid runtime proof")
     emit("actual_read_journeys", **expected_reads)
+
+
+def verify_mutations(binary, state, environment, origin, smtp, object_origin):
+    from system_sharing import befriend, primary
+
+    owner, credentials = register_account(origin, smtp)
+    for _ in range(32):
+        reader, reader_credentials = register_account(origin, smtp)
+        if primary(owner) != primary(reader):
+            break
+    else:
+        raise RuntimeError("cannot prepare ordinary accounts on both fixture primaries")
+    befriend(owner, reader)
+    config = state / "journey-mutations.json"
+    private_write(
+        config,
+        json.dumps(
+            {
+                "origin": origin,
+                "object_origins": [object_origin],
+                "credentials": credentials,
+                "reader_credentials": reader_credentials,
+            }
+        ),
+    )
+    result = run_check(
+        binary,
+        config,
+        environment,
+        "TestNativeMutationJourneys",
+        variable="MP_JOURNEY_MUTATION_INTEGRATION",
+    )
+    expected = {
+        "read_journeys": 3,
+        "mutation_journeys": 3,
+        "reopened_cycles": 3,
+        "file_bytes": 5 << 20,
+        "quota_restored": True,
+        "access_revoked": True,
+    }
+    polls = result.pop("status_polls", None)
+    unavailable = result.pop("cleanup_unavailable_reads", None)
+    if (
+        result != expected
+        or any(
+            type(result.get(key)) is not type(value) for key, value in expected.items()
+        )
+        or type(polls) is not int
+        or polls < 0
+        or type(unavailable) is not int
+        or unavailable < 0
+    ):
+        raise RuntimeError("actual mutation journeys returned invalid runtime evidence")
+    emit(
+        "actual_mutation_journeys",
+        **expected,
+        status_polls=polls,
+        cleanup_unavailable_reads=unavailable,
+        distinct_account_primaries=True,
+    )

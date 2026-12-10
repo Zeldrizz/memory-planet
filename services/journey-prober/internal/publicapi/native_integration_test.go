@@ -4,19 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
-	"image"
 	"image/png"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"memoryplanet/journey-prober/internal/probefile"
 )
 
 // This suite is invoked only by tools/integration/system.py --journeys against
@@ -253,23 +251,11 @@ func nativeEventually(t *testing.T, ctx context.Context, check func() bool) {
 
 func fixtureImage(t *testing.T) []byte {
 	t.Helper()
-	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+	body, err := probefile.PNG()
+	if err != nil {
 		t.Fatal(err)
 	}
-	base := encoded.Bytes()
-	const size = 5 << 20
-	padding := make([]byte, size-len(base)-12)
-	var chunk bytes.Buffer
-	binary.Write(&chunk, binary.BigEndian, uint32(len(padding)))
-	chunk.WriteString("mpAD")
-	chunk.Write(padding)
-	binary.Write(&chunk, binary.BigEndian, crc32.ChecksumIEEE(chunk.Bytes()[4:]))
-	out := make([]byte, 0, size)
-	out = append(out, base[:len(base)-12]...)
-	out = append(out, chunk.Bytes()...)
-	out = append(out, base[len(base)-12:]...)
-	return out
+	return body
 }
 
 func TestProbeFileIsAValidFiveMiBImage(t *testing.T) {

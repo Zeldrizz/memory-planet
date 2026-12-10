@@ -1188,7 +1188,12 @@ def run(
     poolers=False,
     defer_callbacks=False,
     journeys=False,
+    journeys_only=False,
 ):
+    if journeys_only and (browser or defer_callbacks):
+        raise RuntimeError(
+            "journey-only mode cannot defer callbacks or run browser scenarios"
+        )
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
     shards.local_docker_only()
@@ -1202,7 +1207,7 @@ def run(
     ) as temporary, ExitStack() as stack:
         state = Path(temporary)
         artifacts = build_artifacts(
-            state, stack, environment, codec_image, journeys=journeys
+            state, stack, environment, codec_image, journeys=journeys or journeys_only
         )
         dependencies = start_dependencies(
             state, stack, artifacts, environment, postgres_image
@@ -1266,6 +1271,21 @@ def run(
 
         try:
             origin = "http://" + addresses["web-bff"]
+            if journeys_only:
+                from system_journey import verify_mutations
+
+                verify_mutations(
+                    artifacts.journey_reads,
+                    state,
+                    environment,
+                    origin,
+                    dependencies.smtp,
+                    configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
+                )
+                processes.check()
+                processes.close()
+                emit("selected_journey_scenarios_passed")
+                return
             exercise(origin, dependencies.smtp, processes.check)
             observer = None
             if browser:
@@ -1298,6 +1318,16 @@ def run(
 
                 verify_http_client(
                     artifacts.journey_client,
+                    artifacts.journey_reads,
+                    state,
+                    environment,
+                    origin,
+                    dependencies.smtp,
+                    configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
+                )
+                from system_journey import verify_mutations
+
+                verify_mutations(
                     artifacts.journey_reads,
                     state,
                     environment,
@@ -1382,7 +1412,16 @@ def main():
         action="store_true",
         help="Check the actual prober public HTTP client, 5 MiB S3 upload and quota cleanup",
     )
+    parser.add_argument(
+        "--journeys-only",
+        action="store_true",
+        help="Only the six real journey actions and restart/cleanup; omit unrelated legacy scenarios",
+    )
     args = parser.parse_args()
+    if args.journeys_only and (args.browser or args.defer_result_callbacks):
+        parser.error(
+            "--journeys-only cannot be combined with --browser or --defer-result-callbacks"
+        )
     try:
         run(
             args.postgres_image,
@@ -1392,6 +1431,7 @@ def main():
             poolers=args.poolers,
             defer_callbacks=args.defer_result_callbacks,
             journeys=args.journeys,
+            journeys_only=args.journeys_only,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)
