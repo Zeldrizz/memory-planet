@@ -296,6 +296,8 @@ def start_journal(stack: ExitStack, state: Path, env: dict[str, str]) -> str:
         MP_LISTEN=f"127.0.0.1:{port}",
         MP_DIAGNOSTICS_ADDR=f"127.0.0.1:{diagnostics}",
         MP_JOURNAL_DIR=str(state / "journal"),
+        MP_JOURNAL_MODE="standalone",
+        MP_ENVIRONMENT="development",
     )
     for name, file in (
         ("MP_TLS_CERT_FILE", "cert.pem"),

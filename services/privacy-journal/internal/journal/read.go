@@ -10,6 +10,8 @@ import (
 	wire "memoryplanet/contracts/privacy"
 )
 
+var ErrConflict = errors.New("immutable journal event conflict")
+
 var ErrNotFound = errors.New("journal event not found")
 var ErrCorrupt = errors.New("journal integrity failure")
 

@@ -14,6 +14,8 @@ WORKLOADS = (
     "archives",
     "web-bff",
     "privacy-journal",
+    "journal-replica-ru-6",
+    "journal-replica-ru-1",
     "operator",
     "nats",
     "postgres",
