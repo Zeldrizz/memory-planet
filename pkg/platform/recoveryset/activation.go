@@ -19,6 +19,10 @@ func (v Verified) AuthorizeActivation(ctx context.Context, p wire.ActivationPlan
 	if err := v.checkActivationScope(p); err != nil {
 		return err
 	}
+	return v.verifyFenceEvidence(ctx, directory)
+}
+
+func (v Verified) verifyFenceEvidence(ctx context.Context, directory string) error {
 	m := v.manifest
 	root, err := openEvidenceRoot(directory)
 	if err != nil {
