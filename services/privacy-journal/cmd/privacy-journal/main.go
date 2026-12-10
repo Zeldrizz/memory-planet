@@ -13,7 +13,6 @@ import (
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/runtimehealth"
 	"memoryplanet/platform/servicehttp"
-	"memoryplanet/privacy-journal/internal/journal"
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
@@ -21,37 +20,35 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
 	}
 	address := os.Getenv("MP_LISTEN")
-	directory := os.Getenv("MP_JOURNAL_DIR")
-	if address == "" || directory == "" {
-		return errors.New("MP_LISTEN and MP_JOURNAL_DIR required")
+	if address == "" {
+		return errors.New("MP_LISTEN required")
 	}
-	tlsConfig, err := identitytls.Server(
-		identitytls.Files{
-			Certificate: os.Getenv("MP_TLS_CERT_FILE"),
-			Key:         os.Getenv("MP_TLS_KEY_FILE"),
-			CA:          os.Getenv("MP_TLS_CA_FILE"),
-		},
-	)
+	files := identitytls.Files{
+		Certificate: os.Getenv("MP_TLS_CERT_FILE"),
+		Key:         os.Getenv("MP_TLS_KEY_FILE"),
+		CA:          os.Getenv("MP_TLS_CA_FILE"),
+	}
+	tlsConfig, err := identitytls.Server(files)
 	if err != nil {
 		return err
 	}
-	store, err := journal.Open(directory)
+	storage, err := openJournal(logger, files)
 	if err != nil {
-		return errors.New("journal storage initialization failed")
+		return err
 	}
-	defer store.Close()
+	defer storage.close()
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return errors.New("journal listener unavailable")
 	}
 	defer listener.Close()
-	logger.Info("privacy journal started", "transport", "mtls", "schema_version", 2)
+	logger.Info("privacy journal started", "transport", "mtls", "schema_version", 2, "mode", os.Getenv("MP_JOURNAL_MODE"))
 	return runtimehealth.Run(
 		ctx,
 		os.Getenv("MP_DIAGNOSTICS_ADDR"),
-		store.Ready,
+		storage.ready,
 		func(ctx context.Context) error {
-			return servicehttp.Serve(ctx, listener, store.Handler(logger), tlsConfig)
+			return servicehttp.Serve(ctx, listener, storage.handler, tlsConfig)
 		},
 	)
 }

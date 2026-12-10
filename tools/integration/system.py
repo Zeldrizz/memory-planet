@@ -54,6 +54,7 @@ SERVICES = (
     "web-bff",
     "privacy-journal",
 )
+JOURNAL_REGIONS = ("ru-6", "ru-1")
 SQL_SERVICES = frozenset(SERVICES) - {"web-bff", "privacy-journal"}
 WORKER_ROLES = {
     "identity": ("worker",),
@@ -119,14 +120,21 @@ class Processes:
         self.closed = False
 
     def start(
-        self, binary: Path, environment: dict, role: str | None = None, *, prefix=None
+        self,
+        binary: Path,
+        environment: dict,
+        role: str | None = None,
+        *,
+        prefix=None,
+        label=None,
     ):
         args = [str(binary), *([role] if role else [])]
         reader = writer = None
         if prefix:
             reader, writer = os.pipe()
             args = [*prefix, "--info-fd", str(writer), "--", *args]
-        log = (self.state / f"{binary.name}-{role or 'api'}.log").open("wb")
+        log_name = label or binary.name
+        log = (self.state / f"{log_name}-{role or 'api'}.log").open("wb")
         try:
             process = subprocess.Popen(
                 args,
@@ -148,8 +156,8 @@ class Processes:
         entry = {
             "process": process,
             "signal_pid": process.pid,
-            "name": binary.name + ":" + (role or "api"),
-            "log": self.state / f"{binary.name}-{role or 'api'}.log",
+            "name": log_name + ":" + (role or "api"),
+            "log": self.state / f"{log_name}-{role or 'api'}.log",
         }
         self.children.append(entry)
         if reader is not None:
@@ -208,6 +216,17 @@ class Processes:
                         )
                 raise RuntimeError(f"actual process exited: {entry['name']}")
 
+    def stop(self, name: str):
+        matches = [entry for entry in self.children if entry["name"] == name]
+        if len(matches) != 1 or matches[0]["process"].poll() is not None:
+            raise RuntimeError("expected one live fixture process to stop: " + name)
+        entry = matches[0]
+        entry["process"].send_signal(signal.SIGTERM)
+        code = entry["process"].wait(timeout=12)
+        if code not in (0, -signal.SIGTERM):
+            raise RuntimeError("fixture process failed during controlled stop: " + name)
+        self.children.remove(entry)
+
     def close(self):
         if self.closed:
             return
@@ -228,7 +247,21 @@ class Processes:
             try:
                 process.wait(timeout=max(0.1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
-                stop_owned_group(process)
+                # Preserve the blocking goroutines before forcing this fixture
+                # process down. The shutdown deadline itself is not relaxed.
+                process.send_signal(signal.SIGQUIT)
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    stop_owned_group(process)
+                text = entry["log"].read_text(errors="replace")
+                start = text.rfind("SIGQUIT:")
+                if start >= 0:
+                    emit(
+                        "shutdown_stack",
+                        process=entry["name"],
+                        stack=text[start:][-60000:],
+                    )
                 failures.append(entry["name"] + ":deadline")
             finally:
                 if "pidfd" in entry:
@@ -611,7 +644,29 @@ def application_configs(
         "MP_ARCHIVE_INSPECTOR": str(parser),
         "MP_SCRATCH_DIR": str(state / "archive-scratch"),
     }
-    configs["privacy-journal"]["MP_JOURNAL_DIR"] = str(state / "journal")
+    replicas = []
+    for region in JOURNAL_REGIONS:
+        name = "journal-replica-" + region
+        address = listeners.address()
+        configs[name] = (
+            environment
+            | tls(state, name)
+            | {
+                "MP_LISTEN": address,
+                "MP_DIAGNOSTICS_ADDR": listeners.address(),
+                "MP_JOURNAL_MODE": "replica",
+                "MP_JOURNAL_DIR": str(state / name),
+            }
+        )
+        replicas.append(
+            {"region": region, "identity": name, "endpoint": "https://" + address}
+        )
+    replica_file = state / "journal-replicas.json"
+    private_write(replica_file, json.dumps({"replicas": replicas}))
+    configs["privacy-journal"] |= {
+        "MP_JOURNAL_MODE": "coordinator",
+        "MP_JOURNAL_REPLICAS_FILE": str(replica_file),
+    }
     redis_address = urllib.parse.urlsplit(
         dependencies.redis["MP_TEST_REDIS_URL"]
     ).netloc
@@ -687,6 +742,11 @@ def configure_runtime_poolers(stack, state, dependencies, configs):
 def start_applications(
     processes: Processes, artifacts: Artifacts, configs: dict, listeners: Listeners
 ):
+    for region in JOURNAL_REGIONS:
+        name = "journal-replica-" + region
+        processes.start(
+            artifacts.binaries["privacy-journal"], configs[name], label=name
+        )
     for name in SERVICES:
         processes.start(artifacts.binaries[name], configs[name])
     for name, roles in WORKER_ROLES.items():
@@ -805,6 +865,129 @@ def failure_diagnostics(state: Path, dependencies: Dependencies):
             )
 
 
+def verify_journal_copies(state: Path, dependencies: Dependencies):
+    """Match every observed DURABLE database receipt to both real volume files."""
+    checked = 0
+    sample = None
+    for node in dependencies.nodes:
+        shards.owned(node["container"], dependencies.token)
+        for owner in ("identity", "memories", "media"):
+            rows = shards.command(
+                "docker",
+                "exec",
+                node["container"],
+                "psql",
+                "-X",
+                "-q",
+                "-t",
+                "-A",
+                "-U",
+                "postgres",
+                "-d",
+                "mp_" + owner,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                "SELECT id::text || ':' || journal_reference || ':' || envelope_hash FROM app.privacy_intents WHERE state='DURABLE'",
+            )
+            for row in rows.splitlines():
+                event_id, reference, expected = row.split(":")
+                if (
+                    str(uuid.UUID(event_id)) != event_id
+                    or len(reference) != 64
+                    or reference != expected
+                ):
+                    raise RuntimeError("DURABLE journal receipt is invalid")
+                for region in JOURNAL_REGIONS:
+                    raw = (
+                        state / ("journal-replica-" + region) / (event_id + ".json")
+                    ).read_bytes()
+                    if hashlib.sha256(raw).hexdigest() != reference:
+                        raise RuntimeError(
+                            "DURABLE restriction lacks a matching physical journal copy"
+                        )
+                checked += 1
+                sample = raw
+    if checked == 0:
+        raise RuntimeError("the scenario produced no DURABLE privacy restrictions")
+    emit(
+        "actual_journal_copies_verified",
+        durable_restrictions=checked,
+        independent_processes=2,
+        local_filesystem_copies=2,
+        regional_failure_proof=False,
+    )
+    return sample
+
+
+def verify_journal_process_recovery(
+    state, artifacts, configs, addresses, processes, raw
+):
+    """Stop one tracked replica process; replay a real persisted envelope."""
+    event = json.loads(raw)
+    peer_name = "journal-replica-" + JOURNAL_REGIONS[1]
+    processes.stop(peer_name + ":api")
+    producer = state / "pki" / event["producer"]
+    tls = ssl.create_default_context(cafile=str(producer / "ca.pem"))
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(str(producer / "cert.pem"), str(producer / "key.pem"))
+    url = (
+        "https://" + addresses["privacy-journal"] + "/internal/v1/events/" + event["id"]
+    )
+
+    def append():
+        request = urllib.request.Request(
+            url, data=raw, method="PUT", headers={"Content-Type": "application/json"}
+        )
+        try:
+            response = urllib.request.urlopen(request, context=tls, timeout=2)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            return response.status, response.read(4097)
+
+    status, _ = append()
+    if status != 503:
+        raise RuntimeError(
+            "stopped journal replica still allowed a final acknowledgement"
+        )
+    processes.start(
+        artifacts.binaries["privacy-journal"],
+        configs[peer_name],
+        label=peer_name + "-restart",
+    )
+    ready = "http://" + configs[peer_name]["MP_DIAGNOSTICS_ADDR"] + "/health/ready"
+    deadline = time.monotonic() + 10
+    while True:
+        processes.check()
+        try:
+            with urllib.request.urlopen(ready, timeout=1) as response:
+                if response.status == 204:
+                    break
+        except (OSError, urllib.error.URLError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("restarted journal replica failed readiness")
+        time.sleep(0.05)
+    status, body = append()
+    if status != 200 or len(body) > 4096:
+        raise RuntimeError("journal replay did not complete after replica restart")
+    receipt = json.loads(body)
+    if (
+        receipt.get("id") != event["id"]
+        or receipt.get("reference") != hashlib.sha256(raw).hexdigest()
+        or receipt.get("digest") != receipt.get("reference")
+    ):
+        raise RuntimeError("journal restart changed the durable receipt")
+    emit(
+        "actual_journal_replica_process_recovered",
+        stopped_replica_status=503,
+        replayed_status=200,
+        immutable_receipt=True,
+        local_process_failure_only=True,
+    )
+
+
 def run(
     postgres_image: str,
     codec_image: str,
@@ -859,6 +1042,7 @@ def run(
             services=len(SERVICES),
             sql_primaries=2,
             database_transport="transaction_pool" if poolers else "direct",
+            journal_storage_processes=len(JOURNAL_REGIONS),
         )
         from system_scenarios import exercise
         from system_sharing import exercise_shared
@@ -875,6 +1059,11 @@ def run(
                 origin, dependencies.smtp, processes.check, observe=observer
             )
             processes.check()
+            raw = verify_journal_copies(state, dependencies)
+            verify_journal_process_recovery(
+                state, artifacts, configs, addresses, processes, raw
+            )
+            verify_journal_copies(state, dependencies)
         except BaseException:
             failure_diagnostics(state, dependencies)
             raise

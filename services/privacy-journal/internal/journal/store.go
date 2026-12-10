@@ -83,7 +83,7 @@ func (s *Store) Append(e Envelope) (Receipt, error) {
 	receipt := Receipt{ID: e.ID, Reference: wire.HexHash(b)}
 	if old, err := os.ReadFile(path); err == nil {
 		if !bytes.Equal(old, b) {
-			return Receipt{}, fmt.Errorf("immutable event conflict")
+			return Receipt{}, ErrConflict
 		}
 		// A previous attempt may have linked the event before directory fsync
 		// or index publication failed. Complete both durability steps on retry.
