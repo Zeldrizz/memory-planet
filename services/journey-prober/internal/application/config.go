@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 
+	"memoryplanet/journey-prober/internal/archive"
 	"memoryplanet/journey-prober/internal/publicapi"
 	"memoryplanet/journey-prober/internal/scenario"
 )
@@ -17,6 +18,7 @@ import (
 var ErrConfig = errors.New("invalid journey configuration or prepared fixture")
 
 type Config struct {
+	Backup        *archive.Config       `json:"backup,omitempty"`
 	Version       int                   `json:"version"`
 	Origin        string                `json:"origin"`
 	ObjectOrigins []string              `json:"object_origins"`

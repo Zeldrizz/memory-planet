@@ -46,6 +46,13 @@ func Serve(ctx context.Context, c Config, f Fixture, state string, log *slog.Log
 	if err = markState(state); err != nil {
 		return err
 	}
+	backup, err := newBackup(c, f)
+	if err != nil {
+		return err
+	}
+	if backup != nil {
+		defer backup.Close()
+	}
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), journey.NewAvailability(ledger))
 	metrics := runner.NewMetrics(registry)
@@ -63,6 +70,8 @@ func Serve(ctx context.Context, c Config, f Fixture, state string, log *slog.Log
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	httpDone, runDone := make(chan error, 1), make(chan error, 1)
+	backupDone := make(chan struct{})
+	go func() { defer close(backupDone); backupLoop(ctx, backup, ledger, registry, log) }()
 	go func() { httpDone <- server.Serve(listener) }()
 	go func() { runDone <- engine.Run(ctx) }()
 	log.Info("journey prober ready", "listen", listener.Addr().String())
@@ -89,6 +98,7 @@ func Serve(ctx context.Context, c Config, f Fixture, state string, log *slog.Log
 			result = stopped
 		}
 	}
+	<-backupDone
 	if errors.Is(result, http.ErrServerClosed) || errors.Is(result, context.Canceled) {
 		return nil
 	}

@@ -18,8 +18,8 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if len(args) == 0 || args[0] != "run" && args[0] != "prepare" {
-		log.Error("expected run or prepare command")
+	if len(args) == 0 || args[0] != "run" && args[0] != "prepare" && args[0] != "restore-annual" {
+		log.Error("expected run, prepare or restore-annual command")
 		return 2
 	}
 	command := args[0]
@@ -28,6 +28,9 @@ func run(args []string) int {
 	fixture := flags.String("fixture", "", "Prepared fixture JSON; output for prepare, immutable input for run")
 	state := flags.String("state", "", "Dedicated persistent runtime state directory")
 	work := flags.String("work", "", "Durable preparation journal file")
+	requiredBackup := flags.Bool("require-backup", false, "Require independent annual-history backup in run mode")
+	object := flags.String("object", "", "Explicit annual backup object key for restore-annual")
+	destination := flags.String("destination", "", "New standalone annual ledger file; existing files are never replaced")
 	namespace := flags.String("namespace", "", "Stable explicitly selected control namespace UUID")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -36,6 +39,12 @@ func run(args []string) int {
 		return 2
 	}
 	if flags.NArg() != 0 || *config == "" || *fixture == "" {
+		return 2
+	}
+	if command != "restore-annual" && (*object != "" || *destination != "") || command != "run" && *requiredBackup {
+		return 2
+	}
+	if command == "restore-annual" && (*object == "" || *destination == "" || *state != "" || *work != "" || *namespace != "") {
 		return 2
 	}
 	if command == "run" && (*state == "" || *work != "" || *namespace != "") || command == "prepare" && (*work == "" || *namespace == "" || *state != "") {
@@ -75,6 +84,20 @@ func run(args []string) int {
 	f, err := application.LoadFixture(*fixture)
 	if err != nil {
 		log.Error("cannot load prepared fixture")
+		return 2
+	}
+	if command == "restore-annual" {
+		request, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if application.RestoreAnnual(request, c, f, *object, *destination) != nil {
+			log.Error("annual history restore failed")
+			return 1
+		}
+		log.Info("annual history restored to a new ledger")
+		return 0
+	}
+	if *requiredBackup && c.Backup == nil {
+		log.Error("independent annual history backup is required")
 		return 2
 	}
 	if application.Serve(ctx, c, f, *state, log) != nil {
