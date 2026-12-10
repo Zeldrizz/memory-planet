@@ -342,6 +342,20 @@ export function MemoryPanel(props: Props) {
       setBusy(false);
     }
   };
+  const refreshMedia = async (notifyLibrary: boolean) => {
+    if (!record) {
+      return;
+    }
+    try {
+      const updated = await api<Memory>(ownedPath('/memories/' + record.id, record.owner_id));
+      setRecord(updated);
+      if (notifyLibrary) {
+        props.onSaved();
+      }
+    } catch (failure) {
+      setError(errorMessage(failure));
+    }
+  };
   const owned = !record || record.owner_id === props.session.user.id;
   const editable = owned || !!record?.can_edit;
   const creationOwner =
@@ -855,14 +869,8 @@ export function MemoryPanel(props: Props) {
           <MediaGallery
             memory={record}
             userID={props.session.user.id}
-            onChanged={() =>
-              api<Memory>(ownedPath('/memories/' + record.id, record.owner_id))
-                .then((value) => {
-                  setRecord(value);
-                  props.onSaved();
-                })
-                .catch((failure) => setError(errorMessage(failure)))
-            }
+            onChanged={() => refreshMedia(true)}
+            onUploaded={() => refreshMedia(false)}
           />
           <MemoryDetails key={resourceKey(record)} memory={record} />
           {owned && (

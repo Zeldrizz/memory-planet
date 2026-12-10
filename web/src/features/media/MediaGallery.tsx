@@ -14,6 +14,7 @@ interface Props {
   memory: Memory;
   userID: string;
   onChanged: () => void | Promise<void>;
+  onUploaded?: () => void | Promise<void>;
 }
 const content = (asset: MediaAsset, role: string, ownerID: string) => {
   const variant = asset.variants.find((item) => item.role === role);
@@ -58,7 +59,7 @@ export function MediaGallery(props: Props) {
   return <Gallery key={resourceKey(props.memory) + ':' + props.userID} {...props} />;
 }
 
-function Gallery({ memory, userID, onChanged }: Props) {
+function Gallery({ memory, userID, onChanged, onUploaded }: Props) {
   const phases: Record<string, string> = {
     AWAITING_UPLOAD: t('Ожидает загрузки'),
     VERIFYING: t('Проверяем файл'),
@@ -259,7 +260,7 @@ function Gallery({ memory, userID, onChanged }: Props) {
             memory={memory}
             userID={userID}
             title={memory.title}
-            onChanged={onChanged}
+            onChanged={onUploaded ?? onChanged}
           />
         </div>
       )}

@@ -24,7 +24,13 @@ vi.mock('../../api/client', async (original) => ({
   api: vi.fn(),
 }));
 
-vi.mock('./UploadQueue', () => ({ UploadQueue: () => <div>Upload controls</div> }));
+vi.mock('./UploadQueue', () => ({
+  UploadQueue: ({ onChanged }: { onChanged: () => void | Promise<void> }) => (
+    <div>
+      Upload controls<button onClick={() => void onChanged()}>Complete upload</button>
+    </div>
+  ),
+}));
 vi.mock('./MediaStorage', () => ({ MediaStorage: () => <div>Storage controls</div> }));
 
 const memory = {
@@ -147,4 +153,20 @@ it('uses the album storage owner for shared media, the lightbox and editor comma
       expect.objectContaining({ method: 'PATCH' }),
     ),
   );
+});
+
+it('reports upload completion separately from an ordinary media edit', () => {
+  const changed = vi.fn();
+  const uploaded = vi.fn();
+  render(
+    <MediaGallery
+      memory={{ ...memory, media: [] }}
+      userID="owner"
+      onChanged={changed}
+      onUploaded={uploaded}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Complete upload' }));
+  expect(uploaded).toHaveBeenCalledOnce();
+  expect(changed).not.toHaveBeenCalled();
 });
