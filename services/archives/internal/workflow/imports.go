@@ -26,7 +26,7 @@ func ValidateImportInput(in *uploads.Input) error {
 		return fault.New("invalid_request")
 	}
 	in.MIME = parsed
-	if in.SHA256 != "" && (len(in.SHA256) != 64 || strings.Trim(in.SHA256, "0123456789abcdef") != "") {
+	if len(in.SHA256) != 64 || strings.Trim(in.SHA256, "0123456789abcdef") != "" {
 		return fault.New("invalid_request")
 	}
 	return nil

@@ -12077,7 +12077,8 @@
         },
         "required": [
           "filename",
-          "expected_bytes"
+          "expected_bytes",
+          "expected_sha256"
         ],
         "additionalProperties": false
       },
@@ -12105,7 +12106,8 @@
         },
         "required": [
           "filename",
-          "expected_bytes"
+          "expected_bytes",
+          "expected_sha256"
         ],
         "additionalProperties": false
       },

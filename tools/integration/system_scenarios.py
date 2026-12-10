@@ -67,10 +67,16 @@ def png_bytes() -> bytes:
 
 
 def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
+    digest = hashlib.sha256(payload).hexdigest()
     response = browser.request(
         "POST",
         path,
-        {"filename": filename, "expected_bytes": len(payload), "declared_mime": mime},
+        {
+            "filename": filename,
+            "expected_bytes": len(payload),
+            "declared_mime": mime,
+            "expected_sha256": digest,
+        },
         expected=(201,),
     ).json()
     session = response.get("upload", response)
@@ -92,7 +98,6 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
     # declares and signs it; no repository or object key is injected by tests.
     if len(payload) > session["part_size"]:
         raise RuntimeError("fixture must fit one declared multipart part")
-    digest = hashlib.sha256(payload).hexdigest()
     part = {"part_number": 1, "bytes": len(payload), "sha256": digest}
     target = browser.request(
         "POST",

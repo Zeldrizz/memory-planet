@@ -2,6 +2,8 @@
 // The parent fixture provides loopback addresses and ephemeral credentials on stdin.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { createHash } from 'node:crypto';
+import { observeAPI } from '../../tools/api-codegen/validate.mjs';
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
 const fixture = JSON.parse(input);
@@ -17,6 +19,8 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.addCookies(fixture.cookies);
   const page = await context.newPage();
+  const finishContract = observeAPI(page);
+  const uploadDigests = [];
   page.setDefaultTimeout(20000);
   const failures = [];
   const ownerRequests = [];
@@ -41,6 +45,9 @@ try {
       url.pathname === '/api/v1/memories/' + fixture.memory_id ||
       url.pathname.startsWith('/api/v1/memories/' + fixture.memory_id + '/')
     ) {
+      if (request.method() === 'POST' && url.pathname.endsWith('/uploads')) {
+        uploadDigests.push(request.postDataJSON().expected_sha256);
+      }
       ownerRequests.push({
         path: url.pathname,
         owner: url.searchParams.get('owner_id'),
@@ -180,6 +187,14 @@ try {
     ownerRequests.some((request) => request.path.endsWith('/uploads') && request.method === 'POST'),
   );
   assert.ok(ownerRequests.every((request) => request.owner === fixture.owner_id));
+  const expectedDigest = createHash('sha256')
+    .update(Buffer.from(fixture.image, 'base64'))
+    .digest('hex');
+  assert.ok(uploadDigests.length > 0);
+  assert.ok(uploadDigests.every((digest) => digest === expectedDigest));
+  const contract = await finishContract();
+  assert.ok(contract.requests > 0);
+  assert.ok(contract.operations.includes('postMemoriesIdUploads'));
   assert.deepEqual(failures, []);
   if (httpFailures.length) {
     console.log(
@@ -202,6 +217,8 @@ try {
       signed_s3_uploaded: true,
       images_decoded: 2,
       qualified_requests: ownerRequests.length,
+      initial_upload_digest: true,
+      api_contract: contract,
     }),
   );
 } finally {

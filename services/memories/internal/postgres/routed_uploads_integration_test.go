@@ -23,7 +23,7 @@ import (
 )
 
 func nativeUploadInput() wire.Input {
-	return wire.Input{Filename: " moment.png ", Bytes: 4096, MIME: "image/png; charset=utf-8"}
+	return wire.Input{Filename: " moment.png ", Bytes: 4096, MIME: "image/png; charset=utf-8", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 }
 
 func TestRoutedUploads(t *testing.T) {

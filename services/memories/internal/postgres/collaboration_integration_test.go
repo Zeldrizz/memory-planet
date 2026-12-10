@@ -155,7 +155,7 @@ func TestAlbumMembersOwnershipRevocationAndUploads(t *testing.T) {
 	}
 	var uploadID string
 	scope(editor, func(repo *postgres.Store) error {
-		out, e := repo.StartUpload(ctx, command(editor, "POST /api/v1/memories/"+contribution+"/uploads"), contribution, uploads.Input{Filename: "shared.jpg", MIME: "image/jpeg", Bytes: 123}, 1<<30)
+		out, e := repo.StartUpload(ctx, command(editor, "POST /api/v1/memories/"+contribution+"/uploads"), contribution, uploads.Input{Filename: "shared.jpg", MIME: "image/jpeg", Bytes: 123, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, 1<<30)
 		uploadID = out.ID
 		return e
 	})

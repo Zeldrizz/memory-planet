@@ -61,7 +61,7 @@ func TestMemoryAttributionActivityPaginationAndRevocation(t *testing.T) {
 	// A successful asynchronous upload must retain the editor after its request ends.
 	var uploadID string
 	scope(editor, func(repo *postgres.Store) error {
-		out, err := repo.StartUpload(ctx, command(editor, "POST /api/v1/memories/"+id+"/uploads"), id, uploads.Input{Filename: "private-name.jpg", MIME: "image/jpeg", Bytes: 100}, 0)
+		out, err := repo.StartUpload(ctx, command(editor, "POST /api/v1/memories/"+id+"/uploads"), id, uploads.Input{Filename: "private-name.jpg", MIME: "image/jpeg", Bytes: 100, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, 0)
 		uploadID = out.ID
 		return err
 	})

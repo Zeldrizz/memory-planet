@@ -2213,13 +2213,13 @@ export interface components {
             filename: string;
             expected_bytes: number;
             declared_mime?: string;
-            expected_sha256?: string;
+            expected_sha256: string;
         };
         ImportInput: {
             filename: string;
             expected_bytes: number;
             declared_mime?: string;
-            expected_sha256?: string;
+            expected_sha256: string;
         };
         Part: {
             part_number: number;
