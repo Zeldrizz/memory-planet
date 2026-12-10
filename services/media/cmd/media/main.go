@@ -40,6 +40,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return s3store.New(storage).ConfigureCORS(deadline, os.Getenv("MP_PUBLIC_ORIGIN"))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "replication-inventory" {
+		return replicationInventory(ctx, os.Args[2:], os.Stdout)
+	}
 	if handled, err := shardCommand(ctx, os.Args[1:]); handled {
 		return err
 	}

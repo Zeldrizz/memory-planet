@@ -28,7 +28,7 @@ func exampleSet() (Manifest, Topology, time.Time) {
 		server := "pg-" + owner + "-00"
 		m.Databases = append(m.Databases, Database{Shard: shard, SystemID: "123456789", ServerName: server, DestinationPrefix: "postgres/" + server, BackupID: "20260102T100000", BackupInfo: object("postgres/" + shardKey(shard) + "/backup.info"), BackupStoppedAt: cut.Add(-time.Hour), RestorePoint: "mp_set_" + strings.ReplaceAll(m.ID, "-", ""), TargetLSN: "0/3005680", Timeline: 1, WALThroughLSN: "0/3005750", WALThroughAt: cut.Add(time.Minute)})
 	}
-	m.Objects = Objects{SourceBucket: "example-source", ReplicaBucket: "example-hot-replica", Inventory: object("objects/inventory.jsonl"), Count: 2, TotalBytes: 1024, VerifiedAt: cut.Add(time.Minute)}
+	m.Objects = Objects{ReplicaID: uuid.NewString(), SourceBucket: "example-source", ReplicaBucket: "example-hot-replica", Inventory: object("objects/inventory.jsonl"), Count: 2, TotalBytes: 1024, VerifiedAt: cut.Add(time.Minute)}
 	m.Keys = Keys{Archive: object("keys/escrow.age"), Format: "age-v1", IDs: append([]string(nil), t.KeyIDs...), VerifiedAt: cut.Add(time.Minute)}
 	m.Journal = Journal{LedgerID: uuid.NewString(), Epoch: 1, Cut: object("journal/cut.json"), Manifest: object("journal/manifest.jsonl"), Count: 7, Regions: []string{"ru-1", "ru-6"}, VerifiedAt: cut.Add(time.Minute)}
 	m.Fence = Fence{Infrastructure: object("fence/control-plane.json"), WitnessCut: m.Journal.Cut, CompletedAt: cut.Add(3 * time.Minute)}

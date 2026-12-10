@@ -55,13 +55,16 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	cut := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
 	manifest := recoveryset.Manifest{Version: 1, ID: uuid.NewString(), SourceEpoch: uuid.NewString(), TargetEpoch: uuid.NewString(), SourceRegion: "ru-6", TargetRegion: "ru-1", BackupBucket: "example-backups", CutAt: cut, SealedAt: cut.Add(10 * time.Minute)}
 	topology := recoveryset.Topology{Version: 1, SourceEpoch: manifest.SourceEpoch, KeyIDs: []string{"journal/v1", "session/v1"}}
-	object := func(key string) recoveryset.Object {
+	object := func(key string, override ...[]byte) recoveryset.Object {
 		relative := "recovery/" + manifest.ID + "/" + key
 		path := filepath.Join(directory, relative)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
 		}
 		content := []byte("generated test evidence " + key)
+		if len(override) > 0 {
+			content = override[0]
+		}
 		if err := os.WriteFile(path, content, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +77,20 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 		server := "pg-" + owner + "-00"
 		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: shard, SystemID: "1234", ServerName: server, DestinationPrefix: "postgres/" + server, BackupID: "20260102T100000", BackupInfo: object("postgres/" + owner + "/shard-00/backup.info"), BackupStoppedAt: cut.Add(-time.Hour), RestorePoint: "mp_set_" + strings.ReplaceAll(manifest.ID, "-", ""), TargetLSN: "0/3000000", Timeline: 1, WALThroughLSN: "0/4000000", WALThroughAt: cut.Add(time.Minute)})
 	}
-	manifest.Objects = recoveryset.Objects{SourceBucket: "example-media", ReplicaBucket: "example-hot-replica", Inventory: object("objects/inventory"), Count: 1, TotalBytes: 1, VerifiedAt: cut.Add(time.Minute)}
+	replicaID := uuid.NewString()
+	media := manifest.Databases[3].Shard
+	var inventory bytes.Buffer
+	encoder := json.NewEncoder(&inventory)
+	for _, record := range []recoveryset.InventoryRecord{
+		{Kind: "header", Header: &recoveryset.MediaHeader{SetID: manifest.ID, SourceEpoch: manifest.SourceEpoch, ReplicaID: replicaID, ShardID: media.ID, DatabaseID: media.DatabaseID, Source: "example-media", Replica: "example-hot-replica"}},
+		{Kind: "object", Object: &recoveryset.MediaObject{BlobID: uuid.NewString(), VersionID: "fixture-version", SHA256: strings.Repeat("a", 64), Bytes: 1}},
+		{Kind: "end", Totals: &recoveryset.MediaTotals{Count: 1, Bytes: 1}},
+	} {
+		if err = encoder.Encode(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest.Objects = recoveryset.Objects{ReplicaID: replicaID, SourceBucket: "example-media", ReplicaBucket: "example-hot-replica", Inventory: object("objects/inventory", inventory.Bytes()), Count: 1, TotalBytes: 1, VerifiedAt: cut.Add(time.Minute)}
 	manifest.Keys = recoveryset.Keys{Archive: object("keys/escrow.age"), Format: "age-v1", IDs: topology.KeyIDs, VerifiedAt: cut.Add(time.Minute)}
 	manifest.Journal = recoveryset.Journal{LedgerID: uuid.NewString(), Epoch: 1, Cut: object("journal/cut"), Manifest: object("journal/manifest"), Regions: []string{"ru-1", "ru-6"}, VerifiedAt: cut.Add(time.Minute)}
 	manifest.Fence = recoveryset.Fence{Infrastructure: object("fence/cloud"), WitnessCut: manifest.Journal.Cut, CompletedAt: cut.Add(time.Minute)}
