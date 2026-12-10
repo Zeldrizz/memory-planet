@@ -45,8 +45,8 @@ func PlanRestoreObjects(ctx context.Context, tx pgx.Tx, target wire.StorageTarge
 		Scan(&currentDigest); err != nil {
 		return err
 	}
-	err := tx.QueryRow(ctx, `SELECT restore_id::text,source_bucket,target_bucket,journal_digest FROM app.restore_storage WHERE restore_id=$1`, target.RestoreID).
-		Scan(&previous.RestoreID, &previous.SourceBucket, &previous.TargetBucket, &sealedDigest)
+	err := tx.QueryRow(ctx, `SELECT restore_id::text,source_bucket,target_bucket,journal_digest,coalesce(replica_id::text,'') FROM app.restore_storage WHERE restore_id=$1`, target.RestoreID).
+		Scan(&previous.RestoreID, &previous.SourceBucket, &previous.TargetBucket, &sealedDigest, &previous.ReplicaID)
 	if err == nil {
 		if sealedDigest != currentDigest {
 			return errors.New("journal advanced after object plan; new isolated restore target required")
@@ -69,22 +69,23 @@ func PlanRestoreObjects(ctx context.Context, tx pgx.Tx, target wire.StorageTarge
 	}
 	if _, err = tx.Exec(
 		ctx,
-		`INSERT INTO app.restore_storage(singleton,restore_id,source_bucket,target_bucket,journal_digest)
-  VALUES(true,$1,$2,$3,$4)`,
+		`INSERT INTO app.restore_storage(singleton,restore_id,source_bucket,target_bucket,journal_digest,replica_id)
+  VALUES(true,$1,$2,$3,$4,nullif($5,'')::uuid)`,
 		target.RestoreID,
 		target.SourceBucket,
 		target.TargetBucket,
 		currentDigest,
+		target.ReplicaID,
 	); err != nil {
 		return err
 	}
 	_, err = tx.Exec(
 		ctx,
 		`INSERT INTO app.restore_objects(restore_id,blob_id,source_key,target_key,bytes,sha256)
-  SELECT $1,b.id,object_key,'restore/'||$1::uuid::text||'/blobs/'||b.id::text,actual_bytes,sha256
+  SELECT $1,b.id,object_key,$2||b.id::text,actual_bytes,sha256
   FROM app.blob_objects b WHERE state IN ('AVAILABLE','RETIRED') AND health='HEALTHY'
   AND sha256 IS NOT NULL AND actual_bytes IS NOT NULL AND `+restoreBlobEligible,
-		target.RestoreID,
+		target.RestoreID, target.Key(""),
 	)
 	return err
 }
@@ -139,6 +140,9 @@ func AcknowledgeRestoreObjects(
 	if err := PlanRestoreObjects(ctx, tx, target); err != nil {
 		return err
 	}
+	if target.ReplicaID != "" {
+		return errors.New("signed replica inventory is required for warm restoration")
+	}
 	if len(receipts) == 0 || len(receipts) > 128 {
 		return errors.New("bounded object receipt batch required")
 	}
@@ -163,10 +167,12 @@ func CompleteRestoreObjects(ctx context.Context, tx pgx.Tx, target wire.StorageT
 		return err
 	}
 	var incomplete bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.restore_objects WHERE restore_id=$1 AND verified_at IS NULL)
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.restore_objects WHERE restore_id=$1 AND
+   (verified_at IS NULL OR ($2 AND NOT replica_pinned)))
+  OR ($2 AND NOT EXISTS(SELECT 1 FROM app.restore_storage WHERE restore_id=$1 AND replica_manifest_sha256 IS NOT NULL))
   OR EXISTS(SELECT 1 FROM app.blob_objects b LEFT JOIN app.restore_objects r ON r.blob_id=b.id AND r.restore_id=$1
    WHERE b.state='AVAILABLE' AND `+restoreBlobEligible+` AND (r.blob_id IS NULL OR b.sha256<>r.sha256 OR b.actual_bytes<>r.bytes))`,
-		target.RestoreID).
+		target.RestoreID, target.ReplicaID != "").
 		Scan(&incomplete); err != nil {
 		return err
 	}

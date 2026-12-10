@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -131,6 +132,8 @@ func run(ctx context.Context, path string) error {
 }
 func main() {
 	path := flag.String("config", "", "private Media restore configuration")
+	replica := flag.String("replica-evidence", "", "private signed-set inputs for warm object adoption")
+	timeout := flag.Duration("replica-timeout", time.Hour, "deadline for this primary's inventory import")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -138,7 +141,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "unexpected arguments")
 		os.Exit(1)
 	}
-	if err := run(ctx, *path); err != nil {
+	var err error
+	if *replica != "" {
+		err = runReplica(ctx, *path, *replica, *timeout)
+	} else {
+		err = run(ctx, *path)
+	}
+	if err != nil {
 		fmt.Fprintln(
 			os.Stderr,
 			"Media storage restore failed; barrier remains closed:",

@@ -42,7 +42,7 @@ func ResumeUnappliedImport(
  AND u.reservation_settled AND u.expected_bytes=$6 AND u.expected_sha256=$7
  AND b.owner_id=$4 AND b.archive_workflow_id=$3 AND b.purpose='IMPORT' AND b.recovery_epoch=$5
  AND b.state='AVAILABLE' AND b.health='HEALTHY' AND b.actual_bytes=$6 AND b.expected_bytes=$6 AND b.sha256=$7
- AND b.object_key=r.target_key AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND r.write_claimed_at IS NOT NULL)
+ AND b.object_key=r.target_key AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND (r.write_claimed_at IS NOT NULL OR r.replica_pinned))
  AND NOT EXISTS(SELECT 1 FROM app.import_item_budgets WHERE workflow_id=$3)
  AND NOT EXISTS(SELECT 1 FROM app.import_file_writes WHERE workflow_id=$3)
  AND NOT EXISTS(SELECT 1 FROM app.upload_sessions WHERE archive_workflow_id=$3 AND id<>$2)`,

@@ -85,12 +85,19 @@ func (c *ReplicationCopier) Copy(ctx context.Context, job replication.Candidate)
 	} else if !missingReplica(err) {
 		return replication.Receipt{}, err
 	}
-	source, err := c.source.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.sourceBucket, Key: &job.Key})
+	sourceKey, sourceVersion, err := objectAddress(job.Key)
+	if err != nil {
+		return replication.Receipt{}, err
+	}
+	source, err := c.source.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: &c.sourceBucket, Key: &sourceKey, VersionId: sourceVersion,
+	})
 	if err != nil {
 		return replication.Receipt{}, err
 	}
 	defer source.Body.Close()
-	if aws.ToInt64(source.ContentLength) != job.Bytes {
+	if aws.ToInt64(source.ContentLength) != job.Bytes ||
+		sourceVersion != nil && aws.ToString(source.VersionId) != *sourceVersion {
 		return replication.Receipt{}, replication.ErrIntegrity
 	}
 	key := job.Target.Key(job.BlobID)

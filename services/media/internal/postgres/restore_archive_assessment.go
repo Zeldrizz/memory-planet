@@ -85,7 +85,7 @@ func AssessRestoredArchive(
 		return out, errors.New("archive source integrity mismatch")
 	}
 	var valid bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.restore_objects WHERE restore_id=$1 AND blob_id=$2 AND target_key=$3 AND bytes=$4 AND sha256=$5 AND verified_at IS NOT NULL AND write_claimed_at IS NOT NULL)`, stamp.RestoreID, id, key, c.Bytes, c.SHA256).
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.restore_objects WHERE restore_id=$1 AND blob_id=$2 AND target_key=$3 AND bytes=$4 AND sha256=$5 AND verified_at IS NOT NULL AND (write_claimed_at IS NOT NULL OR replica_pinned))`, stamp.RestoreID, id, key, c.Bytes, c.SHA256).
 		Scan(&valid); err != nil {
 		return out, err
 	}

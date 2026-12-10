@@ -108,7 +108,7 @@ func ClaimRestoreGarbage(
 	}
 	var valid bool
 	err = tx.QueryRow(ctx, `SELECT o.source_key=$4 AND o.target_key=$5 AND o.bytes=$6 AND o.sha256=$7
- AND o.verified_at IS NOT NULL AND o.write_claimed_at IS NOT NULL AND b.object_key=o.target_key AND b.actual_bytes=o.bytes AND b.sha256=o.sha256
+ AND o.verified_at IS NOT NULL AND (o.write_claimed_at IS NOT NULL OR o.replica_pinned) AND b.object_key=o.target_key AND b.actual_bytes=o.bytes AND b.sha256=o.sha256
  AND b.recovery_epoch=$2 AND b.state IN ('AVAILABLE','RETIRED','DELETE_CLAIMED')
  AND NOT EXISTS(SELECT 1 FROM app.blob_pins p JOIN app.pin_workflows w ON w.id=p.workflow_id WHERE p.blob_id=b.id AND w.state='ACTIVE')
  AND `+restoredTerminalObject+` AND `+noLiveRestoreReferences+`

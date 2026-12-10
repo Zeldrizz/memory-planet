@@ -13,7 +13,13 @@ import (
 // Evidence is the finite set of immutable metadata files covered by a manifest.
 // A billion-row object inventory is streamed as a file, not decoded into RAM.
 func (m Manifest) Evidence() ([]Object, error) {
-	values := []Object{m.Fence.Infrastructure, m.Fence.WitnessCut, m.Objects.Inventory, m.Keys.Archive, m.Journal.Cut, m.Journal.Manifest}
+	values := []Object{m.Fence.Infrastructure, m.Fence.WitnessCut, m.Keys.Archive, m.Journal.Cut, m.Journal.Manifest}
+	if len(m.Objects.Sections) == 0 {
+		values = append(values, m.Objects.Inventory)
+	}
+	for _, section := range m.Objects.Sections {
+		values = append(values, section.File)
+	}
 	for _, database := range m.Databases {
 		values = append(values, database.BackupInfo)
 	}
@@ -41,11 +47,7 @@ func (m Manifest) Evidence() ([]Object, error) {
 // operator use. OpenRoot contains path resolution; symlink leaves and changed
 // inodes are refused. No SQL, cloud, bytes-store or application claim is made.
 func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, error) {
-	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return 0, errors.New("private evidence directory required")
-	}
-	root, err := os.OpenRoot(directory)
+	root, err := openEvidenceRoot(directory)
 	if err != nil {
 		return 0, err
 	}
@@ -62,11 +64,27 @@ func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, err
 		if value == m.Objects.Inventory {
 			verify = func(input io.Reader) error { return m.VerifyMediaInventory(ctx, input) }
 		}
+		for _, section := range m.Objects.Sections {
+			if value == section.File {
+				verify = func(input io.Reader) error {
+					return m.walkInventory(ctx, input, []Shard{section.Shard}, section.Total, nil)
+				}
+				break
+			}
+		}
 		if err = verifyObject(ctx, root, value, verify); err != nil {
 			return 0, err
 		}
 	}
 	return len(values), nil
+}
+
+func openEvidenceRoot(directory string) (*os.Root, error) {
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("private evidence directory required")
+	}
+	return os.OpenRoot(directory)
 }
 
 func verifyObject(ctx context.Context, root *os.Root, object Object, verify func(io.Reader) error) error {

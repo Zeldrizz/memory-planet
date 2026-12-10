@@ -68,7 +68,7 @@ func ResumeRestoredImport(
  AND u.reservation_settled AND u.expected_bytes=$6 AND u.expected_sha256=$7
  AND b.owner_id=$4 AND b.archive_workflow_id=$3 AND b.purpose='IMPORT' AND b.recovery_epoch=$5
  AND b.state='AVAILABLE' AND b.health='HEALTHY' AND b.actual_bytes=$6 AND b.expected_bytes=$6 AND b.sha256=$7
- AND b.object_key=r.target_key AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND r.write_claimed_at IS NOT NULL)
+ AND b.object_key=r.target_key AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND (r.write_claimed_at IS NOT NULL OR r.replica_pinned))
  AND NOT EXISTS(SELECT 1 FROM app.import_item_budgets b WHERE b.workflow_id=$3 AND NOT EXISTS
  (SELECT 1 FROM app.restore_import_budgets r WHERE r.restore_id=$1 AND r.workflow_id=b.workflow_id AND r.item_key=b.item_key AND r.activated))`, i.Stamp.RestoreID, i.UploadID, i.Workflow.ID, i.Workflow.OwnerID, i.Stamp.Epoch, i.Bytes, i.SHA256).
 		Scan(&valid)
