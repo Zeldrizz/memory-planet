@@ -23,19 +23,9 @@ var ErrChanged = errors.New("replication source or lease changed")
 var ErrIntegrity = errors.New("replication content differs")
 var hashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-type Target struct {
-	ID           string `json:"id"`
-	Epoch        string `json:"epoch"`
-	SourceBucket string `json:"source_bucket"`
-	Bucket       string `json:"bucket"`
-}
+type Target = wire.ReplicationTarget
 
 func UUID(s string) bool { v, e := uuid.Parse(s); return e == nil && v != uuid.Nil && v.String() == s }
-func (t Target) Valid() bool {
-	bucket := regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-	return UUID(t.ID) && UUID(t.Epoch) && bucket.MatchString(t.SourceBucket) && bucket.MatchString(t.Bucket) && t.SourceBucket != t.Bucket && !strings.Contains(t.Bucket, "..") && !strings.Contains(t.SourceBucket, "..")
-}
-func (t Target) Key(blob string) string { return "restore/" + t.ID + "/blobs/" + blob }
 
 type Candidate struct {
 	BlobID, OwnerID, Key, SHA256, MIME, LeaseToken string

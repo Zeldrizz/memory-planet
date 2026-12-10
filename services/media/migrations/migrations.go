@@ -13,15 +13,23 @@ import (
 var files embed.FS
 
 func Apply(ctx context.Context, dsn string) error {
+	steps, err := mediaMigrations()
+	if err != nil {
+		return err
+	}
+	return migration.Apply(ctx, dsn, "media", steps, runtimePolicy)
+}
+
+func mediaMigrations() ([]migration.Migration, error) {
 	steps := []migration.Migration{{Name: "000000_transport.sql", SQL: events.Schema}}
 	entries, err := files.ReadDir(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, entry := range entries {
 		source, err := files.ReadFile(entry.Name())
 		if err != nil {
-			return err
+			return nil, err
 		}
 		steps = append(steps, migration.Migration{Name: entry.Name(), SQL: string(source)})
 	}
@@ -32,5 +40,5 @@ func Apply(ctx context.Context, dsn string) error {
 		migration.Migration{Name: "900006_shard_control.sql", SQL: shards.ControlSchema},
 		migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema},
 	)
-	return migration.Apply(ctx, dsn, "media", steps, runtimePolicy)
+	return steps, nil
 }

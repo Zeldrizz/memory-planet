@@ -19,11 +19,13 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/media/internal/postgres"
+	"memoryplanet/media/internal/replication"
 	"memoryplanet/media/internal/s3store"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/recovery"
@@ -39,6 +41,16 @@ func checkPinnedReplicaRestore(t *testing.T, fixture testkit.SQLShardFixture, cf
 		t.Fatal(err)
 	}
 	set := signedReplicaFixture(t, evidence, manifest, parts)
+	binding := set.MediaBinding()
+	next := wire.ReplicationTarget{ID: uuid.NewString(), Epoch: binding.TargetEpoch,
+		SourceBucket: cfg.S3Bucket, Bucket: cfg.S3Bucket + "-next"}
+	if _, err := s3Client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &next.Bucket}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s3Client.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: &next.Bucket,
+		VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled}}); err != nil {
+		t.Fatal(err)
+	}
 	for i, node := range fixture.Nodes {
 		op, err := pgx.Connect(ctx, node.MigrationDSN)
 		if err != nil {
@@ -123,19 +135,59 @@ WHERE id=(SELECT id FROM app.blob_objects ORDER BY id LIMIT 1) RETURNING id::tex
 		if err != nil || phase != "RESTORING" {
 			t.Fatal("adoption opened runtime barrier", err)
 		}
+		plan := wire.ActivationPlan{Storage: target, Layout: &wire.ActivationLayout{
+			SourceEpoch: binding.SourceEpoch, ManifestSHA256: binding.Digest, Successor: next,
+		}}
+		if err = inTx(func(tx pgx.Tx) error {
+			var err error
+			plan.Stamp, err = recovery.CurrentStamp(ctx, tx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rebind := func() error {
+			return inTx(func(tx pgx.Tx) error { return postgres.RebindRestoreReplication(ctx, tx, plan) })
+		}
+		if err = rebind(); err == nil {
+			t.Fatal("replication rotated before transfer reconciliation")
+		}
+		if err = inTx(func(tx pgx.Tx) error { return postgres.ReconcileRestoreTransfers(ctx, tx, target) }); err != nil {
+			t.Fatal("reconcile transfer state", err)
+		}
+		if err = rebind(); err != nil {
+			t.Fatal("rebind closed replica", err)
+		}
+		if err = rebind(); err != nil {
+			t.Fatal("retry replaced replica binding", err)
+		}
+		plan.Layout.Successor.ID = uuid.NewString()
+		if err = rebind(); err == nil {
+			t.Fatal("another successor replaced an existing binding")
+		}
+		if err = adopt(); err != nil {
+			t.Fatal("adoption lost its receipt after rebind", err)
+		}
+		var preserved bool
+		if err = op.QueryRow(ctx, `SELECT t.replica_id=$1 AND t.recovery_epoch=$2 AND t.phase='READY'
+    AND p.after_id IS NULL AND NOT p.complete
+    AND EXISTS(SELECT 1 FROM app.object_replication_jobs WHERE replica_id=$3 AND state='COPIED')
+FROM app.object_replication_target t JOIN app.object_replication_progress p USING(replica_id)
+WHERE t.singleton`, next.ID, binding.TargetEpoch, target.ReplicaID).Scan(&preserved); err != nil || !preserved {
+			t.Fatal("rebind discarded receipts or seed state", err)
+		}
 		if i == 1 {
-			var key string
-			if err = op.QueryRow(ctx, "SELECT object_key FROM app.blob_objects WHERE id=$1", small).Scan(&key); err != nil {
+			var key, owner string
+			if err = op.QueryRow(ctx, "SELECT object_key,owner_id::text FROM app.blob_objects WHERE id=$1", small).Scan(&key, &owner); err != nil {
 				t.Fatal(err)
 			}
-			verifyPinnedRead(t, cfg, s3Client, target, small, key)
+			verifyPinnedRead(t, cfg, s3Client, target, next, small, owner, key)
 		}
 	}
 }
 
 // Look up the active reference from SQL and exercise the real S3 client when
 // the exact same physical key has a newer version and then loses the old one.
-func verifyPinnedRead(t *testing.T, cfg s3store.Config, client *s3.Client, target wire.StorageTarget, id, locator string) {
+func verifyPinnedRead(t *testing.T, cfg s3store.Config, client *s3.Client, target wire.StorageTarget, next wire.ReplicationTarget, id, owner, locator string) {
 	t.Helper()
 	ctx := t.Context()
 	key, _, pinned, valid := wire.SplitReplicaKey(locator)
@@ -159,6 +211,17 @@ func verifyPinnedRead(t *testing.T, cfg s3store.Config, client *s3.Client, targe
 	got, readErr := io.ReadAll(body)
 	if err = body.Close(); err != nil || readErr != nil || string(got) != expected[:3] {
 		t.Fatal("range read did not return the pinned version", string(got), readErr, err)
+	}
+	nextStorage := cfg
+	nextStorage.S3Bucket = next.Bucket
+	copier := s3store.NewReplicationCopier(cfg, nextStorage)
+	defer copier.Close()
+	sum := sha256.Sum256([]byte(expected))
+	receipt, err := copier.Copy(ctx, replication.Candidate{BlobID: id, OwnerID: owner, Key: locator,
+		SHA256: hex.EncodeToString(sum[:]), MIME: "application/octet-stream", LeaseToken: uuid.NewString(),
+		Bytes: int64(len(expected)), Target: next})
+	if err != nil || receipt.VersionID == "" || receipt.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatal("copy after promotion did not preserve the pinned source version", err)
 	}
 	if err = store.Delete(ctx, locator); err != nil {
 		t.Fatal(err)

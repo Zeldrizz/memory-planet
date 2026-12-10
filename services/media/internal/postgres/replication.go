@@ -96,13 +96,13 @@ func (r *RoutedReplication) Claim(ctx context.Context, t replication.Target) (*r
 			return nil, err
 		}
 		if !valid {
-			_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='SKIPPED',lease_token=NULL,lease_until=NULL WHERE blob_id=$1`, id)
+			_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='SKIPPED',lease_token=NULL,lease_until=NULL WHERE blob_id=$1 AND replica_id=$2`, id, t.ID)
 			return nil, err
 		}
 		c := &replication.Candidate{BlobID: id, OwnerID: owner, Target: t, LeaseToken: uuid.NewString()}
 		err = tx.QueryRow(ctx, `UPDATE app.object_replication_jobs SET state='RUNNING',lease_token=$2,
      lease_until=clock_timestamp()+interval '2 minutes',due_at=clock_timestamp()+interval '2 minutes',attempts=attempts+1
-     WHERE blob_id=$1 RETURNING object_key,bytes,sha256,mime`, id, c.LeaseToken).Scan(&c.Key, &c.Bytes, &c.SHA256, &c.MIME)
+     WHERE blob_id=$1 AND replica_id=$3 RETURNING object_key,bytes,sha256,mime`, id, c.LeaseToken, t.ID).Scan(&c.Key, &c.Bytes, &c.SHA256, &c.MIME)
 		if err != nil {
 			return nil, err
 		}
@@ -159,10 +159,10 @@ func (r *RoutedReplication) Finish(ctx context.Context, c replication.Candidate,
 			return err
 		}
 		if !valid {
-			_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='SKIPPED',lease_token=NULL,lease_until=NULL WHERE blob_id=$1`, c.BlobID)
+			_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='SKIPPED',lease_token=NULL,lease_until=NULL WHERE blob_id=$1 AND replica_id=$2`, c.BlobID, c.Target.ID)
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='COPIED',version_id=$2,copied_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE blob_id=$1`, c.BlobID, receipt.VersionID)
+		_, err = tx.Exec(ctx, `UPDATE app.object_replication_jobs SET state='COPIED',version_id=$2,copied_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE blob_id=$1 AND replica_id=$3`, c.BlobID, receipt.VersionID, c.Target.ID)
 		return err
 	})
 }
@@ -247,7 +247,7 @@ func (r *RoutedReplication) Backfill(ctx context.Context, t replication.Target) 
                  SELECT b.id,b.owner_id,$1,b.recovery_epoch,b.object_key,b.actual_bytes,b.sha256,coalesce(nullif(b.mime,''),'application/octet-stream')
                  FROM app.blob_objects b JOIN runtime.current_buckets('media',$4,$3,$5,$6) active ON active.bucket=runtime.owner_bucket(b.owner_id)
                  WHERE b.id=ANY($2::uuid[]) AND b.state='AVAILABLE' AND b.actual_bytes>0 AND b.sha256~'^[a-f0-9]{64}$' AND b.recovery_epoch=$3
-                 ON CONFLICT(blob_id) DO NOTHING`, t.ID, ids, t.Epoch, endpoint.ID, batch, generations)
+                 ON CONFLICT(replica_id,blob_id) DO NOTHING`, t.ID, ids, t.Epoch, endpoint.ID, batch, generations)
 				if err != nil {
 					return err
 				}
