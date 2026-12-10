@@ -18,27 +18,29 @@ variables {
   network_cidr      = "10.60.0.0/20"
   node_groups       = { data = { nodes_per_zone = 1, cpus = 8, memory_mb = 32768, boot_disk_gb = 100, workload = "data" } }
   bucket_prefix     = "memoryplanet-offline"
+  object_replica_id = "b06c457b-8f16-43f1-a97f-bcf7854c160c"
   journal_ledger_id = "f144beaa-f9a2-467d-8daf-9f951423b43a"
   s3_user_ids = {
-    manager         = "00000000000000000000000000000001"
-    media           = "00000000000000000000000000000002"
-    cors            = "00000000000000000000000000000003"
-    postgres_backup = "00000000000000000000000000000004"
-    witness_runtime = "00000000000000000000000000000005"
-    witness_control = "00000000000000000000000000000006"
-    annual_writer   = "00000000000000000000000000000007"
-    recovery        = "00000000000000000000000000000008"
+    manager            = "00000000000000000000000000000001"
+    media              = "00000000000000000000000000000002"
+    cors               = "00000000000000000000000000000003"
+    postgres_backup    = "00000000000000000000000000000004"
+    witness_runtime    = "00000000000000000000000000000005"
+    witness_control    = "00000000000000000000000000000006"
+    annual_writer      = "00000000000000000000000000000007"
+    replication_writer = "00000000000000000000000000000009"
+    recovery           = "00000000000000000000000000000008"
   }
 }
 run "purpose_scoped_storage_policies" {
   command = plan
   plan_options {
-    target = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual]
+    target = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual, aws_s3_bucket_policy.replica]
   }
   assert {
     condition = alltrue([for policy in [
       jsondecode(aws_s3_bucket_policy.media.policy), jsondecode(aws_s3_bucket_policy.backup.policy),
-      jsondecode(aws_s3_bucket_policy.witness.policy), jsondecode(aws_s3_bucket_policy.annual.policy)
+      jsondecode(aws_s3_bucket_policy.witness.policy), jsondecode(aws_s3_bucket_policy.annual.policy), jsondecode(aws_s3_bucket_policy.replica.policy)
       ] : (
       policy.Version == "2012-10-17" &&
       length([for rule in policy.Statement : rule if rule.Sid == "DenyUnencryptedTransport" && rule.Effect == "Deny" && rule.Principal == "*" && rule.Condition.Bool["aws:SecureTransport"] == "false"]) == 1 &&
@@ -64,21 +66,30 @@ run "purpose_scoped_storage_policies" {
   }
   assert {
     condition = (
+      length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "AllowWarmReplicaObjects" && rule.Principal.AWS == [var.s3_user_ids.replication_writer] && rule.Resource == ["arn:aws:s3:::memoryplanet-offline-dev-media-replica/restore/${var.object_replica_id}/blobs/*"]]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "AllowWarmReplicaInventory" && contains(rule.Action, "s3:ListBucket")]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "DenyWarmReplicaErase" && rule.Effect == "Deny" && toset(rule.Action) == toset(["s3:DeleteObject", "s3:DeleteObjectVersion"])]) == 1
+    )
+    error_message = "Warm copies require scoped writes, explicit inventory and deletion denial."
+  }
+  assert {
+    condition = (
       aws_s3_bucket_versioning.media.versioning_configuration[0].status == "Enabled" &&
       aws_s3_bucket_versioning.backup.versioning_configuration[0].status == "Enabled" &&
       aws_s3_bucket_versioning.witness.versioning_configuration[0].status == "Enabled" &&
       aws_s3_bucket_versioning.annual.versioning_configuration[0].status == "Enabled" &&
       !aws_s3_bucket.witness.force_destroy && !aws_s3_bucket.annual.force_destroy &&
-      length(toset(values(local.storage_buckets))) == 4
+      aws_s3_bucket_versioning.replica.versioning_configuration[0].status == "Enabled" &&
+      length(toset(values(local.storage_buckets))) == 5
     )
-    error_message = "Four distinct versioned buckets must retain their data on ordinary resource removal."
+    error_message = "Five distinct versioned buckets must retain their data on ordinary resource removal."
   }
 }
 run "missing_identities_block_bucket_policies" {
   command = plan
-  plan_options { target = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual] }
+  plan_options { target = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual, aws_s3_bucket_policy.replica] }
   variables { s3_user_ids = null }
-  expect_failures = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual]
+  expect_failures = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.backup, aws_s3_bucket_policy.witness, aws_s3_bucket_policy.annual, aws_s3_bucket_policy.replica]
 }
 run "missing_ledger_blocks_witness_policy" {
   command = plan

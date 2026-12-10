@@ -61,6 +61,11 @@ def example(certificate: Path, key: Path) -> dict:
             "backup": store("ru-1", "example-backup", "backup"),
             "witness": store("ru-1", "example-witness", "witness"),
             "witnessControl": store("ru-1", "example-witness", "witness-control"),
+            "replica": store("ru-1", "example-media-replica", "replica"),
+        },
+        "replication": {
+            "id": "b06c457b-8f16-43f1-a97f-bcf7854c160c",
+            "copyTimeout": "1h",
         },
         "journal": {
             "ledgerID": "f144beaa-f9a2-467d-8daf-9f951423b43a",
@@ -309,8 +314,11 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn(control_keys["secret_key"].encode(), value)
 
     def test_runtime_storage_must_match_public_cloud_outputs(self):
-        cloud = {"journal_ledger_id": self.data["journal"]["ledgerID"]}
-        for name in ("media", "backup", "witness"):
+        cloud = {
+            "journal_ledger_id": self.data["journal"]["ledgerID"],
+            "object_replica_id": self.data["replication"]["id"],
+        }
+        for name in ("media", "backup", "witness", "replica"):
             cloud[name] = {
                 key: self.data["storage"][name][key]
                 for key in ("endpoint", "region", "bucket")

@@ -47,16 +47,19 @@ spec:
       {{- if eq $owner "identity" }}
         {{- $command = ternary "bootstrap-genesis" "migrate-shards" $.Values.initializePlacement }}
       {{- end }}
-      {{- if and (eq $owner "media") $.Values.initializePlacement }}
+      {{- if eq $owner "media" }}
       initContainers:
         - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "schema-and-placement" "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+        {{- if $.Values.initializePlacement }}
         - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "archive-capacity" "image" $settings.image "args" (list "initialize-archive-capacity" ($.Values.archiveCapacityBytes | int64 | toString))) | nindent 10 | trim }}
         - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-policy" "image" $settings.image "args" (list "initialize-quota-policy")) | nindent 10 | trim }}
         - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-coordinator" "image" $settings.image "args" (list "initialize-quota-coordinator")) | nindent 10 | trim }}
-      {{- $command = "initialize-runtime" }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "runtime-ready" "image" $settings.image "args" (list "initialize-runtime")) | nindent 10 | trim }}
+        {{- end }}
+      {{- $command = "initialize-replication" }}
       {{- end }}
       containers:
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "prepare" "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" (ternary "replication-target" "prepare" (eq $command "initialize-replication")) "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
       volumes:
         - name: migration
           secret:
@@ -68,6 +71,12 @@ spec:
             defaultMode: 0440
             items:
               - {key: ca.crt, path: ca.crt}
+        {{- if eq $owner "media" }}
+        - name: replication-target
+          secret:
+            secretName: media-replication-target
+            defaultMode: 0440
+        {{- end }}
         - name: work
           emptyDir:
             sizeLimit: 128Mi

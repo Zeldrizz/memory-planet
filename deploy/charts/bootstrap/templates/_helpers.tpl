@@ -11,6 +11,10 @@ env:
     value: /run/migration/catalog.json
   - name: MP_MIGRATION_SHARD_CATALOG_FILE
     value: /run/migration/catalog.json
+  {{- if eq .name "replication-target" }}
+  - name: MP_REPLICATION_TARGET_FILE
+    value: /run/replication/target.json
+  {{- end }}
   - name: GOMAXPROCS
     value: "1"
 resources:
@@ -27,6 +31,11 @@ volumeMounts:
   - name: database-ca
     mountPath: /run/database-ca
     readOnly: true
+  {{- if eq .name "replication-target" }}
+  - name: replication-target
+    mountPath: /run/replication
+    readOnly: true
+  {{- end }}
   - name: work
     mountPath: /tmp
 {{- end -}}

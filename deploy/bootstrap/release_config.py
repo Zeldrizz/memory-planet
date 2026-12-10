@@ -102,7 +102,9 @@ def validate_smtp(value: object) -> None:
 
 def validate_stores(value: object) -> None:
     stores = obj(
-        value, {"media", "cors", "backup", "witness", "witnessControl"}, "storage"
+        value,
+        {"media", "cors", "backup", "witness", "witnessControl", "replica"},
+        "storage",
     )
     for name, item in stores.items():
         storage(item, "storage." + name)
@@ -120,6 +122,10 @@ def validate_stores(value: object) -> None:
         raise ValueError(
             "witness control credentials must address the same independent witness bucket"
         )
+    if stores["replica"]["region"] != "ru-1" or stores["replica"]["bucket"] in {
+        stores[name]["bucket"] for name in ("media", "backup", "witness")
+    }:
+        raise ValueError("replication requires its own independent ru-1 bucket")
     if len({item["accessKey"] for item in stores.values()}) != len(stores):
         raise ValueError(
             "runtime, CORS, backup, witness and witness control need distinct credentials"
@@ -205,8 +211,22 @@ def load(path: Path) -> Inputs:
         "smtp",
         "storage",
         "journal",
+        "replication",
     }
     value = obj(value, fields, "release")
+    replica = obj(value["replication"], {"id", "copyTimeout"}, "replication")
+    try:
+        replica_id = uuid.UUID(replica["id"])
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ValueError("canonical replication UUID required") from error
+    if (
+        replica_id.int == 0
+        or str(replica_id) != replica["id"]
+        or replica["copyTimeout"] != "1h"
+    ):
+        raise ValueError(
+            "replication requires a fixed UUID and one-hour attempt deadline"
+        )
     if (
         type(value["format"]) is not int
         or value["format"] != 1
@@ -269,12 +289,22 @@ def validate_cloud_storage(inputs: Inputs, path: Path) -> None:
         raise ValueError("invalid public cloud storage JSON") from error
     cloud = obj(
         cloud,
-        {"journal_ledger_id", "media", "backup", "witness", "annual"},
+        {
+            "journal_ledger_id",
+            "object_replica_id",
+            "media",
+            "backup",
+            "witness",
+            "annual",
+            "replica",
+        },
         "cloud storage outputs",
     )
     if cloud["journal_ledger_id"] != inputs.data["journal"]["ledgerID"]:
         raise ValueError("cloud policy ledger differs from the runtime witness ledger")
-    for name in ("media", "backup", "witness", "annual"):
+    if cloud["object_replica_id"] != inputs.data["replication"]["id"]:
+        raise ValueError("cloud copy prefix differs from the runtime replication ID")
+    for name in ("media", "backup", "witness", "annual", "replica"):
         store = obj(
             cloud[name], {"endpoint", "region", "bucket"}, "public cloud storage"
         )

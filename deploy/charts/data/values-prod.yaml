@@ -36,7 +36,7 @@ postgresql:
           memory: 32Gi
     media:
       shards: 16
-      storage: 512Gi
+      storage: 2Ti
       spatial: false
       backupHour: 8
       sharedBuffers: 2GB

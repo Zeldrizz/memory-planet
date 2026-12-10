@@ -96,10 +96,41 @@ def primary_secrets(inputs: Inputs, metadata: dict, base: list[dict]) -> list[di
             ROOT / "deploy/charts/data" / f"values-{metadata['environment']}.yaml"
         ).read_text()
     )
-    result = list(base)
+    result = copy.deepcopy(base)
     result.extend(catalogues.secrets(base, profiles["postgresql"]["owners"], metadata))
     result.extend(application_environments(inputs, metadata))
     data = inputs.data
+    target = {
+        "id": data["replication"]["id"],
+        "epoch": metadata["recovery_epoch"],
+        "source_bucket": data["storage"]["media"]["bucket"],
+        "bucket": data["storage"]["replica"]["bucket"],
+    }
+    store = data["storage"]["replica"]
+    replica = {
+        "target": target,
+        "copy_timeout": data["replication"]["copyTimeout"],
+        "store": {
+            "endpoint": store["endpoint"],
+            "region": store["region"],
+            "bucket": store["bucket"],
+            "access_key": store["accessKey"],
+            "secret_key": store["secretKey"],
+        },
+    }
+    for secret in result:
+        if secret["metadata"]["name"] == "media-keys":
+            secret["data"]["replication.json"] = base64.b64encode(
+                encoded(replica).encode()
+            ).decode()
+    result.append(
+        object_secret(
+            "media-replication-target",
+            APP_NAMESPACE,
+            {"target.json": encoded(target)},
+            metadata,
+        )
+    )
     store = data["storage"]["backup"]
     result.append(
         object_secret(

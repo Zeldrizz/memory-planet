@@ -54,6 +54,13 @@
       "endpoint": "https://s3.ru-1.storage.selcloud.ru",
       "accessKey": "",
       "secretKey": ""
+    },
+    "replica": {
+      "region": "ru-1",
+      "bucket": "example-media-replica",
+      "endpoint": "https://s3.ru-1.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
     }
   },
   "journal": {
@@ -65,5 +72,9 @@
       "ru-6": "https://journal-ru6.example.org",
       "ru-1": "https://journal-ru1.example.org"
     }
+  },
+  "replication": {
+    "id": "",
+    "copyTimeout": "1h"
   }
 }

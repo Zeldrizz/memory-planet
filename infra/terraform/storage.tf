@@ -111,3 +111,27 @@ resource "aws_s3_bucket_policy" "annual" {
     }
   }
 }
+
+resource "aws_s3_bucket" "replica" {
+  provider      = aws.backup
+  bucket        = "${var.bucket_prefix}-${var.environment}-media-replica"
+  force_destroy = false
+  lifecycle { prevent_destroy = true }
+}
+resource "aws_s3_bucket_versioning" "replica" {
+  provider = aws.backup
+  bucket   = aws_s3_bucket.replica.id
+  versioning_configuration { status = "Enabled" }
+}
+resource "aws_s3_bucket_policy" "replica" {
+  provider   = aws.backup
+  bucket     = aws_s3_bucket.replica.id
+  policy     = jsonencode(local.storage_policies.replica)
+  depends_on = [aws_s3_bucket_versioning.replica]
+  lifecycle {
+    precondition {
+      condition     = var.s3_user_ids != null && var.object_replica_id != ""
+      error_message = "Перед политикой копий задайте ID служебных пользователей и UUID резервного набора."
+    }
+  }
+}

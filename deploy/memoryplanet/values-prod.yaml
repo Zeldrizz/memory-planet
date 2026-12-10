@@ -455,7 +455,7 @@ media-control:
     pullPolicy: IfNotPresent
   args:
   - control-worker
-  replicaCount: 6
+  replicaCount: 24
   service:
     enabled: false
     port: 8443
@@ -469,19 +469,20 @@ media-control:
     MP_TLS_CA_FILE: /run/tls/ca.crt
     MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
     MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+    MP_REPLICATION_CONFIG_FILE: /run/keys/replication.json
   resources:
     requests:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 1000m
+      memory: 768Mi
       ephemeral-storage: 256Mi
     limits:
-      cpu: 1000m
-      memory: 1024Mi
+      cpu: '2'
+      memory: 1536Mi
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: true
-    minReplicas: 6
-    maxReplicas: 9
+    minReplicas: 24
+    maxReplicas: 30
     cpuTarget: 70
   pdb:
     enabled: true
@@ -490,6 +491,7 @@ media-control:
     enabled: true
   keyFiles:
   - keys.json
+  - replication.json
   existingShardSecret: media-shards
 media-transfer:
   name: media-transfer

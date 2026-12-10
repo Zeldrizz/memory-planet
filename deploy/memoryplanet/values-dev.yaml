@@ -469,14 +469,15 @@ media-control:
     MP_TLS_CA_FILE: /run/tls/ca.crt
     MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
     MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+    MP_REPLICATION_CONFIG_FILE: /run/keys/replication.json
   resources:
     requests:
-      cpu: 250m
-      memory: 256Mi
+      cpu: 500m
+      memory: 384Mi
       ephemeral-storage: 256Mi
     limits:
       cpu: '1'
-      memory: 512Mi
+      memory: 768Mi
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: false
@@ -490,6 +491,7 @@ media-control:
     enabled: false
   keyFiles:
   - keys.json
+  - replication.json
   existingShardSecret: media-shards
 media-transfer:
   name: media-transfer

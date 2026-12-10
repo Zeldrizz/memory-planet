@@ -1,19 +1,21 @@
 locals {
   storage_users = var.s3_user_ids != null ? var.s3_user_ids : {
-    manager         = ""
-    media           = ""
-    cors            = ""
-    postgres_backup = ""
-    witness_runtime = ""
-    witness_control = ""
-    annual_writer   = ""
-    recovery        = ""
+    manager            = ""
+    media              = ""
+    cors               = ""
+    postgres_backup    = ""
+    witness_runtime    = ""
+    witness_control    = ""
+    annual_writer      = ""
+    recovery           = ""
+    replication_writer = ""
   }
   storage_buckets = {
     media   = aws_s3_bucket.media.bucket
     backup  = aws_s3_bucket.backup.bucket
     witness = aws_s3_bucket.witness.bucket
     annual  = aws_s3_bucket.annual.bucket
+    replica = aws_s3_bucket.replica.bucket
   }
   storage_arns   = { for name, bucket in local.storage_buckets : name => "arn:aws:s3:::${bucket}" }
   witness_prefix = "${local.storage_arns.witness}/privacy-witness/${var.journal_ledger_id}"
@@ -78,6 +80,46 @@ locals {
           Principal = { AWS = [local.storage_users.recovery] },
           Action    = ["s3:ListBucket", "s3:ListBucketVersions"]
           Resource  = [local.storage_arns.media]
+        }
+      ])
+    }
+    replica = {
+      Version = "2012-10-17"
+      Statement = concat(local.common_storage_rules.replica, [
+        {
+          Sid       = "AllowWarmReplicaObjects"
+          Effect    = "Allow"
+          Principal = { AWS = [local.storage_users.replication_writer] }
+          Action    = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+          Resource  = ["${local.storage_arns.replica}/restore/${var.object_replica_id}/blobs/*"]
+        },
+        {
+          Sid       = "AllowWarmReplicaInventory"
+          Effect    = "Allow"
+          Principal = { AWS = [local.storage_users.replication_writer] }
+          Action    = ["s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:GetBucketLocation"]
+          Resource  = [local.storage_arns.replica]
+        },
+        {
+          Sid       = "DenyWarmReplicaErase"
+          Effect    = "Deny"
+          Principal = { AWS = [local.storage_users.replication_writer] }
+          Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+          Resource  = ["${local.storage_arns.replica}/*"]
+        },
+        {
+          Sid       = "AllowWarmReplicaRecovery"
+          Effect    = "Allow"
+          Principal = { AWS = [local.storage_users.recovery] }
+          Action    = ["s3:GetObject", "s3:GetObjectVersion"]
+          Resource  = ["${local.storage_arns.replica}/*"]
+        },
+        {
+          Sid       = "AllowWarmReplicaRecoveryInventory"
+          Effect    = "Allow"
+          Principal = { AWS = [local.storage_users.recovery] }
+          Action    = ["s3:ListBucket", "s3:ListBucketVersions"]
+          Resource  = [local.storage_arns.replica]
         }
       ])
     }
@@ -226,9 +268,11 @@ output "storage_release_inputs" {
   description = "Адреса и бакеты без ключей. UUID журнала должен совпадать с journal.ledgerID первоначального выпуска."
   value = {
     journal_ledger_id = var.journal_ledger_id
+    object_replica_id = var.object_replica_id
     media             = { endpoint = "https://s3.ru-6.storage.selcloud.ru", region = "ru-6", bucket = aws_s3_bucket.media.bucket }
     backup            = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.backup.bucket }
     witness           = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.witness.bucket }
     annual            = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.annual.bucket }
+    replica           = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.replica.bucket }
   }
 }

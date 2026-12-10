@@ -477,7 +477,11 @@ def bootstrap_charts(environment: str, work: Path):
                 containers = [*pod.get("initContainers", []), *pod["containers"]]
                 commands = [c["args"][0] for c in containers]
                 if upgrade:
-                    expected_commands = ["migrate-shards"]
+                    expected_commands = (
+                        ["migrate-shards", "initialize-replication"]
+                        if owner == "media"
+                        else ["migrate-shards"]
+                    )
                 elif owner == "identity":
                     expected_commands = ["bootstrap-genesis"]
                 elif owner == "media":
@@ -487,6 +491,7 @@ def bootstrap_charts(environment: str, work: Path):
                         "initialize-quota-policy",
                         "initialize-quota-coordinator",
                         "initialize-runtime",
+                        "initialize-replication",
                     ]
                 else:
                     expected_commands = ["initialize-shards"]
