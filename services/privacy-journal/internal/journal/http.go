@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/google/uuid"
 	wire "memoryplanet/contracts/privacy"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/servicehttp"
@@ -69,7 +70,19 @@ func handler(logger *slog.Logger, backend Backend, replica bool) http.Handler {
 			journalProblem(w, r, http.StatusBadRequest)
 			return
 		}
-		manifest, err := backend.Page(r.Context(), cursor, limit)
+		request := r.Header.Get(wire.ManifestRequestHeader)
+		if request == "" {
+			request = uuid.NewString()
+		} else {
+			id, err := uuid.Parse(request)
+			if err != nil || id == uuid.Nil || id.String() != request {
+				journalProblem(w, r, http.StatusBadRequest)
+				return
+			}
+		}
+		w.Header().Set(wire.ManifestRequestHeader, request)
+		ctx := context.WithValue(r.Context(), manifestRequestKey{}, request)
+		manifest, err := backend.Page(ctx, cursor, limit)
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, ErrCursor) {

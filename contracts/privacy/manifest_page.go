@@ -10,6 +10,9 @@ import (
 
 const MaxManifestPage = 1024
 
+// ManifestRequestHeader identifies one first-page publication attempt across retries.
+const ManifestRequestHeader = "X-Journal-Manifest-Request"
+
 // ManifestReceipt uses the hash of the exact encrypted envelope. Digest is
 // explicit on the wire; Reference preserves the immutable producer receipt.
 type ManifestReceipt struct {

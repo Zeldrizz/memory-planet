@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,5 +193,47 @@ func TestPendingManifestWaitRespectsCallerCancellation(t *testing.T) {
 	entries, err := filepath.Glob(filepath.Join(directory, "memoryplanet-manifest-*"))
 	if err != nil || len(entries) != 0 {
 		t.Fatal("canceled capture leaked", entries, err)
+	}
+}
+
+func TestManifestRetriesKeepOneAttemptAndNewWalkUsesAnother(t *testing.T) {
+	pages, _ := capturePages(1)
+	var mu sync.Mutex
+	seen := map[string]int{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempt := r.Header.Get(wire.ManifestRequestHeader)
+		id, err := uuid.Parse(attempt)
+		if err != nil || id == uuid.Nil || id.String() != attempt {
+			t.Error("missing canonical manifest attempt")
+			w.WriteHeader(400)
+			return
+		}
+		mu.Lock()
+		seen[attempt]++
+		count := seen[attempt]
+		mu.Unlock()
+		if count == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(503)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(pages[0])
+	}))
+	defer server.Close()
+	client := Client{Endpoint: server.URL, HTTP: server.Client()}
+	for range 2 {
+		if _, err := client.WalkManifest(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 {
+		t.Fatal("independent walks reused an abandoned attempt", len(seen))
+	}
+	for _, requests := range seen {
+		if requests != 2 {
+			t.Fatal("first-page retry changed its request ID", requests)
+		}
 	}
 }

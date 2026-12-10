@@ -207,3 +207,22 @@ func TestPublisherOutlivesReaderButIsJoinedOnStoreClose(t *testing.T) {
 		reopened.Close()
 	}
 }
+
+func TestManifestRequestHeaderRejectsNonCanonicalIdentity(t *testing.T) {
+	ca := testkit.CA(t)
+	coordinator := replicated(t, ca, disk(t, ca, "ru-6", ""), disk(t, ca, "ru-1", ""))
+	client, httpClient := operatorFront(t, ca, coordinator)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, client.Endpoint+"/internal/v1/manifest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set(wire.ManifestRequestHeader, "not-a-uuid")
+	response, err := httpClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatal("invalid manifest attempt accepted", response.StatusCode)
+	}
+}

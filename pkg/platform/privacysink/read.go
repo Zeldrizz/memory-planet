@@ -34,6 +34,9 @@ func (c Client) read(ctx context.Context, path string, limit int64) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	if request, ok := ctx.Value(manifestRequestKey{}).(string); ok {
+		req.Header.Set(wire.ManifestRequestHeader, request)
+	}
 	response, err := c.HTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

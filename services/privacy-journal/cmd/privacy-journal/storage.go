@@ -10,6 +10,7 @@ import (
 
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/privacy-journal/internal/journal"
+	"memoryplanet/privacy-journal/internal/witness"
 )
 
 type journalRuntime struct {
@@ -22,16 +23,28 @@ func openJournal(logger *slog.Logger, files identitytls.Files) (journalRuntime, 
 	mode := os.Getenv("MP_JOURNAL_MODE")
 	directory := os.Getenv("MP_JOURNAL_DIR")
 	replicas := os.Getenv("MP_JOURNAL_REPLICAS_FILE")
+	witnessFile := os.Getenv("MP_JOURNAL_WITNESS_FILE")
 	switch mode {
 	case "coordinator":
-		if replicas == "" || directory != "" {
-			return journalRuntime{}, errors.New("coordinator requires only MP_JOURNAL_REPLICAS_FILE")
+		if replicas == "" || witnessFile == "" || directory != "" {
+			return journalRuntime{}, errors.New("coordinator requires MP_JOURNAL_REPLICAS_FILE and MP_JOURNAL_WITNESS_FILE")
 		}
 		backend, err := journal.OpenReplicated(replicas, files)
 		if err != nil {
 			return journalRuntime{}, err
 		}
-		return journalRuntime{handler: journal.Handler(logger, backend), ready: backend.Ready, close: backend.Close}, nil
+		config, err := witness.LoadConfig(witnessFile)
+		if err != nil {
+			_ = backend.Close()
+			return journalRuntime{}, err
+		}
+		ledger, err := witness.New(config)
+		if err != nil {
+			_ = backend.Close()
+			return journalRuntime{}, err
+		}
+		checked := journal.NewAttested(backend, ledger)
+		return journalRuntime{handler: journal.Handler(logger, checked), ready: checked.Ready, close: checked.Close}, nil
 	case "replica", "standalone":
 		if mode == "standalone" {
 			host, _, err := net.SplitHostPort(os.Getenv("MP_LISTEN"))
@@ -40,7 +53,7 @@ func openJournal(logger *slog.Logger, files identitytls.Files) (journalRuntime, 
 				return journalRuntime{}, errors.New("standalone journal is limited to loopback development")
 			}
 		}
-		if directory == "" || replicas != "" {
+		if directory == "" || replicas != "" || witnessFile != "" {
 			return journalRuntime{}, errors.New("local journal requires only MP_JOURNAL_DIR")
 		}
 		store, err := journal.Open(directory)

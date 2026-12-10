@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"memoryplanet/platform/diagnostics"
@@ -16,6 +17,9 @@ import (
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "witness-") {
+		return witnessCommand(ctx, os.Args[1], os.Args[2:], os.Stdout)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "manifest-verify" {
 		if len(os.Args) != 2 {
 			return errors.New("manifest-verify accepts pages on stdin only")
@@ -64,7 +68,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 func main() {
 	output := os.Stdout
-	if len(os.Args) > 1 && (os.Args[1] == "manifest" || os.Args[1] == "manifest-verify") {
+	if len(os.Args) > 1 && (os.Args[1] == "manifest" || os.Args[1] == "manifest-verify" || strings.HasPrefix(os.Args[1], "witness-")) {
 		output = os.Stderr
 	}
 	logger := diagnostics.NewLogger(output, "privacy-journal")

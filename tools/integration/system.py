@@ -43,6 +43,7 @@ from media_codec import copy_tools, native_launcher, stop_owned_group
 from object_store import start_object_store
 from pki import certificates, private_write
 from system_http import SMTPInbox
+from witness_store import start_witness_store
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = (
@@ -691,6 +692,48 @@ def application_configs(
     return configs
 
 
+def configure_journal_witness(stack, state, binary, environment):
+    storage = json.loads(start_witness_store(stack, state / "witness").read_text())
+    credentials = state / "witness-credentials.json"
+    private_write(
+        credentials,
+        json.dumps(
+            {
+                "access_key": storage["access_key"],
+                "secret_key": storage["secret_key"],
+            }
+        ),
+    )
+    configuration = state / "witness.json"
+    private_write(
+        configuration,
+        json.dumps(
+            {
+                "endpoint": storage["endpoint"],
+                "region": storage["region"],
+                "bucket": storage["bucket"],
+                "credentials_file": str(credentials),
+                "path_style": True,
+                "development": True,
+                "ledger_id": str(uuid.uuid4()),
+                "site": "local",
+                "epoch": 1,
+                "partitions": 4,
+            }
+        ),
+    )
+    application_cli(
+        binary,
+        "witness-init",
+        "--config",
+        str(configuration),
+        env=environment,
+        timeout=30,
+    )
+    emit("independent_journal_initialized", partitions=4, local_fixture_only=True)
+    return str(configuration)
+
+
 def import_catalogue(
     state: Path, binary: Path, environment: dict, epoch: str, cities: Path
 ) -> str:
@@ -1123,6 +1166,14 @@ def run(
         configs = application_configs(
             state, artifacts, dependencies, environment, addresses, listeners
         )
+        configs["privacy-journal"]["MP_JOURNAL_WITNESS_FILE"] = (
+            configure_journal_witness(
+                stack,
+                state,
+                artifacts.binaries["privacy-journal"],
+                configs["privacy-journal"],
+            )
+        )
         configs["discovery"]["MP_GEONAMES_SHA256"] = import_catalogue(
             state,
             artifacts.binaries["discovery"],
@@ -1170,7 +1221,9 @@ def run(
                 state, artifacts, addresses, processes, receipts
             )
             if continuation is None:
-                raise RuntimeError("scenario did not exercise a multi-page journal cursor")
+                raise RuntimeError(
+                    "scenario did not exercise a multi-page journal cursor"
+                )
             verify_journal_process_recovery(
                 state, artifacts, configs, addresses, processes, raw
             )
