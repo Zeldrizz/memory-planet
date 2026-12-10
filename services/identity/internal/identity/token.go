@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -35,6 +36,16 @@ func (key TokenLookup) Valid(purpose string) bool {
 		return key.Bucket == -1
 	}
 	return key.Bucket >= 0 && key.Bucket < shards.BucketCount
+}
+
+// LegacyLocatorBucket addresses only legacy opaque tokens using their complete digest.
+func (key TokenLookup) LegacyLocatorBucket() (int, error) {
+	if !key.Legacy || !key.Valid(key.Purpose) {
+		return 0, errors.New("invalid legacy routing token")
+	}
+	input := append([]byte(key.Purpose+"\x00"), key.Hash...)
+	digest := sha256.Sum256(input)
+	return int(digest[0])<<4 | int(digest[1])>>4, nil
 }
 
 type routingTokens struct{ keys security.Keyring }
