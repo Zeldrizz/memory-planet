@@ -126,3 +126,23 @@ run "journeys_cannot_precede_application" {
   }
   expect_failures = [helm_release.journey_prober]
 }
+
+run "private_bootstrap_epoch_reaches_every_participant" {
+  command = plan
+  variables {
+    deploy_workloads = true
+    recovery_epoch   = "ea86c732-3b36-48ad-b3a5-1afbf3b859f0"
+  }
+  assert {
+    condition = (
+      alltrue([for role in keys(local.image_components) :
+        yamldecode(helm_release.application[0].values[1])[role].env.MP_RECOVERY_EPOCH == var.recovery_epoch
+      ]) &&
+      yamldecode(helm_release.data[0].values[1]).nats.recoveryEpoch == var.recovery_epoch &&
+      yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
+      yamldecode(helm_release.geodata_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
+      yamldecode(helm_release.witness_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch
+    )
+    error_message = "All SQL catalogues, migration jobs, broker events and application roles must use the explicitly selected bootstrap epoch."
+  }
+}

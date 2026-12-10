@@ -21,7 +21,7 @@ resource "helm_release" "data" {
       deploymentRevision = "${var.bootstrap_revision}-${local.data_template_revision}"
       imagePullSecrets   = local.image_pull_secrets
       postgresql         = { image = local.images["postgres"] }
-      nats               = { bootstrap = { image = local.images["discovery"] } }
+      nats               = { recoveryEpoch = local.recovery_epoch, bootstrap = { image = local.images["discovery"] } }
     })
   ]
 

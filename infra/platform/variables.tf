@@ -55,6 +55,20 @@ variable "bootstrap_revision" {
   }
 }
 
+variable "recovery_epoch" {
+  description = "Стабильная эпоха SQL и событий из закрытого bootstrap. Пустое значение использует профиль окружения для проверки конфигурации."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.recovery_epoch == "" || (
+      can(regex("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", var.recovery_epoch)) &&
+      var.recovery_epoch != "00000000-0000-0000-0000-000000000000"
+    )
+    error_message = "Укажите канонический ненулевой UUID эпохи bootstrap."
+  }
+}
+
 variable "initialize_placement" {
   description = "Только для первоначального размещения корзин и genesis. После переноса корзин выключается; схемы продолжают обновляться."
   type        = bool

@@ -3,6 +3,7 @@ locals {
   service_chart        = "${path.module}/../../deploy/charts/service"
   application_profiles = yamldecode(file("${local.application_chart}/values-${var.environment}.yaml"))
   data_profiles        = yamldecode(file("${local.data_chart}/values-${var.environment}.yaml"))
+  recovery_epoch       = var.recovery_epoch != "" ? var.recovery_epoch : local.data_profiles.nats.recoveryEpoch
   public_hostname      = var.public_hostname != "" ? var.public_hostname : local.application_profiles.gateway.hostname
   public_origin        = "https://${local.public_hostname}"
   image_components = {
@@ -37,7 +38,7 @@ locals {
   )))
   role_environment = {
     for role, component in local.image_components : role => merge(
-      { MP_RECOVERY_EPOCH = local.data_profiles.nats.recoveryEpoch, MP_PUBLIC_ORIGIN = local.public_origin },
+      { MP_RECOVERY_EPOCH = local.recovery_epoch, MP_PUBLIC_ORIGIN = local.public_origin },
       contains(["discovery", "discovery-projector"], role) ? { MP_GEONAMES_SHA256 = var.geodata_sha256 } : {}
     )
   }

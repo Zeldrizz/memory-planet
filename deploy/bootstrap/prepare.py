@@ -164,6 +164,7 @@ def main() -> int:
         print(
             f"Private bootstrap state is valid for {args.environment}: {len(resources)} Secrets. No cluster was contacted."
         )
+        print(f"Public recovery_epoch: {metadata['recovery_epoch']}")
         return 0
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"Bootstrap failed: {error}")

@@ -13,6 +13,7 @@ locals {
       publicOrigin        = local.public_origin
       geodata             = { url = var.geodata_url, sha256 = var.geodata_sha256 }
       initializePlacement = var.initialize_placement
+      recoveryEpoch       = local.recovery_epoch
       revision            = "${var.bootstrap_revision}-${local.bootstrap_template_revision}"
     })
   ]
