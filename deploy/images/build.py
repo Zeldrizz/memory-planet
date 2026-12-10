@@ -25,6 +25,7 @@ IMAGES = (
     Image("discovery", "services/discovery/Dockerfile"),
     Image("archives", "services/archives/Dockerfile", "api"),
     Image("privacy-journal", "services/privacy-journal/Dockerfile"),
+    Image("journey-prober", "services/journey-prober/Dockerfile"),
     Image("web-bff", "services/web-bff/Dockerfile"),
     Image("media-codec", "services/media/Dockerfile", "codec"),
     Image("archives-worker", "services/archives/Dockerfile", "worker"),

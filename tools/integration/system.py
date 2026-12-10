@@ -331,6 +331,7 @@ class Artifacts:
     web: Path
     journey_client: Path | None = None
     journey_reads: Path | None = None
+    journey_prober: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -415,7 +416,7 @@ def build_artifacts(
         env=environment,
         timeout=180,
     )
-    journey_client = journey_reads = None
+    journey_client = journey_reads = journey_prober = None
     if journeys:
         journey_client = state / "journey-http-check"
         shards.command(
@@ -441,7 +442,20 @@ def build_artifacts(
             env=environment,
             timeout=180,
         )
-    return Artifacts(binaries, parser, prefix, web, journey_client, journey_reads)
+        journey_prober = state / "journey-prober"
+        shards.command(
+            "go",
+            "build",
+            "-race",
+            "-o",
+            str(journey_prober),
+            "./services/journey-prober/cmd/journey-prober",
+            env=environment,
+            timeout=180,
+        )
+    return Artifacts(
+        binaries, parser, prefix, web, journey_client, journey_reads, journey_prober
+    )
 
 
 def start_broker(
@@ -1277,7 +1291,8 @@ def run(
                 verify_mutations(
                     artifacts.journey_reads,
                     state,
-                    environment,
+                    environment
+                    | {"MP_JOURNEY_PROBER_BINARY": str(artifacts.journey_prober)},
                     origin,
                     dependencies.smtp,
                     configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
@@ -1320,7 +1335,8 @@ def run(
                     artifacts.journey_client,
                     artifacts.journey_reads,
                     state,
-                    environment,
+                    environment
+                    | {"MP_JOURNEY_PROBER_BINARY": str(artifacts.journey_prober)},
                     origin,
                     dependencies.smtp,
                     configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
@@ -1330,7 +1346,8 @@ def run(
                 verify_mutations(
                     artifacts.journey_reads,
                     state,
-                    environment,
+                    environment
+                    | {"MP_JOURNEY_PROBER_BINARY": str(artifacts.journey_prober)},
                     origin,
                     dependencies.smtp,
                     configs["media"]["MP_S3_PUBLIC_ENDPOINT"],
