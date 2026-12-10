@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,4 +82,83 @@ func TestBrokerConfiguredDurability(t *testing.T) {
 		t.Fatal("acknowledged event cannot be read back", err)
 	}
 	t.Logf("durable stream: replicas=%d, capacity=%d, previous_sequence=%d, committed_sequence=%d", policy.Replicas, policy.MaxBytes, before.State.LastSeq, ack.Sequence)
+}
+
+func TestConsumerPreparationPreservesAcknowledgedDeliveryProgress(t *testing.T) {
+	directory := os.Getenv("MP_FIXTURE_DIR")
+	if directory == "" {
+		t.Skip("MP_FIXTURE_DIR required for isolated broker")
+	}
+	raw, err := os.ReadFile(filepath.Join(directory, "bootstrap.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata struct {
+		Epoch string `json:"recovery_epoch"`
+	}
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	_, js := brokerClient(t, directory, "operator")
+	name := "prepare_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	subject := "mp." + metadata.Epoch + ".identity.prepare." + name
+	subjects := []string{subject}
+	consumer, err := ConfigureConsumer(ctx, js, metadata.Epoch, name, subjects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		if err := js.DeleteConsumer(cleanup, StreamName(metadata.Epoch), name); err != nil {
+			t.Error(err)
+		}
+	})
+	ack, err := js.Publish(ctx, subject, []byte(`{"probe":"consumer-preparation"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := consumer.Fetch(1, jetstream.FetchMaxWait(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := false
+	for message := range batch.Messages() {
+		if err := message.DoubleAck(ctx); err != nil {
+			t.Fatal(err)
+		}
+		received = true
+	}
+	if !received || batch.Error() != nil {
+		t.Fatal("new consumer did not acknowledge a message", batch.Error())
+	}
+	before, err := consumer.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.AckFloor.Stream != ack.Sequence {
+		t.Fatal("ACK did not establish expected delivery position", before.AckFloor, ack)
+	}
+	if _, err := ConfigureConsumer(ctx, js, metadata.Epoch, name, subjects); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfigureConsumer(ctx, js, metadata.Epoch, name, []string{"mp." + metadata.Epoch + ".identity.other"}); err == nil {
+		t.Fatal("changed filter silently reconfigured subscription")
+	}
+	after, err := consumer.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.Created.Equal(after.Created) || before.Delivered.Stream != after.Delivered.Stream || before.Delivered.Consumer != after.Delivered.Consumer || before.AckFloor.Stream != after.AckFloor.Stream || before.AckFloor.Consumer != after.AckFloor.Consumer || !reflect.DeepEqual(before.Config.FilterSubjects, after.Config.FilterSubjects) {
+		t.Fatal("preparation changed consumer history or filters", before, after)
+	}
+	stream, err := js.Stream(ctx, StreamName(metadata.Epoch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.GetMsg(ctx, ack.Sequence); err != nil {
+		t.Fatal("preparation discarded acknowledged event", err)
+	}
 }

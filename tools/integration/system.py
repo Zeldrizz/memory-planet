@@ -478,19 +478,11 @@ def start_broker(
             "MP_NATS_STREAM_MAX_BYTES": str(512 << 20),
         }
     )
-    application_cli(binaries["discovery"], "configure-broker", env=operator, timeout=30)
-    shards.command(
-        "go",
-        "run",
-        "./tools/integration/broker.go",
-        env=environment
-        | {
-            "MP_FIXTURE_DIR": str(state),
-            "MP_RECOVERY_EPOCH": epoch,
-            "MP_TEST_NATS_URL": nats,
-        },
-        timeout=60,
-    )
+    for _ in range(2):
+        application_cli(
+            binaries["discovery"], "configure-broker", env=operator, timeout=30
+        )
+    emit("actual_broker_preparation", consumers=2, repeated=True)
     return nats
 
 
