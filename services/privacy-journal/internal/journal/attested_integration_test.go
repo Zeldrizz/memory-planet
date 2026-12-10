@@ -70,14 +70,14 @@ func TestNativeAttestedCoordinatorRejectsCoherentRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	historical, err := backend.Page(t.Context(), "", 1)
+	historical, err := readAttestedFirstPage(t, backend, t.Context(), 1)
 	if err != nil || historical.Count != 2 || historical.NextCursor == nil {
 		t.Fatal("two-entry independent certificate missing", err)
 	}
 	if _, err := backend.Append(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
-	current, err := backend.Page(t.Context(), "", 1)
+	current, err := readAttestedFirstPage(t, backend, t.Context(), 1)
 	if err != nil || current.Count != 3 || current.NextCursor == nil {
 		t.Fatal("fresh walk reused historical certificate", err)
 	}

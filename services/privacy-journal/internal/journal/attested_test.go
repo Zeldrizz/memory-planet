@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	wire "memoryplanet/contracts/privacy"
 	"memoryplanet/platform/testkit"
 )
@@ -19,6 +21,7 @@ type faultWitness struct {
 	wrongReceipt     atomic.Bool
 	blockAttestation atomic.Bool
 	closed           atomic.Bool
+	attestations     atomic.Int32
 }
 
 func (w *faultWitness) Append(ctx context.Context, event wire.Envelope) (wire.Receipt, error) {
@@ -36,6 +39,7 @@ func (w *faultWitness) Append(ctx context.Context, event wire.Envelope) (wire.Re
 	return receipt, nil
 }
 func (w *faultWitness) Attest(ctx context.Context, _ wire.ManifestSummary) error {
+	w.attestations.Add(1)
 	if w.release != nil {
 		select {
 		case <-w.release:
@@ -160,8 +164,68 @@ func TestNewManifestWalkCannotConsumeAbandonedPublication(t *testing.T) {
 	if _, err := backend.Append(t.Context(), fixture()); err != nil {
 		t.Fatal(err)
 	}
-	page, err := backend.Page(t.Context(), "", 1)
+	page, err := readAttestedFirstPage(t, backend, t.Context(), 1)
 	if err != nil || page.Count != 2 {
 		t.Fatal("new walk consumed the abandoned one-entry result", page.Count, err)
+	}
+}
+
+// A pending first page is a documented response, not an integrity failure.
+// Retries retain one request identity, just as the real manifest client does.
+func readAttestedFirstPage(t *testing.T, backend *Attested, parent context.Context, limit int) (wire.ManifestPage, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	if request, _ := ctx.Value(manifestRequestKey{}).(string); request == "" {
+		ctx = context.WithValue(ctx, manifestRequestKey{}, uuid.NewString())
+	}
+	for {
+		page, err := backend.Page(ctx, "", limit)
+		if !errors.Is(err, ErrSnapshotStale) && !errors.Is(err, ErrSnapshotBusy) {
+			return page, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return wire.ManifestPage{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func TestPendingAttestedFirstPageRetryJoinsTheSamePublication(t *testing.T) {
+	ca := testkit.CA(t)
+	data := replicated(t, ca, disk(t, ca, "ru-6", ""), disk(t, ca, "ru-1", ""))
+	independent := &faultWitness{}
+	backend := NewAttested(data, independent)
+	defer backend.Close()
+	if err := backend.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Append(t.Context(), fixture()); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	independent.release = release
+	ctx := context.WithValue(t.Context(), manifestRequestKey{}, uuid.NewString())
+	if _, err := backend.Page(ctx, "", 1); !errors.Is(err, ErrSnapshotStale) {
+		t.Fatal("unfinished publication did not return the bounded pending response", err)
+	}
+	backend.mu.Lock()
+	original := backend.job
+	backend.mu.Unlock()
+	if original == nil {
+		t.Fatal("pending response lost its publication")
+	}
+	close(release)
+	page, err := readAttestedFirstPage(t, backend, ctx, 1)
+	if err != nil || page.Count != 1 || independent.attestations.Load() != 2 {
+		t.Fatal("retry abandoned the original checked publication", page.Count, independent.attestations.Load(), err)
+	}
+	select {
+	case <-original.done:
+	default:
+		t.Fatal("page returned before original publication was verified")
 	}
 }
