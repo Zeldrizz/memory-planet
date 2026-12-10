@@ -43,3 +43,9 @@ variable "object_replica_id" {
     error_message = "Нужен канонический ненулевой UUID резервной копии."
   }
 }
+
+variable "fence_source_storage" {
+  description = "После подтверждения копий закрыть запись старых рабочих ролей в исходные бакеты и бакет тёплой копии."
+  type        = bool
+  default     = false
+}

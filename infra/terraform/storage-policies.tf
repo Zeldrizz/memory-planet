@@ -36,10 +36,24 @@ locals {
       Resource  = [arn, "${arn}/*"]
     }
   ] }
+  # Keep the denial at the bucket, including requests using already issued
+  # presigned URLs. Operator/recovery credentials have a separate identity.
+  source_writers = {
+    media   = local.storage_users.media
+    replica = local.storage_users.replication_writer
+    backup  = local.storage_users.postgres_backup
+  }
+  source_storage_fences = { for name, id in local.source_writers : name => var.fence_source_storage ? [{
+    Sid       = "DenySourceWriter"
+    Effect    = "Deny"
+    Principal = { AWS = [id] }
+    Action    = ["s3:*"]
+    Resource  = [local.storage_arns[name], "${local.storage_arns[name]}/*"]
+  }] : [] }
   storage_policies = {
     media = {
       Version = "2012-10-17"
-      Statement = concat(local.common_storage_rules.media, [
+      Statement = concat(local.common_storage_rules.media, local.source_storage_fences.media, [
         {
           Sid       = "AllowMediaObjects"
           Effect    = "Allow",
@@ -85,7 +99,7 @@ locals {
     }
     replica = {
       Version = "2012-10-17"
-      Statement = concat(local.common_storage_rules.replica, [
+      Statement = concat(local.common_storage_rules.replica, local.source_storage_fences.replica, [
         {
           Sid       = "AllowWarmReplicaObjects"
           Effect    = "Allow"
@@ -125,7 +139,7 @@ locals {
     }
     backup = {
       Version = "2012-10-17"
-      Statement = concat(local.common_storage_rules.backup, [
+      Statement = concat(local.common_storage_rules.backup, local.source_storage_fences.backup, [
         {
           Sid       = "AllowPostgresBackupObjects"
           Effect    = "Allow",

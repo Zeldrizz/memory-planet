@@ -142,3 +142,33 @@ run "media_identity_cannot_be_used_for_cdn" {
   }
   expect_failures = [aws_s3_bucket.map_origin]
 }
+
+run "old_storage_writers_can_be_fenced" {
+  command = plan
+  plan_options {
+    target = [aws_s3_bucket_policy.media, aws_s3_bucket_policy.replica, aws_s3_bucket_policy.backup]
+  }
+  variables { fence_source_storage = true }
+  assert {
+    condition = alltrue([for bucket, policy in {
+      media   = jsondecode(aws_s3_bucket_policy.media.policy)
+      backup  = jsondecode(aws_s3_bucket_policy.backup.policy)
+      replica = jsondecode(aws_s3_bucket_policy.replica.policy)
+      } : length([for rule in policy.Statement : rule
+        if rule.Sid == "DenySourceWriter" && rule.Effect == "Deny" &&
+        rule.Action == ["s3:*"] &&
+        toset(rule.Resource) == toset([local.storage_arns[bucket], "${local.storage_arns[bucket]}/*"]) &&
+        rule.Principal.AWS == [local.source_writers[bucket]]
+    ]) == 1])
+    error_message = "The retired credentials must be denied at each bucket, including formerly signed requests."
+  }
+  assert {
+    condition = alltrue([for policy in [
+      jsondecode(aws_s3_bucket_policy.media.policy), jsondecode(aws_s3_bucket_policy.replica.policy),
+      jsondecode(aws_s3_bucket_policy.backup.policy)
+      ] : length([for rule in policy.Statement : rule
+        if rule.Sid == "DenySourceWriter" && contains(try(tolist(rule.Principal.AWS), []), var.s3_user_ids.recovery)
+    ]) == 0])
+    error_message = "Fencing a retired writer must preserve the separate read-only recovery identity."
+  }
+}
