@@ -171,6 +171,35 @@
             }
           }
         },
+        "recovery": {
+          "type": "object",
+          "required": ["setID", "targetEpoch", "backupBucket", "clusters"],
+          "additionalProperties": false,
+          "properties": {
+            "setID": { "$ref": "#/definitions/recoveryUUID" },
+            "targetEpoch": { "$ref": "#/definitions/recoveryUUID" },
+            "backupBucket": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" },
+            "clusters": {
+              "type": "object",
+              "minProperties": 5,
+              "propertyNames": { "pattern": "^pg-(identity|memories|media|discovery|archives)-[0-9]{2,4}$" },
+              "additionalProperties": {
+                "type": "object",
+                "required": ["sourceServer", "originPrefix", "backupID", "targetName", "targetTLI", "databaseID", "systemID"],
+                "additionalProperties": false,
+                "properties": {
+                  "sourceServer": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+                  "originPrefix": { "type": "string", "pattern": "^postgres/[a-z][a-z0-9-]{0,62}$" },
+                  "backupID": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}$" },
+                  "targetName": { "type": "string", "pattern": "^mp_set_[a-f0-9]{32}$" },
+                  "targetTLI": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+                  "databaseID": { "$ref": "#/definitions/recoveryUUID" },
+                  "systemID": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" }
+                }
+              }
+            }
+          }
+        },
         "backup": {
           "type": "object",
           "required": [
@@ -335,6 +364,10 @@
     }
   },
   "definitions": {
+    "recoveryUUID": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
     "resources": {
       "type": "object",
       "required": [
@@ -389,6 +422,9 @@
         "properties": {
           "environment": {
             "const": "prod"
+          },
+          "postgresql": {
+            "not": { "required": ["recovery"] }
           }
         }
       },

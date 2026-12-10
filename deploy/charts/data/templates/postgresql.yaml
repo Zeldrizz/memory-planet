@@ -1,11 +1,37 @@
+{{- $recovery := .Values.postgresql.recovery -}}
+{{- $rendered := dict -}}
+{{- if $recovery }}
+{{- $namespace := printf "mp-restore-%s" (replace "-" "" $recovery.setID) }}
+{{- if ne .Release.Namespace $namespace }}
+{{- fail (printf "restore values require namespace %s" $namespace) }}
+{{- end }}
+{{- if or .Values.postgresql.backup.enabled .Values.postgresql.synchronous (ne (int .Values.postgresql.instances) 1) }}
+{{- fail "isolated recovery requires one instance per primary and no scheduled backups" }}
+{{- end }}
+{{- end }}
 {{- range $owner, $database := .Values.postgresql.owners }}
 {{- range $shard := until (int $database.shards) }}
 {{- $name := printf "pg-%s-%02d" $owner $shard }}
+{{- $restore := dict }}
+{{- if $recovery }}
+{{- $restore = required (printf "missing restore evidence for %s" $name) (index $recovery.clusters $name) }}
+{{- $_ := set $rendered $name true }}
+{{- if or (ne $restore.originPrefix (printf "postgres/%s" $restore.sourceServer)) (ne $restore.targetName (printf "mp_set_%s" (replace "-" "" $recovery.setID))) }}
+{{- fail (printf "restore target differs from the selected set for %s" $name) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: {{ $name }}
+  {{- if $restore }}
+  annotations:
+    memoryplanet.io/recovery-set: {{ $recovery.setID | quote }}
+    memoryplanet.io/target-epoch: {{ $recovery.targetEpoch | quote }}
+    memoryplanet.io/source-db-id: {{ $restore.databaseID | quote }}
+    memoryplanet.io/source-pg-system-id: {{ $restore.systemID | quote }}
+  {{- end }}
   labels:
     app.kubernetes.io/part-of: memoryplanet
     memoryplanet.io/owner: {{ $owner }}
@@ -60,12 +86,42 @@ spec:
       log_min_duration_statement: "-1"
     pg_hba:
       - hostnossl all all all reject
+      {{- if $restore }}
+      - host all mp_{{ $owner }}_runtime all reject
+      {{- end }}
     {{- if $.Values.postgresql.synchronous }}
     synchronous:
       method: any
       number: 1
       dataDurability: required
     {{- end }}
+  {{- if $restore }}
+  bootstrap:
+    recovery:
+      source: origin
+      recoveryTarget:
+        backupID: {{ $restore.backupID | quote }}
+        targetName: {{ $restore.targetName | quote }}
+        targetTLI: {{ $restore.targetTLI | int | quote }}
+  externalClusters:
+    - name: origin
+      barmanObjectStore:
+        serverName: {{ $restore.sourceServer | quote }}
+        destinationPath: {{ printf "s3://%s/%s" $recovery.backupBucket $restore.originPrefix | quote }}
+        endpointURL: https://s3.ru-1.storage.selcloud.ru
+        s3Credentials:
+          accessKeyId:
+            name: postgres-restore-s3
+            key: AWS_ACCESS_KEY_ID
+          secretAccessKey:
+            name: postgres-restore-s3
+            key: AWS_SECRET_ACCESS_KEY
+          region:
+            name: postgres-restore-s3
+            key: AWS_REGION
+        wal:
+          maxParallel: 4
+  {{- else }}
   bootstrap:
     initdb:
       database: mp_{{ $owner }}
@@ -88,6 +144,7 @@ spec:
         - CREATE SCHEMA app AUTHORIZATION mp_{{ $owner }}_owner;
         - CREATE SCHEMA runtime AUTHORIZATION mp_{{ $owner }}_owner;
         - GRANT USAGE ON SCHEMA app, runtime TO mp_{{ $owner }}_runtime;
+  {{- end }}
   managed:
     roles:
       - name: mp_{{ $owner }}_owner
@@ -97,15 +154,19 @@ spec:
         disablePassword: true
       - name: mp_{{ $owner }}_runtime
         ensure: present
-        login: true
+        login: {{ not $restore }}
         superuser: false
         createdb: false
         createrole: false
         replication: false
         bypassrls: false
         connectionLimit: 256
+        {{- if $restore }}
+        disablePassword: true
+        {{- else }}
         passwordSecret:
           name: db-{{ $owner }}-runtime
+        {{- end }}
       - name: mp_{{ $owner }}_migration
         ensure: present
         login: true
@@ -144,4 +205,7 @@ spec:
         jobs: 2
   {{- end }}
 {{- end }}
+{{- end }}
+{{- if and $recovery (ne (len $rendered) (len $recovery.clusters)) }}
+{{- fail "restore values and chart differ in their set of PostgreSQL primaries" }}
 {{- end }}

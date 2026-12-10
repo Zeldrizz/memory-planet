@@ -1,3 +1,4 @@
+{{- if not .Values.postgresql.recovery }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -183,4 +184,5 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: nats
+{{- end }}
 {{- end }}

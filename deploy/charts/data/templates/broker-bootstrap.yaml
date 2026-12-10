@@ -1,3 +1,4 @@
+{{- if not .Values.postgresql.recovery }}
 {{- if ge (int64 .Values.nats.streamMaxBytes) (int64 .Values.nats.maxFileBytes) }}
 {{- fail "NATS stream capacity must leave headroom within the server file-store limit" }}
 {{- end }}
@@ -71,3 +72,4 @@ spec:
           secret:
             secretName: {{ .Values.nats.bootstrap.existingTLSSecret }}
             defaultMode: 0440
+{{- end }}

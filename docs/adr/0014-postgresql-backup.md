@@ -98,3 +98,38 @@ SQL-барьер прежней площадки оставляют закрыт
 [Helm-шаблона](../../deploy/charts/data/templates/postgresql.yaml).
 Для существующих кластеров тот же `GRANT` применяется учётной записью
 администратора PostgreSQL до запуска среза.
+
+## Подъём закрытой копии в CloudNativePG
+
+`recovery-set postgres-values` проверяет подпись манифеста версии 2 и
+содержимое каждого файла, перечисленного в нём. На выходе получается
+дополнение к [values чарта данных](../../deploy/charts/data/values-prod.yaml).
+Файл включает точное имя точки, timeline и ID базовой копии для каждого
+primary. Чтобы подготовить его, используется та же закрытая конфигурация
+проверки, что для подключения тёплой копии Media.
+
+```bash
+recovery-set postgres-values \
+  --config /secure/recovery/verified-set.json \
+  --output /secure/recovery/postgres-values.json
+```
+
+Команда выводит имя отдельного namespace. В целевом кластере там
+предварительно создаются Secrets из настроек чарта. Сертификат PostgreSQL
+должен включать имена сервисов в этом namespace. Для
+`postgres-restore-s3` используются полномочия чтения архива. Нужны
+CloudNativePG и доступные узлы с меткой `memoryplanet.io/workload: data`.
+
+```bash
+helm upgrade --install memoryplanet-postgres-restore deploy/charts/data \
+  --namespace "$RESTORE_NAMESPACE" \
+  -f deploy/charts/data/values-prod.yaml \
+  -f /secure/recovery/postgres-values.json
+```
+
+На каждый шард поднимается один экземпляр PostgreSQL.
+[Cluster](../../deploy/charts/data/templates/postgresql.yaml) задаёт
+`bootstrap.recovery`. Сетевое правило разрешает подключения от оператора,
+а обычный логин приложения закрыт ещё в `pg_hba`. NATS, пулеры и
+расписание новых копий относятся к следующему этапу. После восстановления
+шарды остаются под SQL-барьером. [Документация CloudNativePG о восстановлении](https://cloudnative-pg.io/docs/1.30/recovery/) и [о сетевых политиках](https://cloudnative-pg.io/docs/1.30/security/).

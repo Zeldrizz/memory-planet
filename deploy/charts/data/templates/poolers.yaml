@@ -1,3 +1,4 @@
+{{- if not .Values.postgresql.recovery }}
 {{- range $owner, $database := .Values.postgresql.owners }}
 {{- range $shard := until (int $database.shards) }}
 {{- $cluster := printf "pg-%s-%02d" $owner $shard }}
@@ -54,5 +55,6 @@ spec:
           image: {{ $.Values.postgresql.pooler.image | quote }}
           resources:
             {{- toYaml $.Values.postgresql.pooler.resources | nindent 12 }}
+{{- end }}
 {{- end }}
 {{- end }}
