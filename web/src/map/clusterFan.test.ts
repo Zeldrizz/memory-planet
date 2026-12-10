@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Map as GlobeMap } from 'maplibre-gl';
-import type { Pin } from './Globe';
+import type { MemoryPin, Pin } from './Globe';
 import { clusterLeaves } from './clusterLeaves';
 import { ClusterFan } from './clusterFan';
 vi.mock('./clusterLeaves', () => ({ clusterLeaves: vi.fn() }));
@@ -62,7 +62,13 @@ const cluster: Pin = {
   count: 2,
   cluster_token: 'signed',
 };
-const leaves = [0, 1].map((i) => ({ id: 'memory-' + i, title: 'Memory ' + i, lon: 0, lat: 0 }));
+const leaves = [0, 1].map((i) => ({
+  owner_id: 'owner-' + i,
+  id: 'memory-' + i,
+  title: 'Memory ' + i,
+  lon: 0,
+  lat: 0,
+}));
 let map: FakeMap;
 let fan: ClusterFan;
 let reduced = false;
@@ -105,7 +111,7 @@ test('animates complete, clickable leaves; restores parent on movement and keybo
   expect(buttons()[0].disabled).toBe(false);
   expect(expanded).toHaveBeenLastCalledWith('cluster:0:0:0:0');
   buttons()[1].click();
-  expect(select).toHaveBeenCalledWith('memory-1');
+  expect(select).toHaveBeenCalledWith({ id: 'memory-1', owner_id: 'owner-1' });
   expect(buttons()).toHaveLength(0);
   fan.open(cluster);
   await vi.advanceTimersByTimeAsync(400);
@@ -140,7 +146,7 @@ test('falls back to the complete list when space, geometry or a request prevents
 });
 
 test('late responses cannot cross a changed audience, picking mode, gesture or disposal', async () => {
-  let finish!: (pins: Pin[]) => void;
+  let finish!: (pins: MemoryPin[]) => void;
   vi.mocked(clusterLeaves).mockImplementationOnce(
     () =>
       new Promise((resolve) => {

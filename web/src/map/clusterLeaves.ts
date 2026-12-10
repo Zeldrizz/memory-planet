@@ -1,10 +1,14 @@
 import { api, type MemorySummary } from '../api/client';
-import type { Pin } from './Globe';
+import type { MemoryPin, Pin } from './Globe';
+import { resourceKey } from '../api/owner';
 
 // The existing signed cluster token keeps the actor, audience and filters in
 // force on every page. Keep the result local to the current, cancellable fan.
-export async function clusterLeaves(pin: Pin, signal: AbortSignal): Promise<Pin[] | undefined> {
-  const items = new Map<string, Pin>();
+export async function clusterLeaves(
+  pin: Pin,
+  signal: AbortSignal,
+): Promise<MemoryPin[] | undefined> {
+  const items = new Map<string, MemoryPin>();
   const cursors = new Set<string>();
   let cursor = '';
   do {
@@ -21,11 +25,18 @@ export async function clusterLeaves(pin: Pin, signal: AbortSignal): Promise<Pin[
     }
     for (const item of page.items) {
       const location = item.location;
-      if (!location || !Number.isFinite(location.lon) || !Number.isFinite(location.lat)) {
+      if (
+        !item.id ||
+        !item.owner_id ||
+        !location ||
+        !Number.isFinite(location.lon) ||
+        !Number.isFinite(location.lat)
+      ) {
         return;
       }
-      items.set(item.id, {
+      items.set(resourceKey(item), {
         id: item.id,
+        owner_id: item.owner_id,
         title: item.title,
         lon: location.lon,
         lat: location.lat,
@@ -46,6 +57,6 @@ export async function clusterLeaves(pin: Pin, signal: AbortSignal): Promise<Pin[
     cursors.add(cursor);
   } while (cursor);
   return items.size === pin.count
-    ? [...items.values()].sort((a, b) => a.id.localeCompare(b.id))
+    ? [...items.values()].sort((a, b) => resourceKey(a).localeCompare(resourceKey(b)))
     : undefined;
 }

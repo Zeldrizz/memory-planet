@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, MapPin, X } from 'lucide-react';
 import { previewURL } from '../media/preview';
 import { api, errorMessage, type MemorySummary } from '../../api/client';
+import { resourceKey, type ResourceRef } from '../../api/owner';
 
 export function ClusterPanel({
   token,
@@ -12,7 +13,7 @@ export function ClusterPanel({
 }: {
   token: string;
   onClose: () => void;
-  onSelect: (id: string) => void;
+  onSelect: (memory: ResourceRef) => void;
 }) {
   const [items, setItems] = useState<MemorySummary[]>([]);
   const [cursor, setCursor] = useState('');
@@ -76,7 +77,9 @@ export function ClusterPanel({
       }
       setItems((old) => [
         ...old,
-        ...page.items.filter((item) => !old.some((existing) => existing.id === item.id)),
+        ...page.items.filter(
+          (item) => !old.some((existing) => resourceKey(existing) === resourceKey(item)),
+        ),
       ]);
       setCursor(page.next_cursor ?? '');
     } catch (failure) {
@@ -108,7 +111,11 @@ export function ClusterPanel({
       {items.map((item) => {
         const cover = item.cover;
         return (
-          <button className="memory-list-open" key={item.id} onClick={() => onSelect(item.id)}>
+          <button
+            className="memory-list-open"
+            key={resourceKey(item)}
+            onClick={() => onSelect({ id: item.id, owner_id: item.owner_id })}
+          >
             <span className="memory-list-icon">
               <MapPin size={20} />
               {cover && (

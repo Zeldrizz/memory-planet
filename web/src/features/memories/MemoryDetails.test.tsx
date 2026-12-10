@@ -48,7 +48,7 @@ describe('Memory attribution and activity', () => {
     expand(view.container);
     await view.findByText('Изменено воспоминание');
     expect(view.getByText('Описание')).toBeTruthy();
-    expect(api).toHaveBeenCalledWith('/memories/shared/activity', expect.anything());
+    expect(api).toHaveBeenCalledWith('/memories/shared/activity?owner_id=owner', expect.anything());
   });
 
   it('does not invent authorship for an unknown or deleted account', () => {
@@ -74,6 +74,25 @@ describe('Memory attribution and activity', () => {
     await view.findByText('Создано воспоминание');
     await waitFor(() => expect(view.queryByRole('alert')).toBeNull());
     expect(view.container.querySelectorAll('li')).toHaveLength(2);
-    expect(vi.mocked(api).mock.calls[2][0]).toBe('/memories/shared/activity?cursor=next');
+    expect(vi.mocked(api).mock.calls[2][0]).toBe(
+      '/memories/shared/activity?cursor=next&owner_id=owner',
+    );
   });
+});
+
+it('does not reuse history when the same memory ID belongs to another owner', async () => {
+  vi.mocked(api)
+    .mockResolvedValueOnce({ items: [event], next_cursor: 'old-page' })
+    .mockResolvedValueOnce({
+      items: [{ ...event, id: 'new-event', actor_name: 'Другой автор' }],
+      next_cursor: '',
+    });
+  const view = render(<MemoryDetails memory={memory} />);
+  expand(view.container);
+  await view.findByRole('button', { name: 'Показать ещё' });
+  view.rerender(<MemoryDetails memory={{ ...memory, owner_id: 'other-owner' }} />);
+  await view.findByText('Другой автор');
+  expect(vi.mocked(api).mock.lastCall?.[0]).toBe('/memories/shared/activity?owner_id=other-owner');
+  expect(view.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  expect(view.container.querySelectorAll('li')).toHaveLength(1);
 });

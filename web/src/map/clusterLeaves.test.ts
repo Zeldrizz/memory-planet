@@ -27,7 +27,10 @@ test('loads every authorized page with the same signed token and cancellation si
     .mockResolvedValueOnce({ items: [record('a')] });
   const signal = new AbortController().signal;
   const leaves = await clusterLeaves(cluster, signal);
-  expect(leaves?.map((p) => p.id)).toEqual(['a', 'b']);
+  expect(leaves?.map((p) => [p.id, p.owner_id])).toEqual([
+    ['a', 'owner-a'],
+    ['b', 'owner-b'],
+  ]);
   expect(leaves?.[0].preview).toEqual({
     owner_id: 'owner-a',
     asset_id: 'a',
@@ -55,4 +58,15 @@ test('does not render partial, stale, invalid or repeated pages', async () => {
   cancelled.abort();
   vi.mocked(api).mockResolvedValue({ items: [record('a'), record('b')] });
   expect(await clusterLeaves(cluster, cancelled.signal)).toBeUndefined();
+});
+
+test('retains two distinct storage owners when their memory IDs coincide', async () => {
+  vi.mocked(api).mockResolvedValue({
+    items: [
+      { ...record('same'), owner_id: 'a' },
+      { ...record('same'), owner_id: 'b' },
+    ],
+  });
+  const leaves = await clusterLeaves(cluster, new AbortController().signal);
+  expect(leaves?.map((p) => p.owner_id)).toEqual(['a', 'b']);
 });

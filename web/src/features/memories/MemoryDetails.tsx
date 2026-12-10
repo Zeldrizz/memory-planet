@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage, type Memory } from '../../api/client';
 import type { components } from '../../api/schema';
 import { formatInstant, t } from '../../i18n/locale';
+import { ownedPath } from '../../api/owner';
 import { memoryAuthor } from './attribution';
 
 type Activity = components['schemas']['MemoryActivity'];
@@ -49,10 +50,13 @@ function History({ memory }: { memory: Memory }) {
     setLoading(true);
     setError('');
     void api<Page>(
-      '/memories/' +
-        memory.id +
-        '/activity' +
-        (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+      ownedPath(
+        '/memories/' +
+          memory.id +
+          '/activity' +
+          (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+        memory.owner_id,
+      ),
       { signal: abort.signal },
     )
       .then((page) => {
@@ -73,7 +77,7 @@ function History({ memory }: { memory: Memory }) {
         }
       });
     return () => abort.abort();
-  }, [memory.id, cursor, retry]);
+  }, [memory.id, memory.owner_id, cursor, retry]);
 
   return (
     <section className="memory-history" aria-label={t('История изменений')} aria-busy={loading}>
@@ -122,7 +126,7 @@ export function MemoryDetails({ memory }: { memory: Memory }) {
   const [open, setOpen] = useState(false);
   // Remount history when a saved edit or attachment result changes the record.
   // The journal is fetched only on demand and never blocks opening a memory.
-  const revision = JSON.stringify([memory.id, memory.version, memory.media]);
+  const revision = JSON.stringify([memory.owner_id, memory.id, memory.version, memory.media]);
   return (
     <details className="memory-details" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{t('Автор и история')}</summary>

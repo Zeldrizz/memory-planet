@@ -2,7 +2,14 @@ import { expect, test } from 'vitest';
 import type { Pin } from './Globe';
 import { planPinTransition, transitionFrames } from './pinTransitions';
 
-const child = (id: string, lon: number): Pin => ({ id, title: id, lon, lat: 20, count: 1 });
+const child = (id: string, lon: number): Pin => ({
+  owner_id: 'owner',
+  id,
+  title: id,
+  lon,
+  lat: 20,
+  count: 1,
+});
 const left = child('left', 10);
 const right = child('right', 10.002);
 const group: Pin = {

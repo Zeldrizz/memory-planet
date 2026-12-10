@@ -24,6 +24,7 @@ import {
   type Session,
 } from '../api/client';
 import type { MapCommand } from '../map/Globe';
+import { ownedPath, resourceKey, type ResourceRef } from '../api/owner';
 import type { SearchFocus } from '../map/search';
 import { usePlaceSearch } from '../map/usePlaceSearch';
 const Globe = lazy(() => import('../map/Globe').then((module) => ({ default: module.Globe })));
@@ -73,7 +74,7 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [command, setCommand] = useState<MapCommand | null>(null);
   const [picked, setPicked] = useState<Location | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<ResourceRef | 'new' | null>(null);
   const [picking, setPicking] = useState(false);
   const [confirmedPoint, setConfirmedPoint] = useState<Location | null>(null);
   const [cluster, setCluster] = useState<string | null>(null);
@@ -114,8 +115,14 @@ export function App() {
     dirty.current = value;
   }).current;
   const canLeave = () => !dirty.current || window.confirm(t('Закрыть без сохранения изменений?'));
-  const openMemory = (id: string) => {
-    if (id === selected || !canLeave()) {
+  const openMemory = (id: ResourceRef | 'new') => {
+    if (
+      (id !== 'new' &&
+        selected &&
+        selected !== 'new' &&
+        resourceKey(id) === resourceKey(selected)) ||
+      !canLeave()
+    ) {
       return;
     }
     if (id === 'new') {
@@ -151,7 +158,7 @@ export function App() {
     setCluster(null);
     setPicked(null);
     setConfirmedPoint(null);
-    setSelected(id === 'new' ? null : id);
+    setSelected(id === 'new' ? null : { id: id.id, owner_id: id.owner_id });
     setPicking(id === 'new');
   };
   const openSettings = (tab?: 'friends') => {
@@ -282,7 +289,7 @@ export function App() {
   };
   const removeAlbumItem = async (record: MemorySummary, albumID: string) => {
     try {
-      const full = await api<Memory>('/memories/' + record.id);
+      const full = await api<Memory>(ownedPath('/memories/' + record.id, record.owner_id));
       if (full.version !== record.version) {
         throw new APIError(412, 'version_conflict');
       }
@@ -379,7 +386,7 @@ export function App() {
   };
   const restore = async (record: MemorySummary) => {
     try {
-      await api('/memories/' + record.id + '/restore', {
+      await api(ownedPath('/memories/' + record.id + '/restore', record.owner_id), {
         method: 'POST',
         version: { kind: 'memory', id: record.id, value: record.version },
       });
@@ -398,11 +405,14 @@ export function App() {
       return;
     }
     try {
-      const result = await api<Operation>('/memories/' + record.id + '/purge', {
-        method: 'POST',
-        body: { confirm: true },
-        version: { kind: 'memory', id: record.id, value: record.version },
-      });
+      const result = await api<Operation>(
+        ownedPath('/memories/' + record.id + '/purge', record.owner_id),
+        {
+          method: 'POST',
+          body: { confirm: true },
+          version: { kind: 'memory', id: record.id, value: record.version },
+        },
+      );
       memories.refresh();
       setNotice(
         result.privacy_state === 'DURABLE'
@@ -681,10 +691,10 @@ export function App() {
               </div>
             )}
             {memories.items.map((record) => (
-              <article key={record.id} className="memory-list-item">
+              <article key={resourceKey(record)} className="memory-list-item">
                 <button
                   className="memory-list-open"
-                  onClick={() => memories.state !== 'trashed' && openMemory(record.id)}
+                  onClick={() => memories.state !== 'trashed' && openMemory(record)}
                   disabled={memories.state === 'trashed'}
                 >
                   <span className="memory-list-icon">
@@ -911,8 +921,8 @@ export function App() {
       {selected && session && (
         <MemoryPanel
           onDirty={setDirty}
-          key={selected}
-          id={selected}
+          key={selected === 'new' ? 'new' : resourceKey(selected)}
+          target={selected}
           session={session}
           categories={memories.categories}
           tags={memories.tags}
@@ -932,7 +942,7 @@ export function App() {
           onSaved={(record) => {
             memories.refresh();
             if (record && selected === 'new') {
-              setSelected(record.id);
+              setSelected({ id: record.id, owner_id: record.owner_id });
             }
           }}
           onFocus={(location) => {

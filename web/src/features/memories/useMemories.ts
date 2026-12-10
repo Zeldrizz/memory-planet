@@ -8,6 +8,7 @@ import {
   type Session,
 } from '../../api/client';
 import type { Pin } from '../../map/Globe';
+import { resourceKey } from '../../api/owner';
 import {
   bufferedViewport,
   clusterLevel,
@@ -272,7 +273,9 @@ export function useMemories(session: Session | null, report: (message: string) =
       if (!abort.signal.aborted && expected === latestFilter.current) {
         setItems((old) => [
           ...old,
-          ...page.items.filter((item) => !old.some((existing) => existing.id === item.id)),
+          ...page.items.filter(
+            (item) => !old.some((existing) => resourceKey(existing) === resourceKey(item)),
+          ),
         ]);
         setNextCursor(page.next_cursor ?? '');
       }

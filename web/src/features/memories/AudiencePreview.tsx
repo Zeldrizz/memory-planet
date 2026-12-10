@@ -1,6 +1,7 @@
 import { t } from '../../i18n/locale';
 import { useEffect, useState } from 'react';
 import { api, directory, errorMessage, type Memory } from '../../api/client';
+import { ownedPath } from '../../api/owner';
 import { MediaGallery } from '../media/MediaGallery';
 
 interface Person {
@@ -20,10 +21,16 @@ export function AudiencePreview({ memory }: { memory: Memory }) {
     setFriends(null);
     setError('');
     void Promise.all([
-      directory<Person>('/memories/' + memory.id + '/audience-preview', { signal: abort.signal }),
+      directory<Person>(
+        ownedPath('/memories/' + memory.id + '/audience-preview', memory.owner_id),
+        { signal: abort.signal },
+      ),
       directory<Person>('/friends', { signal: abort.signal }),
     ])
       .then(([audience, list]) => {
+        if (abort.signal.aborted) {
+          return;
+        }
         setPeople(audience.items);
         setFriends(list.items);
       })
@@ -33,7 +40,7 @@ export function AudiencePreview({ memory }: { memory: Memory }) {
         }
       });
     return () => abort.abort();
-  }, [memory.id, memory.version]);
+  }, [memory.id, memory.owner_id, memory.version]);
   useEffect(() => {
     setPreview(null);
     if (!viewer) {
@@ -41,17 +48,21 @@ export function AudiencePreview({ memory }: { memory: Memory }) {
     }
     const abort = new AbortController();
     void api<{ allowed: boolean; memory?: Memory }>(
-      '/memories/' + memory.id + '/preview-as/' + viewer,
+      ownedPath('/memories/' + memory.id + '/preview-as/' + viewer, memory.owner_id),
       { signal: abort.signal },
     )
-      .then(setPreview)
+      .then((value) => {
+        if (!abort.signal.aborted) {
+          setPreview(value);
+        }
+      })
       .catch((e) => {
         if (!abort.signal.aborted) {
           setError(errorMessage(e));
         }
       });
     return () => abort.abort();
-  }, [viewer, memory.id, memory.version]);
+  }, [viewer, memory.id, memory.owner_id, memory.version]);
   return (
     <div className="audience-preview">
       {!error && (

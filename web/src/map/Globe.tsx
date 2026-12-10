@@ -6,6 +6,7 @@ import type { StyleSpecification, Map as MapInstance, SymbolLayerSpecification }
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { Compass, Crosshair, Minus, Plus, RotateCcw, View, SlidersHorizontal } from 'lucide-react';
 import type { Location, MapConfig, MapPreferences } from '../api/client';
+import type { ResourceRef } from '../api/owner';
 import {
   loadView,
   saveView,
@@ -37,18 +38,19 @@ export interface MapCommand {
   label?: string;
   highlight?: boolean;
 }
-export interface Pin {
+interface PinPosition {
   id: string;
   title: string;
   lon: number;
   lat: number;
-  type?: 'pin' | 'cluster';
   count?: number;
   cluster_token?: string;
   preview?: Preview;
   previews?: Preview[];
   bounds?: { west: number; south: number; east: number; north: number };
 }
+export type MemoryPin = PinPosition & ResourceRef & { type?: 'pin' };
+export type Pin = MemoryPin | (PinPosition & { type: 'cluster'; owner_id?: never });
 interface Props {
   config: MapConfig;
   preferences?: MapPreferences;
@@ -61,7 +63,7 @@ interface Props {
   onMapMoveStart: () => void;
   pinsScope: string;
   onPick: (location: Location) => void;
-  onSelect: (id: string) => void;
+  onSelect: (memory: ResourceRef) => void;
   onCluster: (token: string) => void;
   onViewport: (bounds: {
     west: number;
@@ -441,8 +443,15 @@ export function Globe(props: Props) {
             return;
           }
           memoryLayer.current?.closeFan();
-          if (!callbacks.current.picking && targets[0]?.properties?.id) {
-            callbacks.current.onSelect(String(targets[0].properties.id));
+          const properties = targets[0]?.properties;
+          if (
+            !callbacks.current.picking &&
+            typeof properties?.id === 'string' &&
+            typeof properties.owner_id === 'string' &&
+            properties.id &&
+            properties.owner_id
+          ) {
+            callbacks.current.onSelect({ id: properties.id, owner_id: properties.owner_id });
             return;
           }
           if (callbacks.current.picking) {

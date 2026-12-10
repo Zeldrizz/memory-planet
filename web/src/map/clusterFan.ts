@@ -2,7 +2,8 @@ import type { Map as GlobeMap } from 'maplibre-gl';
 import { t } from '../i18n/locale';
 import { previewURL } from '../features/media/preview';
 import { cameraLimits } from './camera';
-import type { Pin } from './Globe';
+import type { MemoryPin, Pin } from './Globe';
+import type { ResourceRef } from '../api/owner';
 import { clusterLeaves } from './clusterLeaves';
 import {
   fanLayout,
@@ -16,7 +17,7 @@ import { mapItemKey } from './previewMarkers';
 const duration = 360;
 const svgNS = 'http://www.w3.org/2000/svg';
 type Leaf = {
-  pin: Pin;
+  pin: MemoryPin;
   button: HTMLButtonElement;
   line: SVGLineElement;
   offset: ScreenPoint;
@@ -47,7 +48,7 @@ export class ClusterFan {
 
   constructor(
     private map: GlobeMap,
-    private select: (id: string) => void,
+    private select: (memory: ResourceRef) => void,
     private openList: (token: string) => void,
     private expanded: (key: string | undefined) => void,
   ) {
@@ -230,10 +231,10 @@ export class ClusterFan {
     return fanLayout(pin.count ?? 0, anchor, area, obstacles);
   }
 
-  private createLeaf(pin: Pin, index: number, offset: ScreenPoint): Leaf {
+  private createLeaf(pin: MemoryPin, index: number, offset: ScreenPoint): Leaf {
     const button = this.control(pin.title || t('Воспоминание'), '', () => {
       this.close(false);
-      this.select(pin.id);
+      this.select({ id: pin.id, owner_id: pin.owner_id });
     });
     button.className = 'memory-fan-leaf';
     button.title = pin.title || t('Воспоминание');

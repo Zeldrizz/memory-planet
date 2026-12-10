@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryPanel } from './MemoryPanel';
 import { api, type Memory, type Session } from '../../api/client';
@@ -39,10 +40,10 @@ const original: Memory = {
   },
 };
 let stored: Memory;
-function openPanel(onClose = vi.fn()) {
+function openPanel(onClose = vi.fn(), overrides: Partial<ComponentProps<typeof MemoryPanel>> = {}) {
   return render(
     <MemoryPanel
-      id="memory"
+      target={{ id: 'memory', owner_id: 'owner' }}
       session={session}
       categories={[]}
       tags={[]}
@@ -54,6 +55,7 @@ function openPanel(onClose = vi.fn()) {
       onClose={onClose}
       onSaved={() => {}}
       onFocus={() => {}}
+      {...overrides}
     />,
   );
 }
@@ -67,10 +69,11 @@ beforeEach(() => {
     },
   );
   vi.mocked(api).mockImplementation(async (path, options) => {
-    if (path.endsWith('/unpublish')) {
+    const pathname = new URL(path, 'https://memoryplanet.test').pathname;
+    if (pathname.endsWith('/unpublish')) {
       stored = { ...stored, state: 'DRAFT', version: stored.version + 1 };
     }
-    if (path.endsWith('/publish')) {
+    if (pathname.endsWith('/publish')) {
       stored = { ...stored, state: 'PUBLISHED', version: stored.version + 1 };
     }
     if (options?.method === 'DELETE') {
@@ -107,7 +110,10 @@ describe('memory actions and local date preservation', () => {
     expect(view.getByRole('group', { name: 'Снятие с публикации' }).textContent).toContain(
       'сохранятся в разделе «Черновики»',
     );
-    expect(api).not.toHaveBeenCalledWith('/memories/memory/unpublish', expect.anything());
+    expect(api).not.toHaveBeenCalledWith(
+      '/memories/memory/unpublish?owner_id=owner',
+      expect.anything(),
+    );
     fireEvent.click(view.getByRole('button', { name: 'Отмена' }));
     expect(stored.state).toBe('PUBLISHED');
     fireEvent.click(view.getByRole('button', { name: 'Снять с публикации' }));
@@ -129,7 +135,7 @@ describe('memory actions and local date preservation', () => {
         'Восстановить его можно из корзины в течение 30 дней.',
       );
       expect(api).not.toHaveBeenCalledWith(
-        '/memories/memory',
+        '/memories/memory?owner_id=owner',
         expect.objectContaining({ method: 'DELETE' }),
       );
       fireEvent.click(view.getByRole('button', { name: 'Отмена' }));
@@ -139,13 +145,16 @@ describe('memory actions and local date preservation', () => {
       fireEvent.click(view.getByRole('button', { name: 'В корзину' }));
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(api).toHaveBeenCalledTimes(2);
-      expect(api).toHaveBeenCalledWith('/memories/memory', {
+      expect(api).toHaveBeenCalledWith('/memories/memory?owner_id=owner', {
         method: 'DELETE',
         version: { kind: 'memory', id: 'memory', value: 1 },
       });
-      expect(api).not.toHaveBeenCalledWith('/memories/memory/unpublish', expect.anything());
       expect(api).not.toHaveBeenCalledWith(
-        '/memories/memory',
+        '/memories/memory/unpublish?owner_id=owner',
+        expect.anything(),
+      );
+      expect(api).not.toHaveBeenCalledWith(
+        '/memories/memory?owner_id=owner',
         expect.objectContaining({ method: 'PATCH' }),
       );
     },
@@ -169,7 +178,7 @@ describe('memory actions and local date preservation', () => {
     await waitFor(() => expect(stored.location).toBeNull());
     expect(stored.state).toBe('DRAFT');
     expect(api).not.toHaveBeenCalledWith(
-      '/memories/memory',
+      '/memories/memory?owner_id=owner',
       expect.objectContaining({ method: 'DELETE' }),
     );
   });
@@ -181,7 +190,7 @@ describe('memory actions and local date preservation', () => {
     fireEvent.submit(view.container.querySelector('form')!);
     await waitFor(() => expect(stored.title).toBe('My pending edit'));
     expect(api).toHaveBeenCalledWith(
-      '/memories/memory',
+      '/memories/memory?owner_id=owner',
       expect.objectContaining({
         method: 'PATCH',
         version: { kind: 'memory', id: 'memory', value: 3 },
@@ -197,7 +206,7 @@ describe('memory actions and local date preservation', () => {
     await view.findByRole('alert');
     expect((view.getByLabelText('Название') as HTMLInputElement).value).toBe('My pending edit');
     expect(api).not.toHaveBeenCalledWith(
-      '/memories/memory',
+      '/memories/memory?owner_id=owner',
       expect.objectContaining({ method: 'PATCH' }),
     );
     expect(stored.title).toBe('Changed elsewhere');
@@ -332,5 +341,92 @@ describe('memory actions and local date preservation', () => {
     await act(async () => polls.at(-1)!());
     await waitFor(() => expect(view.queryByRole('status')).toBeNull());
     expect(view.queryByText('Настройки видимости сохранены.')).toBeNull();
+  });
+});
+
+describe('shared memory storage routing', () => {
+  it('creates, reads and publishes a new memory at the album owner, not the editor', async () => {
+    const dispatch = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (
+        options?.method === 'POST' &&
+        new URL(path, 'https://memoryplanet.test').pathname === '/memories'
+      ) {
+        expect(path).toBe('/memories?owner_id=album-owner');
+        expect(options.body).toEqual(
+          expect.objectContaining({ collection_ids: ['shared'], tag_ids: [] }),
+        );
+        expect(options.body).not.toHaveProperty('category_id');
+        stored = {
+          ...original,
+          owner_id: 'album-owner',
+          created_by: 'editor',
+          can_edit: true,
+          state: 'DRAFT',
+          collection_ids: ['shared'],
+        };
+      }
+      return dispatch(path, options);
+    });
+    const saved = vi.fn();
+    const view = openPanel(vi.fn(), {
+      target: 'new',
+      session: { user: { id: 'editor' } } as Session,
+      collections: [
+        {
+          id: 'shared',
+          owner_id: 'album-owner',
+          name: 'Общий',
+          can_edit: true,
+          description: '',
+          version: 1,
+          is_private_system: false,
+          group_ids: [],
+          memory_count: 0,
+        },
+      ],
+      initialCollection: 'shared',
+      picked: original.location,
+      onSaved: saved,
+    });
+    fireEvent.change(view.getByLabelText('Название'), { target: { value: 'Общая прогулка' } });
+    fireEvent.submit(view.container.querySelector('form')!);
+    await waitFor(() =>
+      expect(saved).toHaveBeenCalledWith(
+        expect.objectContaining({ owner_id: 'album-owner', state: 'PUBLISHED' }),
+      ),
+    );
+    const requests = vi.mocked(api).mock.calls.filter(([path]) => path.startsWith('/memories'));
+    expect(requests.length).toBeGreaterThanOrEqual(4);
+    for (const [path] of requests) {
+      expect(new URL(path, 'https://memoryplanet.test').searchParams.getAll('owner_id')).toEqual([
+        'album-owner',
+      ]);
+    }
+  });
+
+  it('retains the shared owner for a contributor edit and the attachment version check', async () => {
+    stored = { ...original, owner_id: 'album-owner', created_by: 'editor', can_edit: true };
+    const view = openPanel(vi.fn(), {
+      target: { id: stored.id, owner_id: stored.owner_id },
+      session: { user: { id: 'editor' } } as Session,
+    });
+    fireEvent.click(await view.findByRole('button', { name: 'Редактировать' }));
+    fireEvent.change(view.getByLabelText('Название'), { target: { value: 'Совместная правка' } });
+    stored = { ...stored, version: 3 };
+    fireEvent.submit(view.container.querySelector('form')!);
+    await waitFor(() => expect(stored.title).toBe('Совместная правка'));
+    expect(api).toHaveBeenCalledWith(
+      '/memories/memory?owner_id=album-owner',
+      expect.objectContaining({
+        method: 'PATCH',
+        version: { kind: 'memory', id: 'memory', value: 3 },
+      }),
+    );
+    for (const [path] of vi.mocked(api).mock.calls) {
+      expect(new URL(path, 'https://memoryplanet.test').searchParams.get('owner_id')).toBe(
+        'album-owner',
+      );
+    }
   });
 });
