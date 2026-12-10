@@ -50,6 +50,42 @@ func TestNativeReadJourneys(t *testing.T) {
 	if err = client.Authenticate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	baseline, _ := nativeBaseline(t, ctx, client)
+	reads, err := NewReads(client, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, which := range []journey.Scenario{journey.Globe, journey.List, journey.Card} {
+		if elapsed, err := reads.Run(ctx, which); err != nil || elapsed <= 0 {
+			t.Fatal("real read journey failed", which, err)
+		}
+	}
+	// An actual missing baseline record must fail all relevant observations;
+	// probes must not automatically recreate it and disguise the data loss.
+	path = "/api/v1/memories/" + baseline.Records[0].ID + "?owner_id=" + baseline.OwnerID
+	meta, err := client.JSON(ctx, "GET", path, nil, nil, publicapi.Call{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.JSON(ctx, "DELETE", path, nil, nil, publicapi.Call{Key: uuid.NewString(), ETag: meta.ETag, Want: []int{200, 202}}); err != nil {
+		t.Fatal("owned loss scenario failed", err)
+	}
+	for _, which := range []journey.Scenario{journey.Globe, journey.List} {
+		if _, err = reads.Run(ctx, which); !errors.Is(err, ErrResponse) {
+			t.Fatal("missing baseline was not detected in data", which, err)
+		}
+	}
+	_, err = reads.Run(ctx, journey.Card)
+	var failure *publicapi.Error
+	if !errors.As(err, &failure) || failure.Kind != publicapi.Status || failure.Status != 404 {
+		t.Fatal("missing saved card was not detected", err)
+	}
+	fmt.Fprintln(os.Stdout, `{"baseline_records":50,"read_journeys":3,"baseline_loss_detected":3}`)
+}
+
+func nativeBaseline(t *testing.T, ctx context.Context, client *publicapi.Client) (Baseline, string) {
+	t.Helper()
+	var err error
 	var categories struct {
 		Items []struct {
 			ID      string `json:"id"`
@@ -96,34 +132,5 @@ func TestNativeReadJourneys(t *testing.T) {
 			t.Fatal("native publication failed", i, err)
 		}
 	}
-	reads, err := NewReads(client, baseline)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, which := range []journey.Scenario{journey.Globe, journey.List, journey.Card} {
-		if elapsed, err := reads.Run(ctx, which); err != nil || elapsed <= 0 {
-			t.Fatal("real read journey failed", which, err)
-		}
-	}
-	// An actual missing baseline record must fail all relevant observations;
-	// probes must not automatically recreate it and disguise the data loss.
-	path = "/api/v1/memories/" + baseline.Records[0].ID + "?owner_id=" + baseline.OwnerID
-	meta, err := client.JSON(ctx, "GET", path, nil, nil, publicapi.Call{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = client.JSON(ctx, "DELETE", path, nil, nil, publicapi.Call{Key: uuid.NewString(), ETag: meta.ETag, Want: []int{200, 202}}); err != nil {
-		t.Fatal("owned loss scenario failed", err)
-	}
-	for _, which := range []journey.Scenario{journey.Globe, journey.List} {
-		if _, err = reads.Run(ctx, which); !errors.Is(err, ErrResponse) {
-			t.Fatal("missing baseline was not detected in data", which, err)
-		}
-	}
-	_, err = reads.Run(ctx, journey.Card)
-	var failure *publicapi.Error
-	if !errors.As(err, &failure) || failure.Kind != publicapi.Status || failure.Status != 404 {
-		t.Fatal("missing saved card was not detected", err)
-	}
-	fmt.Fprintln(os.Stdout, `{"baseline_records":50,"read_journeys":3,"baseline_loss_detected":3}`)
+	return baseline, category
 }
