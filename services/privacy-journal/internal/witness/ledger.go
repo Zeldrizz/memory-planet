@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	wire "memoryplanet/contracts/privacy"
@@ -71,6 +72,15 @@ func (l *Ledger) Initialize(ctx context.Context) error {
 	if err == nil {
 		if current.Epoch != l.config.Epoch || current.Site != l.config.Site || current.Phase != "OPEN" {
 			return ErrFenced
+		}
+		heads, err := l.heads(ctx)
+		if err != nil {
+			return err
+		}
+		for _, head := range heads {
+			if head.Epoch != current.Epoch || head.Site != current.Site || head.Phase != "OPEN" {
+				return ErrFenced
+			}
 		}
 		return nil
 	}
@@ -197,15 +207,63 @@ func (l *Ledger) Read(ctx context.Context, receipt wire.Receipt) ([]byte, error)
 	return raw, nil
 }
 
+// readCurrentHead establishes a conditional read barrier. Even if a provider
+// returns a stale GET, its old ETag cannot pass the current object's CAS. The
+// unchanged body preserves the sequence, phase and chain; it adds no receipt.
+func (l *Ledger) readCurrentHead(ctx context.Context, partition int) (Head, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Head{}, err
+		}
+		raw, tag, err := l.objects.bulkGet(ctx, headKey(partition), 64<<10)
+		if err != nil {
+			return Head{}, err
+		}
+		var head Head
+		if decodeCanonical(raw, &head) != nil || head.validate(l.config, partition) != nil {
+			return Head{}, ErrCorrupt
+		}
+		_, err = l.objects.writeObject(ctx, l.objects.recovery, headKey(partition), raw, tag, false, "application/json")
+		if errors.Is(err, ErrPrecondition) {
+			wait := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				wait.Stop()
+				return Head{}, ctx.Err()
+			case <-wait.C:
+			}
+			continue
+		}
+		if err != nil {
+			return Head{}, err
+		}
+		return head, nil
+	}
+}
+
 // heads reads a fixed vector; each partition's chain below that tip is immutable.
 func (l *Ledger) heads(ctx context.Context) ([]Head, error) {
 	heads := make([]Head, l.config.Partitions)
-	for i := range heads {
-		head, _, err := l.readHead(ctx, i)
+	failures := make([]error, len(heads))
+	semaphore := make(chan struct{}, recoveryParallelism)
+	var group sync.WaitGroup
+	for partition := range heads {
+		group.Go(func() {
+			select {
+			case semaphore <- struct{}{}:
+			case <-ctx.Done():
+				failures[partition] = ctx.Err()
+				return
+			}
+			defer func() { <-semaphore }()
+			heads[partition], failures[partition] = l.readCurrentHead(ctx, partition)
+		})
+	}
+	group.Wait()
+	for _, err := range failures {
 		if err != nil {
 			return nil, err
 		}
-		heads[i] = head
 	}
 	return heads, nil
 }
