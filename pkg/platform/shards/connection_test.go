@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/platform/database"
 )
 
 func TestRuntimeConnectionModesPreserveVerifiedTLSAndRequireSCRAM(t *testing.T) {
@@ -33,7 +35,7 @@ func TestRuntimeConnectionModesPreserveVerifiedTLSAndRequireSCRAM(t *testing.T) 
 			t.Fatal("direct endpoint no longer requires SCRAM-PLUS")
 		}
 	}
-	migration, err := connectionConfiguration(strings.Replace(dsn, "_runtime:", "_migration:", 1), "discovery", "migration")
+	migration, err := database.DedicatedConfig(strings.Replace(dsn, "_runtime:", "_migration:", 1), "discovery", "migration")
 	if err != nil || migration.ConnConfig.ChannelBinding != "require" || migration.ConnConfig.RequireAuth != "scram-sha-256" {
 		t.Fatal("migration authentication differs from the direct primary policy")
 	}

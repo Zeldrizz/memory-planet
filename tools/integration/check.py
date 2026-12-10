@@ -9,12 +9,15 @@ import json
 import os
 import secrets
 import socket
+import ssl
+import struct
 import subprocess
 import tempfile
 import time
 import urllib.error
 import urllib.request
 import uuid
+import urllib.parse
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -52,6 +55,105 @@ def start_container(stack: ExitStack, name: str, *args: str) -> None:
     stack.callback(
         subprocess.run, ["docker", "stop", "--timeout", "10", name], capture_output=True
     )
+
+
+def configure_database_tls(container: str, state: Path) -> None:
+    command(
+        "docker",
+        "exec",
+        "--user",
+        "root",
+        container,
+        "install",
+        "-d",
+        "-m",
+        "0700",
+        "-o",
+        "postgres",
+        "-g",
+        "postgres",
+        "/run/memoryplanet-tls",
+        capture_output=True,
+    )
+    for filename in ("cert.pem", "key.pem", "ca.pem"):
+        command(
+            "docker",
+            "cp",
+            str(state / "pki/postgres" / filename),
+            container + ":/run/memoryplanet-tls/" + filename,
+            capture_output=True,
+        )
+    command(
+        "docker",
+        "exec",
+        "--user",
+        "root",
+        container,
+        "chown",
+        "-R",
+        "postgres:postgres",
+        "/run/memoryplanet-tls",
+        capture_output=True,
+    )
+    command(
+        "docker",
+        "exec",
+        "--user",
+        "root",
+        container,
+        "chmod",
+        "0600",
+        "/run/memoryplanet-tls/key.pem",
+        capture_output=True,
+    )
+    sql = """ALTER SYSTEM SET ssl='on';
+ALTER SYSTEM SET ssl_cert_file='/run/memoryplanet-tls/cert.pem';
+ALTER SYSTEM SET ssl_key_file='/run/memoryplanet-tls/key.pem';
+ALTER SYSTEM SET ssl_ca_file='/run/memoryplanet-tls/ca.pem';
+ALTER SYSTEM SET ssl_min_protocol_version='TLSv1.3';
+ALTER SYSTEM SET ssl_max_protocol_version='TLSv1.3';
+SELECT pg_reload_conf();
+"""
+    command(
+        "docker",
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-X",
+        "-q",
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        input=sql,
+        capture_output=True,
+    )
+    trust = ssl.create_default_context(cafile=str(state / "pki/postgres/ca.pem"))
+    trust.minimum_version = ssl.TLSVersion.TLSv1_3
+    trust.maximum_version = ssl.TLSVersion.TLSv1_3
+    port = int(published_port(container, 5432))
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as connection:
+                connection.sendall(struct.pack("!II", 8, 80877103))
+                if connection.recv(1) != b"S":
+                    raise OSError("database TLS is not ready")
+                with trust.wrap_socket(
+                    connection, server_hostname="127.0.0.1"
+                ) as secure:
+                    if secure.version() != "TLSv1.3":
+                        raise OSError("database TLS version mismatch")
+                    return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "isolated PostgreSQL did not enable verified TLS 1.3"
+                ) from None
+            time.sleep(0.1)
 
 
 def start_redis(stack: ExitStack, state: Path, env: dict, suffix: str) -> None:
@@ -365,7 +467,7 @@ def run(
         }
         private_write(state / "bootstrap.json", json.dumps(manifest))
         private_write(state / "postgres-password", secrets.token_urlsafe(32))
-        certificates(state)
+        certificates(state, key_algorithm="ec-p256")
         suffix = secrets.token_hex(5)
         database, broker = (
             f"mp-integration-sql-{suffix}",
@@ -397,6 +499,7 @@ def run(
             "max_prepared_transactions=32",
         )
         wait_database(database)
+        configure_database_tls(database, state)
         bootstrap_database(database, manifest)
         sql_port = published_port(database, 5432)
         env = dict(
@@ -404,7 +507,17 @@ def run(
             GOMAXPROCS="2",
             MP_FIXTURE_DIR=str(state),
             MP_RECOVERY_EPOCH=manifest["recovery_epoch"],
-            DATABASE_URL=f"postgresql://fixture_operator:{manifest['postgres_password']}@127.0.0.1:{sql_port}/postgres?sslmode=disable",
+            DATABASE_URL=(
+                f"postgresql://fixture_operator:{manifest['postgres_password']}@127.0.0.1:{sql_port}/postgres?"
+                + urllib.parse.urlencode(
+                    {
+                        "sslmode": "verify-full",
+                        "sslrootcert": str(state / "pki/postgres/ca.pem"),
+                        "channel_binding": "require",
+                        "require_auth": "scram-sha-256",
+                    }
+                )
+            ),
         )
         private_write(state / "nats.conf", json.dumps(broker_configuration(manifest)))
         start_container(

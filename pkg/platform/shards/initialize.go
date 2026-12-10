@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/platform/database"
 )
 
 // Initialize installs a shard's first placement after schema migrations. It is
@@ -27,7 +29,7 @@ func Initialize(ctx context.Context, dsn string, catalog *Catalog, shardID strin
 	if len(buckets) == 0 {
 		return errors.New("bootstrap shard has no assigned buckets")
 	}
-	configuration, err := connectionConfiguration(dsn, catalog.service, "migration")
+	configuration, err := database.DedicatedConfig(dsn, catalog.service, "migration")
 	if err != nil {
 		return err
 	}

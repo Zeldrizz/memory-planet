@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/platform/database"
 )
 
 type Migration struct{ Name, SQL string }
@@ -34,7 +36,7 @@ func Apply(ctx context.Context, dsn, service string, steps []Migration, policies
 			return errors.New("invalid migration sequence")
 		}
 	}
-	connection, err := pgx.Connect(ctx, dsn)
+	connection, err := database.OpenMigration(ctx, dsn, service)
 	if err != nil {
 		return errors.New("migration connection unavailable")
 	}
