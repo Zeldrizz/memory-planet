@@ -33,6 +33,15 @@ type Store struct {
 }
 
 func Open(directory string) (*Store, error) {
+	return OpenContext(context.Background(), directory)
+}
+
+// OpenContext bounds initialization with the caller's context. A successful
+// Store owns its independent lifetime and must still be closed explicitly.
+func OpenContext(ctx context.Context, directory string) (*Store, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if directory == "" {
 		return nil, fmt.Errorf("journal directory required")
 	}
@@ -60,7 +69,14 @@ func Open(directory string) (*Store, error) {
 		store.lock.Close()
 		return nil, fmt.Errorf("journal directory already has a writer")
 	}
-	if err = store.loadIndex(); err != nil {
+	if err = store.loadIndex(ctx); err != nil {
+		_ = store.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
 		_ = store.Close()
 		return nil, err
 	}

@@ -45,25 +45,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	storage, err := openJournal(logger, files)
-	if err != nil {
-		return err
-	}
-	defer storage.close()
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return errors.New("journal listener unavailable")
 	}
 	defer listener.Close()
-	logger.Info("privacy journal started", "transport", "mtls", "schema_version", 2, "mode", os.Getenv("MP_JOURNAL_MODE"))
-	return runtimehealth.Run(
-		ctx,
-		os.Getenv("MP_DIAGNOSTICS_ADDR"),
-		storage.ready,
-		func(ctx context.Context) error {
+	return superviseJournal(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"),
+		func(ctx context.Context) (journalRuntime, error) { return openJournal(ctx, logger, files) },
+		func(ctx context.Context, storage journalRuntime) error {
+			logger.Info("privacy journal started", "transport", "mtls", "schema_version", 2, "mode", os.Getenv("MP_JOURNAL_MODE"))
 			return servicehttp.Serve(ctx, listener, storage.handler, tlsConfig)
-		},
-	)
+		})
 }
 
 func main() {

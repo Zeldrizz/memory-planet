@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,7 +26,7 @@ type indexMarker struct {
 	LegacyDigest string `json:"legacy_digest,omitempty"`
 }
 
-func loadIndexMarker(directory string) (indexMarker, error) {
+func loadIndexMarker(ctx context.Context, directory string) (indexMarker, error) {
 	var marker indexMarker
 	path := filepath.Join(directory, "index.required")
 	raw, err := readSmallFile(path, 4096)
@@ -55,7 +56,7 @@ func loadIndexMarker(directory string) (indexMarker, error) {
 		return marker, err
 	}
 	marker = indexMarker{Version: 2, StoreID: uuid.NewString(), State: "PREPARING", Source: "legacy-files"}
-	digest, err := hashLegacyIndex(directory)
+	digest, err := hashLegacyIndex(ctx, directory)
 	if err == nil {
 		marker.Source = "legacy-index"
 		marker.LegacyDigest = digest
@@ -68,7 +69,7 @@ func loadIndexMarker(directory string) (indexMarker, error) {
 	return marker, nil
 }
 
-func hashLegacyIndex(directory string) (string, error) {
+func hashLegacyIndex(ctx context.Context, directory string) (string, error) {
 	file, err := os.Open(filepath.Join(directory, "receipts.index"))
 	if err != nil {
 		return "", err
@@ -78,7 +79,7 @@ func hashLegacyIndex(directory string) (string, error) {
 		return "", ErrCorrupt
 	}
 	digest := sha256.New()
-	if _, err = io.Copy(digest, file); err != nil {
+	if _, err = io.Copy(digest, startupReader{ctx: ctx, source: file}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
@@ -105,7 +106,10 @@ func writeIndexMarker(directory string, marker indexMarker) error {
 	return durableReplace(directory, "index.required", raw)
 }
 
-func (s *Store) buildIndex(marker indexMarker) error {
+func (s *Store) buildIndex(ctx context.Context, marker indexMarker) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	temporary := filepath.Join(s.dir, ".receipts-"+marker.StoreID+".building")
 	if info, err := os.Lstat(temporary); err == nil {
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
@@ -141,6 +145,9 @@ func (s *Store) buildIndex(marker indexMarker) error {
 	// leave a PREPARING index, never a partial index accepted as authoritative.
 	batch := make([]Receipt, 0, 256)
 	flush := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if len(batch) == 0 {
 			return nil
 		}
@@ -159,6 +166,9 @@ func (s *Store) buildIndex(marker indexMarker) error {
 		return err
 	}
 	appendReceipt := func(receipt Receipt) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, event, err := readEnvelope(filepath.Join(s.dir, receipt.ID+".json"), receipt.ID)
 		if err != nil || event.ID != receipt.ID || wire.HexHash(raw) != receipt.Reference {
 			return ErrCorrupt
@@ -173,10 +183,10 @@ func (s *Store) buildIndex(marker indexMarker) error {
 		return nil
 	}
 	if marker.Source == "legacy-index" {
-		if err = importLegacyIndex(s.dir, marker.LegacyDigest, appendReceipt); err != nil {
+		if err = importLegacyIndex(ctx, s.dir, marker.LegacyDigest, appendReceipt); err != nil {
 			return err
 		}
-	} else if err = importLegacyFiles(s.dir, appendReceipt); err != nil {
+	} else if err = importLegacyFiles(ctx, s.dir, appendReceipt); err != nil {
 		return err
 	}
 	if err = flush(); err != nil {
@@ -189,25 +199,31 @@ func (s *Store) buildIndex(marker indexMarker) error {
 		return err
 	}
 	closed = true
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if err = os.Rename(temporary, filepath.Join(s.dir, indexFilename)); err != nil {
 		return err
 	}
 	return syncDirectory(s.dir)
 }
 
-func importLegacyIndex(directory, digest string, appendReceipt func(Receipt) error) error {
+func importLegacyIndex(ctx context.Context, directory, digest string, appendReceipt func(Receipt) error) error {
 	file, err := os.Open(filepath.Join(directory, "receipts.index"))
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	hash := sha256.New()
-	decoder := json.NewDecoder(io.TeeReader(file, hash))
+	decoder := json.NewDecoder(io.TeeReader(startupReader{ctx: ctx, source: file}, hash))
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('{') {
 		return ErrCorrupt
 	}
 	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		token, err := decoder.Token()
 		if err != nil {
 			return ErrCorrupt
@@ -238,18 +254,24 @@ func importLegacyIndex(directory, digest string, appendReceipt func(Receipt) err
 	return nil
 }
 
-func importLegacyFiles(directory string, appendReceipt func(Receipt) error) error {
+func importLegacyFiles(ctx context.Context, directory string, appendReceipt func(Receipt) error) error {
 	root, err := os.Open(directory)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		names, err := root.Readdirnames(256)
 		if err != nil && err != io.EOF {
 			return err
 		}
 		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if !strings.HasSuffix(name, ".json") {
 				continue
 			}
@@ -266,4 +288,17 @@ func importLegacyFiles(directory string, appendReceipt func(Receipt) error) erro
 			return nil
 		}
 	}
+}
+
+// A legacy digest or JSON scan must not hide cancellation behind a large file.
+type startupReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r startupReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(buffer)
 }
