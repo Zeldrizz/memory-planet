@@ -34,7 +34,8 @@ def run_check(
         # client error type never includes cookies, credentials or signed URLs.
         for line in (checked.stdout + checked.stderr).splitlines():
             match = re.search(
-                r"native_(?:mutations_)?integration_test\.go:(\d+): (.{1,512})$", line
+                r"native_(?:mutations_integration|integration|runtime)_test\.go:(\d+): (.{1,512})$",
+                line,
             )
             if match:
                 emit(
@@ -142,6 +143,9 @@ def verify_mutations(binary, state, environment, origin, smtp, object_origin):
         "file_bytes": 5 << 20,
         "quota_restored": True,
         "access_revoked": True,
+        "daemon_slots_observed": 2,
+        "annual_history_reopened": True,
+        "daemon_restarted": True,
     }
     polls = result.pop("status_polls", None)
     unavailable = result.pop("cleanup_unavailable_reads", None)

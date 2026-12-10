@@ -161,6 +161,7 @@ func TestNativeMutationJourneys(t *testing.T) {
 	if _, err = reader.JSON(ctx, "GET", cycles.memoryPath(fixture.AccessRecord.ID), nil, nil, publicapi.Call{Want: []int{404}}); err != nil {
 		t.Fatal("reader remained authorized", err)
 	}
-	proof, _ := json.Marshal(map[string]any{"read_journeys": 3, "mutation_journeys": 3, "reopened_cycles": 3, "file_bytes": len(cycles.payload), "quota_restored": true, "access_revoked": true, "status_polls": polls, "cleanup_unavailable_reads": cleanupUnavailable})
+	nativeRuntime(t, ctx, input.Origin, input.Objects, input.Owner, input.Reader, baseline, fixture)
+	proof, _ := json.Marshal(map[string]any{"read_journeys": 3, "mutation_journeys": 3, "reopened_cycles": 3, "file_bytes": len(cycles.payload), "quota_restored": true, "access_revoked": true, "status_polls": polls, "cleanup_unavailable_reads": cleanupUnavailable, "daemon_slots_observed": 2, "annual_history_reopened": true, "daemon_restarted": true})
 	fmt.Fprintln(os.Stdout, string(proof))
 }
