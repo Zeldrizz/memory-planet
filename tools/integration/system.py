@@ -656,6 +656,34 @@ def import_catalogue(
     return sha
 
 
+def configure_runtime_poolers(stack, state, dependencies, configs):
+    from pooler import POOLER_IMAGE, start_pooler
+
+    nodes = {node["id"]: node for node in dependencies.nodes}
+    index = 0
+    for service in sorted(SQL_SERVICES):
+        path = Path(configs[service]["MP_SHARD_CATALOG_FILE"])
+        catalog = json.loads(path.read_text())
+        for endpoint in catalog["shards"]:
+            credential = path.parent / endpoint["dsn_file"]
+            dsn = start_pooler(
+                stack,
+                state,
+                nodes[endpoint["id"]],
+                dependencies.token,
+                index,
+                POOLER_IMAGE,
+                credential_file=credential,
+                server_connections=API_SHARD_CONNECTIONS,
+            )
+            # Migration DSNs and their catalogue remain direct and untouched.
+            private_write(credential, dsn, replace=True)
+            endpoint["connection_mode"] = "transaction_pool"
+            index += 1
+        private_write(path, json.dumps(catalog), replace=True)
+    emit("actual_runtime_poolers_ready", poolers=index, services=len(SQL_SERVICES))
+
+
 def start_applications(
     processes: Processes, artifacts: Artifacts, configs: dict, listeners: Listeners
 ):
@@ -777,7 +805,14 @@ def failure_diagnostics(state: Path, dependencies: Dependencies):
             )
 
 
-def run(postgres_image: str, codec_image: str, cities_archive: Path, *, browser=False):
+def run(
+    postgres_image: str,
+    codec_image: str,
+    cities_archive: Path,
+    *,
+    browser=False,
+    poolers=False,
+):
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
     shards.local_docker_only()
@@ -812,12 +847,19 @@ def run(postgres_image: str, codec_image: str, cities_archive: Path, *, browser=
             env=configs["media"],
             timeout=20,
         )
+        if poolers:
+            configure_runtime_poolers(stack, state, dependencies, configs)
         processes = Processes(state)
         # Stop applications before removing their dependencies and private files.
         stack.callback(processes.close)
         start_applications(processes, artifacts, configs, listeners)
         wait_for_apis(state, processes, configs, addresses)
-        emit("actual_services_ready", services=len(SERVICES), sql_primaries=2)
+        emit(
+            "actual_services_ready",
+            services=len(SERVICES),
+            sql_primaries=2,
+            database_transport="transaction_pool" if poolers else "direct",
+        )
         from system_scenarios import exercise
         from system_sharing import exercise_shared
 
@@ -855,6 +897,11 @@ def main():
         action="store_true",
         help="Also exercise the actual SPA in local Chromium with signed S3 uploads",
     )
+    parser.add_argument(
+        "--poolers",
+        action="store_true",
+        help="Route every runtime SQL endpoint through actual verified-TLS PgBouncer; migrations stay direct",
+    )
     args = parser.parse_args()
     try:
         run(
@@ -862,6 +909,7 @@ def main():
             args.codec_tools_image,
             args.cities_archive,
             browser=args.browser,
+            poolers=args.poolers,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)

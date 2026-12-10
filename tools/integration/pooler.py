@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -15,7 +16,7 @@ import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import shards
 from check import published_port
@@ -34,8 +35,35 @@ def remove_network(name, token):
 
 
 def start_pooler(
-    stack, state, node, token, index, image, *, credential_file: Path, trust=False
+    stack,
+    state,
+    node,
+    token,
+    index,
+    image,
+    *,
+    credential_file: Path,
+    server_connections=1,
+    trust=False,
 ):
+    source = urlsplit(credential_file.read_text())
+    database = source.path.removeprefix("/")
+    if (
+        source.scheme != "postgresql"
+        or source.hostname != "127.0.0.1"
+        or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", database)
+        or not re.fullmatch(
+            r"mp_(identity|memories|media|discovery|archives)_runtime",
+            source.username or "",
+        )
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", source.password or "")
+        or parse_qs(source.query).get("sslmode") != ["verify-full"]
+        or not credential_file.resolve().is_relative_to(state.resolve())
+        or not 1 <= server_connections <= 16
+    ):
+        raise ValueError(
+            "pooler requires private loopback runtime credentials and bounded server connections"
+        )
     network = f"mp-pooler-net-{token}-{index}"
     shards.command(
         "docker", "network", "create", "--label", f"{shards.LABEL}={token}", network
@@ -59,14 +87,13 @@ def start_pooler(
     for name in ("ca.pem", "cert.pem", "key.pem"):
         shutil.copyfile(state / "pki/postgres" / name, directory / name)
         (directory / name).chmod(0o600)
-    source = urlsplit(credential_file.read_text())
     private_write(directory / "users.txt", f'"{source.username}" "{source.password}"\n')
     private_write(
         directory / "pgbouncer.ini",
         "\n".join(
             [
                 "[databases]",
-                "routing_core = host=postgres port=5432 dbname=routing_core",
+                f"{database} = host=postgres port=5432 dbname={database}",
                 "[pgbouncer]",
                 "listen_addr=0.0.0.0",
                 "listen_port=5432",
@@ -76,8 +103,8 @@ def start_pooler(
                 "auth_file=/run/pooler/users.txt",
                 "pool_mode=transaction",
                 "max_client_conn=30",
-                "default_pool_size=1",
-                "max_db_connections=1",
+                f"default_pool_size={server_connections}",
+                f"max_db_connections={server_connections}",
                 "reserve_pool_size=0",
                 "query_wait_timeout=2",
                 "server_connect_timeout=2",
@@ -140,7 +167,7 @@ def start_pooler(
     return urlunsplit(
         source._replace(
             netloc=f"{source.username}:{source.password}@127.0.0.1:{port}",
-            path="/routing_core",
+            path=source.path,
         )
     )
 
@@ -189,6 +216,12 @@ GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
 """,
             )
         entries = []
+        inputs = []
+        for index in range(2):
+            original = urlsplit((state / f"node-{index}.runtime.dsn").read_text())
+            path = state / f"node-{index}.pooler-input.dsn"
+            private_write(path, urlunsplit(original._replace(path="/routing_core")))
+            inputs.append(path)
         for index, node in enumerate(nodes):
             dsn = start_pooler(
                 stack,
@@ -197,7 +230,7 @@ GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
                 token,
                 index,
                 pooler_image,
-                credential_file=state / f"node-{index}.runtime.dsn",
+                credential_file=inputs[index],
             )
             filename = f"node-{index}.pooler.dsn"
             private_write(state / filename, dsn)
@@ -209,7 +242,7 @@ GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
             token,
             2,
             pooler_image,
-            credential_file=state / "node-0.runtime.dsn",
+            credential_file=inputs[0],
             trust=True,
         )
         private_write(state / "trust.pooler.dsn", untrusted)
