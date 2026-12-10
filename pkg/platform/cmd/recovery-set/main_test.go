@@ -194,6 +194,21 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restoreID := uuid.NewString()
+	target, err := verifiedSet.PrimaryTarget(media.Service+"/"+media.ID, restoreID, "mp_media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := target.Target()
+	if scope.ID != restoreID || scope.DatabaseID != media.DatabaseID ||
+		scope.TargetDatabase != "mp_media_r_"+strings.ReplaceAll(restoreID, "-", "") {
+		t.Fatal("physical primary scope differs from the verified set")
+	}
+	if err = target.Prepare(t.Context(), "postgres://postgres@pg-media-00-rw.memoryplanet-data.svc.cluster.local:5432/postgres?sslmode=verify-full"); err == nil ||
+		!strings.Contains(err.Error(), "isolated primary DNS name") {
+		t.Fatal("maintenance connection could use the original namespace", err)
+	}
+
 	binding := verifiedSet.MediaBinding()
 	activation := wire.ActivationPlan{
 		Stamp: wire.Stamp{SnapshotID: binding.SetID, SnapshotEpoch: binding.BarrierEpoch, Epoch: binding.TargetEpoch,

@@ -61,12 +61,14 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 			return runCut(ctx, args[1:], output)
 		case "activate":
 			return runActivation(ctx, args[1:], output)
+		case "prepare-primary":
+			return preparePrimary(ctx, args[1:], output)
 		case "postgres-values":
 			return postgresValues(ctx, args[1:], output)
 		}
 	}
 	if len(args) == 0 || args[0] != "seal" && args[0] != "verify" {
-		return errors.New("use recovery-set cut, seal, verify, postgres-values or activate")
+		return errors.New("use recovery-set cut, seal, verify, postgres-values, prepare-primary or activate")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
