@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,13 +65,31 @@ func (s *Store) ImportCities(
 		SELECT pg_advisory_xact_lock(716270011);
 
 		SET LOCAL statement_timeout = '60s';
-
-		DELETE FROM geodata.city_names;
-
-		DELETE FROM geodata.cities
 		`); e != nil {
 			return e
 		}
+		// The advisory lock serializes catalogue versions. An unchanged, fully
+		// imported version is retained even when a preparation Job is repeated.
+		e := tx.QueryRow(ctx, `
+            SELECT city_count
+            FROM geodata.catalog_version
+            WHERE singleton
+                AND sha256 = $1
+                AND city_count >= $2
+        `, expectedSHA, minimumRows).Scan(&count)
+		if e == nil {
+			return nil
+		}
+		if !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		if _, e = tx.Exec(ctx, `
+            DELETE FROM geodata.city_names;
+            DELETE FROM geodata.cities;
+        `); e != nil {
+			return e
+		}
+		count = 0
 		scan := bufio.NewScanner(io.LimitReader(reader, 128<<20+1))
 		scan.Buffer(make([]byte, 65536), 128<<10)
 		cities := make([][]any, 0, 1000)
@@ -148,7 +167,7 @@ func (s *Store) ImportCities(
 		if e := flush(); e != nil {
 			return e
 		}
-		_, e := tx.Exec(ctx, `
+		_, e = tx.Exec(ctx, `
 		INSERT INTO
 		    geodata.catalog_version (singleton, source_url, sha256, city_count)
 		VALUES

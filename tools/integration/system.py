@@ -725,19 +725,22 @@ def import_catalogue(
     state: Path, binary: Path, environment: dict, epoch: str, cities: Path
 ) -> str:
     sha = hashlib.sha256(cities.read_bytes()).hexdigest()
-    for i in range(2):
+    for _ in range(2):
         application_cli(
             binary,
-            "import-catalog",
+            "import-catalog-shards",
             str(cities),
             sha,
             env=environment
             | {
-                "MP_DATABASE_URL": (state / f"node-{i}.migration.dsn").read_text(),
+                "MP_MIGRATION_SHARD_CATALOG_FILE": str(
+                    state / "catalogues/discovery/migration.json"
+                ),
                 "MP_RECOVERY_EPOCH": epoch,
             },
-            timeout=90,
+            timeout=180,
         )
+    emit("actual_catalogue_preparation", primaries=2, repeated=True)
     return sha
 
 
