@@ -14,9 +14,10 @@ const cluster: Pin = {
 };
 const record = (id: string) => ({
   id,
+  owner_id: 'owner-' + id,
   title: id,
   location: { lon: 1, lat: 2 },
-  cover: { asset_id: id, variant_id: 'thumb-' + id },
+  cover: { owner_id: 'owner-' + id, asset_id: id, variant_id: 'thumb-' + id },
 });
 afterEach(() => vi.resetAllMocks());
 
@@ -27,7 +28,11 @@ test('loads every authorized page with the same signed token and cancellation si
   const signal = new AbortController().signal;
   const leaves = await clusterLeaves(cluster, signal);
   expect(leaves?.map((p) => p.id)).toEqual(['a', 'b']);
-  expect(leaves?.[0].preview).toEqual({ asset_id: 'a', variant_id: 'thumb-a' });
+  expect(leaves?.[0].preview).toEqual({
+    owner_id: 'owner-a',
+    asset_id: 'a',
+    variant_id: 'thumb-a',
+  });
   expect(api).toHaveBeenNthCalledWith(2, '/map/clusters/expand', {
     method: 'POST',
     body: { cluster_token: cluster.cluster_token, cursor: 'next', limit: 100 },

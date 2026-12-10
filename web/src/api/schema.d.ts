@@ -2487,6 +2487,8 @@ export interface components {
         };
         MapPreview: {
             /** Format: uuid */
+            owner_id: string;
+            /** Format: uuid */
             asset_id: string;
             /** Format: uuid */
             variant_id: string;

@@ -5,9 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium, expect } from '@playwright/test';
 
 const origin = process.env.E2E_ORIGIN ?? 'http://127.0.0.1:15174';
-assert.ok(
-  ['127.0.0.1', 'localhost'].includes(new URL(origin).hostname),
-);
+assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname));
 const directory = process.env.E2E_REPORT_DIR ?? '/tmp/memoryplanet-cluster-previews';
 await mkdir(directory, { recursive: true });
 const browser = await chromium.launch({
@@ -17,14 +15,13 @@ const browser = await chromium.launch({
 });
 const report = { passed: false, scenarios: [], errors: [] };
 const response = await browser.newContext();
-const configuration = await response.request.get(
-  'http://127.0.0.1:8080/api/v1/map/config',
-);
+const configuration = await response.request.get('http://127.0.0.1:8080/api/v1/map/config');
 assert.ok(configuration.ok());
 const config = await configuration.json();
 await response.close();
 const photo = await readFile(new URL('./fixtures/seoul-synthetic.jpg', import.meta.url));
 const covers = Array.from({ length: 10 }, (_, i) => ({
+  owner_id: 'map-check',
   asset_id: 'asset-' + i,
   variant_id: 'thumb-' + i,
 }));

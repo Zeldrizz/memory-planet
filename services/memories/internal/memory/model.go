@@ -289,6 +289,7 @@ type Bounds struct {
 }
 
 type MapPreview struct {
+	OwnerID   string `json:"owner_id"`
 	AssetID   string `json:"asset_id"`
 	VariantID string `json:"variant_id"`
 }

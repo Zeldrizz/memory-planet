@@ -4,9 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { chromium, expect } from '@playwright/test';
 
 const origin = process.env.E2E_ORIGIN ?? 'http://127.0.0.1:15176';
-assert.ok(
-  ['127.0.0.1', 'localhost'].includes(new URL(origin).hostname),
-);
+assert.ok(['127.0.0.1', 'localhost'].includes(new URL(origin).hostname));
 const directory = process.env.E2E_REPORT_DIR ?? '/tmp/memoryplanet-cluster-fan';
 await mkdir(directory, { recursive: true });
 const browser = await chromium.launch({
@@ -15,9 +13,7 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--disable-quic'],
 });
 const configResponse = await browser.newContext();
-const response = await configResponse.request.get(
-  'http://127.0.0.1:8080/api/v1/map/config',
-);
+const response = await configResponse.request.get('http://127.0.0.1:8080/api/v1/map/config');
 assert.ok(response.ok());
 const config = await response.json();
 await configResponse.close();
@@ -104,6 +100,7 @@ try {
                 bounds: { west: center[0], east: center[0], south: center[1], north: center[1] },
                 cluster_token: 'fan-fixture-' + count,
                 previews: records().map((_, i) => ({
+                  owner_id: 'map-check',
                   asset_id: 'asset-' + i,
                   variant_id: 'thumb-' + i,
                 })),

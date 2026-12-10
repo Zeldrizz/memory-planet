@@ -11,21 +11,23 @@ import (
 )
 
 func TestMapCellMergeUsesWeightedSumsAndNewestCover(t *testing.T) {
-	a := mapCell{size: 45, column: 4, row: 2, count: 2, id: uuid.NewString(), owner: uuid.NewString(), sumX: 4, sumY: 8, bounds: memory.Bounds{West: 1, South: 3, East: 3, North: 5},
-		coverAt: time.Unix(1, 0), coverID: uuid.NewString(), cover: &memory.MapPreview{AssetID: "a"}}
+	ownerA, ownerB := uuid.NewString(), uuid.NewString()
+	a := mapCell{size: 45, column: 4, row: 2, count: 2, id: uuid.NewString(), owner: ownerA, sumX: 4, sumY: 8, bounds: memory.Bounds{West: 1, South: 3, East: 3, North: 5},
+		coverAt: time.Unix(1, 0), coverID: uuid.NewString(), cover: &memory.MapPreview{OwnerID: ownerA, AssetID: "a"}}
 	b := a
+	b.owner = ownerB
 	b.count = 1
 	b.sumX = 8
 	b.sumY = 2
 	b.bounds = memory.Bounds{West: 8, South: 2, East: 8, North: 2}
 	b.coverAt = time.Unix(2, 0)
-	b.cover = &memory.MapPreview{AssetID: "b"}
+	b.cover = &memory.MapPreview{OwnerID: ownerB, AssetID: "b"}
 	merged := newMapCellMerge()
 	if err := merged.add([]mapCell{a, b}); err != nil {
 		t.Fatal(err)
 	}
 	items := merged.items()
-	if len(items) != 1 || items[0].count != 3 || items[0].sumX != 12 || items[0].sumY != 10 || items[0].cover.AssetID != "b" || items[0].bounds.West != 1 || items[0].bounds.East != 8 {
+	if len(items) != 1 || items[0].count != 3 || items[0].sumX != 12 || items[0].sumY != 10 || items[0].cover.AssetID != "b" || items[0].cover.OwnerID != ownerB || items[0].bounds.West != 1 || items[0].bounds.East != 8 {
 		t.Fatal(items)
 	}
 	bad := a

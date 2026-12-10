@@ -13146,7 +13146,17 @@
       },
       "MapPreview": {
         "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner_id",
+          "asset_id",
+          "variant_id"
+        ],
         "properties": {
+          "owner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "asset_id": {
             "type": "string",
             "format": "uuid"
@@ -13155,12 +13165,7 @@
             "type": "string",
             "format": "uuid"
           }
-        },
-        "required": [
-          "asset_id",
-          "variant_id"
-        ],
-        "additionalProperties": false
+        }
       },
       "AlbumMember": {
         "type": "object",

@@ -34,7 +34,7 @@ jsonb_build_object(
         )
     END,
     'cover', (
-        SELECT jsonb_build_object('asset_id', cover.asset_id, 'variant_id', cover.variant_id)
+        SELECT jsonb_build_object('owner_id', cover.owner_id, 'asset_id', cover.asset_id, 'variant_id', cover.variant_id)
         FROM (` + memoryCoverSelection + `) cover
         WHERE m.state<>'TRASHED'
     )

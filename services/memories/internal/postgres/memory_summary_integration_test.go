@@ -103,6 +103,9 @@ func TestMemoryListSelectsSummariesAndKeepsFullCard(t *testing.T) {
 		}
 		if item.ID == ids[0] {
 			covered = item.Cover != nil && item.Cover.AssetID == asset && item.Cover.VariantID == variant
+			if covered {
+				assertPreviewOwner(t, *item.Cover, owner)
+			}
 		}
 	}
 	if !covered {

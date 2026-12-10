@@ -3,7 +3,7 @@ package postgres
 // One deterministic current-generation cover per visible memory. All map and
 // list projections share this selection so their thumbnail preference agrees.
 const memoryCoverSelection = `
-    SELECT a.id::text AS asset_id, v->>'id' AS variant_id
+    SELECT a.owner_id::text AS owner_id, a.id::text AS asset_id, v->>'id' AS variant_id
     FROM app.attachment_slots a
     CROSS JOIN LATERAL jsonb_array_elements(coalesce(nullif(a.descriptor->'variants','null'::jsonb),'[]'::jsonb)) v
     WHERE a.memory_id=m.id AND a.memory_generation=m.lifecycle_generation

@@ -11,6 +11,7 @@ export type LibraryNode = components['schemas']['LibraryNode'];
 export type Operation = components['schemas']['Operation'];
 export type MediaVariant = components['schemas']['MediaVariant'];
 export type MediaAsset = components['schemas']['MediaAsset'];
+export type MapPreview = components['schemas']['MapPreview'];
 
 let csrf = '';
 export function setCSRF(value: string) {

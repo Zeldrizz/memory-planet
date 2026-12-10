@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+
 	"memoryplanet/memories/internal/memory"
 )
 
@@ -33,10 +34,10 @@ func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Fil
 	}
 	args := append(filterArgs(actor, filter), encoded, candidates)
 	rows, err := s.Pool.Query(ctx, `
-        SELECT g.index, cover.asset_id, cover.variant_id
+        SELECT g.index, cover.owner_id, cover.asset_id, cover.variant_id
         FROM jsonb_to_recordset($19::jsonb) AS g(index int,memory_id uuid,size float8,"column" bigint,row bigint)
         CROSS JOIN LATERAL (
-            SELECT chosen.asset_id, chosen.variant_id
+            SELECT chosen.owner_id, chosen.asset_id, chosen.variant_id
             FROM app.memories m
             CROSS JOIN LATERAL (`+memoryCoverSelection+`) chosen
             WHERE (`+filterSQL+`)
@@ -59,7 +60,7 @@ func (s *Store) mapPreviews(ctx context.Context, actor string, filter memory.Fil
 	for rows.Next() {
 		var index int
 		var preview memory.MapPreview
-		if err = rows.Scan(&index, &preview.AssetID, &preview.VariantID); err != nil {
+		if err = rows.Scan(&index, &preview.OwnerID, &preview.AssetID, &preview.VariantID); err != nil {
 			return err
 		}
 		item := &items[index]

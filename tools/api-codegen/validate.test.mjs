@@ -46,9 +46,12 @@ test('memory lists accept summaries and reject full record payloads', () => {
 
 
 test('cluster cover pages reject full summaries and more than one initial map cover',()=>{
-  const cover={asset_id:'00000000-0000-4000-8000-000000000001',variant_id:'00000000-0000-4000-8000-000000000002'}
+  const cover={owner_id:'00000000-0000-4000-8000-000000000003',asset_id:'00000000-0000-4000-8000-000000000001',variant_id:'00000000-0000-4000-8000-000000000002'}
   const validate=(items)=>validateResponse('POST','/api/v1/map/clusters/previews',200,'application/json',{items})
   assert.doesNotThrow(()=>validate([cover]))
+  const { owner_id, ...unroutable } = cover
+  assert.throws(()=>validate([unroutable]),/owner_id/)
+  assert.throws(()=>validate([{...cover,owner_id:'not-a-uuid'}]),/uuid/)
   assert.throws(()=>validate([{...cover,body_excerpt:'Not a cover field'}]),/additional properties/)
   assert.throws(()=>validate(Array.from({length:101},()=>cover)),/100/)
   const map=(previews)=>validateResponse('GET','/api/v1/map/memories',200,'application/json',{
