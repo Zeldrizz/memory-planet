@@ -31,6 +31,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return migrations.Apply(deadline, os.Getenv("MP_DATABASE_URL"))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "configure-cors" {
+		storage, err := config.LoadObjectStorage()
+		if err != nil {
+			return err
+		}
+		deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return s3store.New(storage).ConfigureCORS(deadline, os.Getenv("MP_PUBLIC_ORIGIN"))
+	}
 	if handled, err := shardCommand(ctx, os.Args[1:]); handled {
 		return err
 	}
@@ -38,7 +47,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) > 1 {
 		role = os.Args[1]
 	}
-	if len(os.Args) > 2 || (role != "api" && role != "transfer-worker" && role != "codec-worker" && role != "control-worker" && role != "configure-cors") {
+	if len(os.Args) > 2 || (role != "api" && role != "transfer-worker" && role != "codec-worker" && role != "control-worker") {
 		return errors.New("unknown Media command")
 	}
 	cfg, err := config.Load()
@@ -46,11 +55,6 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	blobs := s3store.New(cfg.Storage)
-	if role == "configure-cors" {
-		deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		return blobs.ConfigureCORS(deadline, os.Getenv("MP_PUBLIC_ORIGIN"))
-	}
 	repositories, err := app.OpenRepositories(ctx, cfg)
 	if err != nil {
 		return err
