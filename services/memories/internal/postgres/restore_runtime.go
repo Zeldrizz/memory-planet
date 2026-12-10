@@ -56,7 +56,7 @@ func ReconcileRestoreRuntime(ctx context.Context, tx pgx.Tx) (wire.RuntimeResult
 	var invalid bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.jobs
  WHERE state IN ('PENDING','RUNNING','RETRY_WAIT','FAILED')
- AND kind NOT IN ('PRIVACY_JOURNAL','UPLOAD_SAGA','ATTACHMENT_ACTION','ECONOMY_COMMAND'))`).Scan(&invalid); err != nil {
+ AND kind NOT IN ('PRIVACY_JOURNAL','UPLOAD_SAGA','ATTACHMENT_ACTION','ECONOMY_COMMAND','ASSET_REFRESH'))`).Scan(&invalid); err != nil {
 		return out, err
 	}
 	if invalid {

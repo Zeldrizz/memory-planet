@@ -28,6 +28,7 @@ type Actions interface {
 	Apply(context.Context, attachment.Action) (attachment.ActionReceipt, error)
 }
 type Server struct {
+	ReadyAssets        ReadyAssets
 	Audit              AuditQueries
 	ImportFiles        ImportFiles
 	ImportBudgets      ImportBudgets
@@ -61,6 +62,7 @@ type Server struct {
 
 func (s Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.readyAssetRoutes(mux)
 	s.auditRoutes(mux)
 	s.archiveRoutes(mux)
 	s.importSourceRoutes(mux)

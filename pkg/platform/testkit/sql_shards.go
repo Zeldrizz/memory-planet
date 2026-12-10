@@ -40,9 +40,9 @@ func SQLShards(t *testing.T, database string) SQLShardFixture {
 		"mp_memories_library_reads", "mp_memories_relations", "mp_memories_social", "mp_memories_map",
 		"mp_memories_projection_pages", "mp_memories_map_index", "mp_memories_attachments", "mp_memories_uploads",
 		"mp_memories_materials", "mp_memories_economy", "mp_memories_actions", "mp_memories_archives",
-		"mp_memories_owner_services", "mp_memories_jobs", "mp_memories_deletions", "mp_memories_requests", "mp_memories_http", "mp_memories_process", "mp_memories_replays":
+		"mp_memories_owner_services", "mp_memories_jobs", "mp_memories_deletions", "mp_memories_requests", "mp_memories_http", "mp_memories_process", "mp_memories_replays", "mp_memories_ready":
 		databaseOwner = "memories"
-	case "mp_media", "mp_media_jobs", "mp_media_capacity", "mp_media_quotas", "mp_media_policy", "mp_media_workflows", "mp_media_repairs", "mp_media_inventory", "mp_media_runtime", "mp_media_process", "mp_media_codec_image", "mp_media_codec_video", "mp_media_quota_pressure":
+	case "mp_media", "mp_media_jobs", "mp_media_capacity", "mp_media_quotas", "mp_media_policy", "mp_media_workflows", "mp_media_repairs", "mp_media_inventory", "mp_media_runtime", "mp_media_process", "mp_media_codec_image", "mp_media_codec_video", "mp_media_quota_pressure", "mp_media_ready":
 		databaseOwner = "media"
 	case "mp_archives", "mp_archives_runtime", "mp_archives_process":
 		databaseOwner = "archives"
