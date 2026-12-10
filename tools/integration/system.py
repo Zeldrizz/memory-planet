@@ -330,6 +330,7 @@ class Artifacts:
     codec_prefix: list[str]
     web: Path
     journey_client: Path | None = None
+    journey_reads: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -414,7 +415,7 @@ def build_artifacts(
         env=environment,
         timeout=180,
     )
-    journey_client = None
+    journey_client = journey_reads = None
     if journeys:
         journey_client = state / "journey-http-check"
         shards.command(
@@ -428,7 +429,19 @@ def build_artifacts(
             env=environment,
             timeout=180,
         )
-    return Artifacts(binaries, parser, prefix, web, journey_client)
+        journey_reads = state / "journey-read-check"
+        shards.command(
+            "go",
+            "test",
+            "-c",
+            "-race",
+            "-o",
+            str(journey_reads),
+            "./services/journey-prober/internal/scenario",
+            env=environment,
+            timeout=180,
+        )
+    return Artifacts(binaries, parser, prefix, web, journey_client, journey_reads)
 
 
 def start_broker(
@@ -1285,6 +1298,7 @@ def run(
 
                 verify_http_client(
                     artifacts.journey_client,
+                    artifacts.journey_reads,
                     state,
                     environment,
                     origin,
