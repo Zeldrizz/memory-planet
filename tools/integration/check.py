@@ -439,6 +439,7 @@ def run(
     selected: list[str] | None = None,
     pattern: str | None = None,
     verbose: bool = False,
+    postgres_only: bool = False,
 ) -> int:
     os.umask(0o077)
     if postgres_image is None:
@@ -521,35 +522,36 @@ def run(
                 )
             ),
         )
-        # Keep the normal 512 MiB stream and reserve room for isolated restore
-        # epochs. This changes only the disposable fixture, not stream policy.
-        private_write(
-            state / "nats.conf",
-            json.dumps(broker_configuration(manifest, max_file_bytes=640 << 20)),
-        )
-        start_container(
-            stack,
-            broker,
-            "--memory=128m",
-            "--cpus=1",
-            "--tmpfs",
-            "/data:rw,size=768m",
-            "-p",
-            "127.0.0.1::4222",
-            "-v",
-            f"{state}/nats.conf:/etc/nats/nats.conf:ro",
-            "-v",
-            f"{state}/pki/nats:/run/workload:ro",
-            NATS_IMAGE,
-            "-c",
-            "/etc/nats/nats.conf",
-        )
-        env["MP_TEST_NATS_URL"] = f"tls://127.0.0.1:{published_port(broker,4222)}"
-        env["MP_TEST_NATS_STREAM_REPLICAS"] = "1"
-        env["MP_TEST_NATS_STREAM_MAX_BYTES"] = str(512 << 20)
-        command("go", "run", "./tools/integration/broker.go", env=env)
-        start_redis(stack, state, env, suffix)
-        env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
+        if not postgres_only:
+            # Keep the normal 512 MiB stream and reserve room for isolated restore
+            # epochs. This changes only the disposable fixture, not stream policy.
+            private_write(
+                state / "nats.conf",
+                json.dumps(broker_configuration(manifest, max_file_bytes=640 << 20)),
+            )
+            start_container(
+                stack,
+                broker,
+                "--memory=128m",
+                "--cpus=1",
+                "--tmpfs",
+                "/data:rw,size=768m",
+                "-p",
+                "127.0.0.1::4222",
+                "-v",
+                f"{state}/nats.conf:/etc/nats/nats.conf:ro",
+                "-v",
+                f"{state}/pki/nats:/run/workload:ro",
+                NATS_IMAGE,
+                "-c",
+                "/etc/nats/nats.conf",
+            )
+            env["MP_TEST_NATS_URL"] = f"tls://127.0.0.1:{published_port(broker,4222)}"
+            env["MP_TEST_NATS_STREAM_REPLICAS"] = "1"
+            env["MP_TEST_NATS_STREAM_MAX_BYTES"] = str(512 << 20)
+            command("go", "run", "./tools/integration/broker.go", env=env)
+            start_redis(stack, state, env, suffix)
+            env["MP_TEST_JOURNAL_URL"] = start_journal(stack, state, env)
         packages = selected or [
             "./contracts/...",
             "./pkg/platform/...",
@@ -558,7 +560,7 @@ def run(
                 for owner in (*OWNERS, "web-bff", "privacy-journal")
             ],
         ]
-        if any(
+        if not postgres_only and any(
             package == "./services/..."
             or package.startswith("./services/privacy-journal")
             for package in packages
@@ -568,6 +570,14 @@ def run(
             env["MP_TEST_WITNESS_STORE"] = str(
                 start_witness_store(stack, state / "witness")
             )
+        if postgres_only:
+            # Never inherit endpoints from an unrelated old test session.
+            env = {
+                key: value
+                for key, value in env.items()
+                if not key.startswith("MP_TEST_")
+            }
+            return postgres_cases(packages, pattern, env)
         print(
             "Running integration tests with isolated PostgreSQL, mTLS NATS, TLS Redis and privacy journal.",
             flush=True,
@@ -594,6 +604,44 @@ def run(
         return result.returncode
 
 
+def postgres_cases(packages: list[str], pattern: str, env: dict) -> int:
+    """Run explicit SQL cases; no skipped or empty selection can count as a pass."""
+    from go_results import GoResults
+
+    args = [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-tags=integration",
+        "-p",
+        "1",
+        "-parallel",
+        "2",
+        "-timeout",
+        "10m",
+        "-run",
+        pattern,
+        *packages,
+    ]
+    print(
+        "Running selected PostgreSQL-only cases; skipped tests are failures.",
+        flush=True,
+    )
+    results = GoResults()
+    checked = subprocess.run(
+        args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=620
+    )
+    for line in checked.stdout.splitlines():
+        results.consume(line)
+    if checked.stderr:
+        print(checked.stderr, end="", flush=True)
+    code = results.exit_code(checked.returncode)
+    if code and checked.returncode == 0:
+        print("SQL selection was empty, skipped, incomplete or invalid.", flush=True)
+    return code
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -609,7 +657,14 @@ def main() -> int:
     parser.add_argument(
         "--verbose", action="store_true", help="Show individual tests and measurements"
     )
+    parser.add_argument(
+        "--postgres-only",
+        action="store_true",
+        help="Only PostgreSQL for explicit --package/--run cases; fail if any selected test is skipped",
+    )
     options = parser.parse_args()
+    if options.postgres_only and (not options.package or not options.run):
+        parser.error("--postgres-only requires explicit --package and --run")
     for package in options.package or []:
         if not package.startswith(
             ("./contracts", "./pkg/platform", "./services/")
@@ -617,7 +672,11 @@ def main() -> int:
             parser.error("--package must select a package inside this repository")
     try:
         return run(
-            options.postgres_image, options.package, options.run, options.verbose
+            options.postgres_image,
+            options.package,
+            options.run,
+            options.verbose,
+            options.postgres_only,
         )
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         # Commands carry no passwords, but raw child output can contain SQL.
