@@ -1,0 +1,18 @@
+environment: prod
+mode: cluster
+zone: ru-6a
+zones: [ru-6a, ru-6b, ru-6c]
+shards: 9
+server:
+  # Reserve room for replication buffers, fragmentation and a snapshot fork.
+  maxMemoryBytes: 25769803776
+  backlogBytes: 134217728
+  ioThreads: 2
+  storage: 80Gi
+  resources:
+    requests: {cpu: '2', memory: 64Gi}
+    limits: {cpu: '4', memory: 64Gi}
+exporter:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}

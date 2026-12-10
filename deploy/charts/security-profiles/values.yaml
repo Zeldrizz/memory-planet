@@ -1,0 +1,16 @@
+image:
+  repository: ghcr.io/zeldrizz/memory-planet-security-profiles
+  tag: 1.0.0
+  pullPolicy: IfNotPresent
+nodeSelector:
+  memoryplanet.io/workload: application
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+    ephemeral-storage: 128Mi
+imagePullSecrets: []

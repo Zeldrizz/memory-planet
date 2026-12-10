@@ -1,0 +1,7 @@
+journalCheckpoint:
+  enabled: false
+gateway:
+  enabled: false
+  namespace: istio-ingress
+  hostname: memoryplanet.example.org
+  credentialSecret: memoryplanet-public-tls

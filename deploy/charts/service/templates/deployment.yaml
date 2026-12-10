@@ -1,0 +1,174 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "memoryplanet.name" . }}
+  labels:
+    {{- include "memoryplanet.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  minReadySeconds: 10
+  progressDeadlineSeconds: {{ .Values.progressDeadlineSeconds }}
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        memoryplanet.io/revision: {{ .Values.deploymentRevision | quote }}
+        sidecar.istio.io/inject: "true"
+        sidecar.istio.io/nativeSidecar: "true"
+        proxy.istio.io/config: '{"holdApplicationUntilProxyStarts":true,"terminationDrainDuration":"35s"}'
+        sidecar.istio.io/proxyCPU: "100m"
+        sidecar.istio.io/proxyMemory: "128Mi"
+    spec:
+      serviceAccountName: {{ include "memoryplanet.name" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- if .Values.topology.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          nodeAffinityPolicy: Honor
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- end }}
+      containers:
+        - name: application
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: MP_DIAGNOSTICS_ADDR
+              value: "0.0.0.0:{{ .Values.diagnosticsPort }}"
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "existingEnvSecret is required" .Values.existingEnvSecret }}
+          ports:
+            {{- if .Values.service.enabled }}
+            - name: api
+              containerPort: {{ .Values.service.port }}
+            {{- end }}
+            - name: diagnostics
+              containerPort: {{ .Values.diagnosticsPort }}
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: diagnostics
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: diagnostics
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: diagnostics
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            {{- if .Values.sandbox.enabled }}
+            seccompProfile:
+              type: Localhost
+              localhostProfile: memoryplanet/worker-v1.json
+            appArmorProfile:
+              type: Localhost
+              localhostProfile: memoryplanet-worker-v1
+            {{- end }}
+          volumeMounts:
+            - name: tls
+              mountPath: /run/tls
+              readOnly: true
+            {{- if .Values.existingKeysSecret }}
+            - name: keys
+              mountPath: /run/keys
+              readOnly: true
+            {{- end }}
+            {{- if .Values.existingShardSecret }}
+            - name: shards
+              mountPath: /run/shards
+              readOnly: true
+            {{- end }}
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ required "existingTLSSecret is required" .Values.existingTLSSecret }}
+            defaultMode: 0440
+        {{- if .Values.existingKeysSecret }}
+        - name: keys
+          secret:
+            secretName: {{ .Values.existingKeysSecret }}
+            defaultMode: 0440
+            items:
+              {{- range .Values.keyFiles }}
+              - {key: {{ . | quote }}, path: {{ . | quote }}}
+              {{- end }}
+        {{- end }}
+        {{- if .Values.existingShardSecret }}
+        - name: shards
+          secret:
+            secretName: {{ .Values.existingShardSecret }}
+            defaultMode: 0440
+        {{- end }}
+        - name: scratch
+          {{- if .Values.scratch.storageClassName }}
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                volumeMode: Filesystem
+                storageClassName: {{ .Values.scratch.storageClassName | quote }}
+                resources:
+                  requests:
+                    storage: {{ .Values.scratch.sizeLimit | quote }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.scratch.sizeLimit }}
+          {{- end }}

@@ -1,0 +1,136 @@
+environment: prod
+nodeSelector:
+  memoryplanet.io/workload: data
+postgresql:
+  image: ghcr.io/zeldrizz/memory-planet-postgres:1.0.0
+  instances: 3
+  storageClass: fast-retain
+  synchronous: true
+  antiAffinity: true
+  owners:
+    identity:
+      shards: 64
+      storage: 64Gi
+      spatial: false
+      backupHour: 0
+      sharedBuffers: 6GB
+      resources:
+        requests:
+          cpu: '6'
+          memory: 24Gi
+        limits:
+          cpu: '8'
+          memory: 32Gi
+    memories:
+      shards: 64
+      storage: 256Gi
+      spatial: true
+      backupHour: 4
+      sharedBuffers: 6GB
+      resources:
+        requests:
+          cpu: '6'
+          memory: 24Gi
+        limits:
+          cpu: '8'
+          memory: 32Gi
+    media:
+      shards: 16
+      storage: 512Gi
+      spatial: false
+      backupHour: 8
+      sharedBuffers: 2GB
+      resources:
+        requests:
+          cpu: '2'
+          memory: 8Gi
+        limits:
+          cpu: '4'
+          memory: 12Gi
+    discovery:
+      shards: 16
+      storage: 128Gi
+      spatial: true
+      backupHour: 12
+      sharedBuffers: 2GB
+      resources:
+        requests:
+          cpu: '4'
+          memory: 16Gi
+        limits:
+          cpu: '6'
+          memory: 24Gi
+    archives:
+      shards: 1
+      storage: 64Gi
+      spatial: false
+      backupHour: 16
+      sharedBuffers: 2GB
+      resources:
+        requests:
+          cpu: '2'
+          memory: 8Gi
+        limits:
+          cpu: '4'
+          memory: 12Gi
+  certificates:
+    serverCASecret: workload-ca
+    serverTLSSecret: postgres-server-tls
+  pooler:
+    instances: 3
+    resources:
+      requests:
+        cpu: 500m
+        memory: 5Gi
+      limits:
+        cpu: '2'
+        memory: 6Gi
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+    maxClientConnections: 2048
+    maxDatabaseConnections: 48
+    defaultPoolSize: 32
+    maxPacketBytes: 2097152
+  backup:
+    enabled: true
+    endpoint: https://s3.ru-1.storage.selcloud.ru
+    bucket: memoryplanet-project-prod-backup
+    credentialSecret: postgres-backup-s3
+    retention: 30d
+nats:
+  image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+  replicas: 3
+  storage: 512Gi
+  storageClass: fast-retain
+  antiAffinity: true
+  recoveryEpoch: 59217b1c-5801-4e31-9918-a2434c4a31aa
+  streamMaxBytes: 274877906944
+  maxFileBytes: 412316860416
+  clientTLSSecret: nats-client-tls
+  routeTLSSecret: nats-route-tls
+  consumers:
+    identity: []
+    memories:
+    - memories-media-events-v1
+    media:
+    - media-lifecycle-v1
+    discovery:
+    - discovery-projector-v1
+    archives: []
+  resources:
+    requests:
+      cpu: 2000m
+      memory: 4Gi
+    limits:
+      cpu: 4000m
+      memory: 8Gi
+  bootstrap:
+    image: ghcr.io/zeldrizz/memory-planet-discovery:1.0.0
+    existingTLSSecret: nats-operator-tls
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+imagePullSecrets: []

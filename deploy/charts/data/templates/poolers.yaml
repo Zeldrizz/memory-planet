@@ -1,0 +1,58 @@
+{{- range $owner, $database := .Values.postgresql.owners }}
+{{- range $shard := until (int $database.shards) }}
+{{- $cluster := printf "pg-%s-%02d" $owner $shard }}
+{{- $name := printf "%s-pooler" $cluster }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    memoryplanet.io/owner: {{ $owner }}
+spec:
+  cluster:
+    name: {{ $cluster }}
+  instances: {{ $.Values.postgresql.pooler.instances }}
+  type: rw
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      max_client_conn: {{ $.Values.postgresql.pooler.maxClientConnections | quote }}
+      default_pool_size: {{ $.Values.postgresql.pooler.defaultPoolSize | quote }}
+      max_db_connections: {{ $.Values.postgresql.pooler.maxDatabaseConnections | quote }}
+      reserve_pool_size: "0"
+      query_wait_timeout: "2"
+      max_prepared_statements: "0"
+      max_packet_size: {{ $.Values.postgresql.pooler.maxPacketBytes | quote }}
+      server_tls_sslmode: verify-full
+      server_tls_protocols: tlsv1.3
+  template:
+    metadata:
+      labels:
+        memoryplanet.io/pooler: {{ $name }}
+    spec:
+      nodeSelector:
+        {{- toYaml $.Values.nodeSelector | nindent 8 }}
+      {{- if $.Values.postgresql.antiAffinity }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: topology.kubernetes.io/zone
+              labelSelector:
+                matchLabels:
+                  memoryplanet.io/pooler: {{ $name }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: pgbouncer
+          image: {{ $.Values.postgresql.pooler.image | quote }}
+          resources:
+            {{- toYaml $.Values.postgresql.pooler.resources | nindent 12 }}
+{{- end }}
+{{- end }}

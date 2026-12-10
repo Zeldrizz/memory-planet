@@ -1,0 +1,28 @@
+environment: dev
+namespaces:
+  memoryplanet-app:
+    security: restricted
+    injection: true
+  memoryplanet-data:
+    security: restricted
+    injection: false
+  memoryplanet-ops:
+    security: restricted
+    injection: true
+  istio-system:
+    security: privileged
+    injection: false
+  istio-ingress:
+    security: restricted
+    injection: true
+  monitoring:
+    security: baseline
+    injection: false
+  database-system:
+    security: restricted
+    injection: false
+storage:
+  name: fast-retain
+  type: fast2.ru-6
+  zones:
+  - ru-6b

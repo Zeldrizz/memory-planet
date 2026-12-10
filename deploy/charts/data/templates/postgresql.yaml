@@ -1,0 +1,143 @@
+{{- range $owner, $database := .Values.postgresql.owners }}
+{{- range $shard := until (int $database.shards) }}
+{{- $name := printf "pg-%s-%02d" $owner $shard }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    memoryplanet.io/owner: {{ $owner }}
+    memoryplanet.io/shard: {{ $shard | quote }}
+spec:
+  instances: {{ $.Values.postgresql.instances }}
+  {{- with $.Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  imageName: {{ $.Values.postgresql.image | quote }}
+  enableSuperuserAccess: true
+  superuserSecret:
+    name: db-{{ $owner }}-admin
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  startDelay: 120
+  stopDelay: 60
+  smartShutdownTimeout: 30
+  switchoverDelay: 30
+  failoverDelay: 0
+  enablePDB: true
+  storage:
+    size: {{ $database.storage }}
+    storageClass: {{ $.Values.postgresql.storageClass }}
+    resizeInUseVolumes: true
+  resources:
+    {{- toYaml $database.resources | nindent 4 }}
+  affinity:
+    nodeSelector:
+      {{- toYaml $.Values.nodeSelector | nindent 6 }}
+    enablePodAntiAffinity: {{ $.Values.postgresql.antiAffinity }}
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  certificates:
+    serverCASecret: {{ $.Values.postgresql.certificates.serverCASecret }}
+    serverTLSSecret: {{ $.Values.postgresql.certificates.serverTLSSecret }}
+  postgresql:
+    shared_preload_libraries: [pg_stat_statements]
+    parameters:
+      shared_buffers: {{ $database.sharedBuffers | quote }}
+      max_connections: "300"
+      max_prepared_transactions: "64"
+      idle_in_transaction_session_timeout: 30s
+      statement_timeout: 5s
+      archive_timeout: 60s
+      password_encryption: scram-sha-256
+      ssl_min_protocol_version: TLSv1.3
+      ssl_max_protocol_version: TLSv1.3
+      wal_compression: "on"
+      log_statement: none
+      log_min_duration_statement: "-1"
+    pg_hba:
+      - hostnossl all all all reject
+    {{- if $.Values.postgresql.synchronous }}
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+    {{- end }}
+  bootstrap:
+    initdb:
+      database: mp_{{ $owner }}
+      owner: mp_{{ $owner }}_owner
+      dataChecksums: true
+      {{- if $database.spatial }}
+      postInitTemplateSQL:
+        - CREATE EXTENSION IF NOT EXISTS postgis;
+      {{- end }}
+      postInitSQL:
+        - REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+        - REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
+      postInitApplicationSQL:
+        - CREATE ROLE mp_{{ $owner }}_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+        - CREATE ROLE mp_{{ $owner }}_migration NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+        - REVOKE ALL ON DATABASE mp_{{ $owner }} FROM PUBLIC;
+        - GRANT CONNECT ON DATABASE mp_{{ $owner }} TO mp_{{ $owner }}_runtime, mp_{{ $owner }}_migration;
+        - REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+        - CREATE SCHEMA app AUTHORIZATION mp_{{ $owner }}_owner;
+        - CREATE SCHEMA runtime AUTHORIZATION mp_{{ $owner }}_owner;
+        - GRANT USAGE ON SCHEMA app, runtime TO mp_{{ $owner }}_runtime;
+  managed:
+    roles:
+      - name: mp_{{ $owner }}_owner
+        ensure: present
+        login: false
+        superuser: false
+        disablePassword: true
+      - name: mp_{{ $owner }}_runtime
+        ensure: present
+        login: true
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 256
+        passwordSecret:
+          name: db-{{ $owner }}-runtime
+      - name: mp_{{ $owner }}_migration
+        ensure: present
+        login: true
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        inRoles: [mp_{{ $owner }}_owner]
+        connectionLimit: 8
+        passwordSecret:
+          name: db-{{ $owner }}-migration
+  monitoring:
+    enablePodMonitor: true
+  {{- if $.Values.postgresql.backup.enabled }}
+  backup:
+    target: prefer-standby
+    retentionPolicy: {{ $.Values.postgresql.backup.retention | quote }}
+    barmanObjectStore:
+      destinationPath: {{ printf "s3://%s/postgres/%s" $.Values.postgresql.backup.bucket $name | quote }}
+      endpointURL: {{ $.Values.postgresql.backup.endpoint | quote }}
+      s3Credentials:
+        accessKeyId:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_SECRET_ACCESS_KEY
+      wal:
+        compression: gzip
+        maxParallel: 4
+      data:
+        compression: gzip
+        jobs: 2
+  {{- end }}
+{{- end }}
+{{- end }}

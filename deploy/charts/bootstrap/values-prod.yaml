@@ -1,0 +1,11 @@
+recoveryEpoch: 59217b1c-5801-4e31-9918-a2434c4a31aa
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: '2'
+    memory: 1Gi
+    ephemeral-storage: 256Mi
+publicOrigin: https://memoryplanet.example.org

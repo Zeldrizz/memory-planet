@@ -1,0 +1,36 @@
+# A common release owns configuration and services; each zone has a separate
+# release so Terraform can wait for full recovery before updating the next zone.
+role: common
+deploymentRevision: local
+environment: dev
+mode: single
+zone: ru-6b
+zones: [ru-6b]
+shards: 1
+nodeSelector:
+  memoryplanet.io/workload: data
+imagePullSecrets: []
+credentialsSecret: redis-credentials
+serverTLSSecret: redis-server-tls
+operatorTLSSecret: redis-operator-tls
+exporterTLSSecret: redis-exporter-tls
+server:
+  image: redis:8.12.1-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434
+  maxMemoryBytes: 268435456
+  backlogBytes: 16777216
+  ioThreads: 1
+  storage: 1Gi
+  storageClass: fast-retain
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: '1', memory: 768Mi}
+exporter:
+  image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+bootstrap:
+  image: ghcr.io/zeldrizz/memory-planet-discovery:1.0.0
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}

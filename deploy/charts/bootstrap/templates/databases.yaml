@@ -1,0 +1,75 @@
+{{- if eq .Values.phase "databases" }}
+{{- range $owner, $settings := .Values.owners }}
+{{- $fingerprint := dict "owner" $owner "values" $.Values | toJson | sha256sum | trunc 12 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s-%s" $.Release.Name $owner $fingerprint }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    app.kubernetes.io/component: bootstrap
+    memoryplanet.io/owner: {{ $owner }}
+spec:
+  parallelism: 1
+  completions: 1
+  podReplacementPolicy: Failed
+  backoffLimit: 10
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ printf "bootstrap-%s" $owner }}
+        app.kubernetes.io/part-of: memoryplanet
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: {{ $.Release.Name }}
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      terminationGracePeriodSeconds: 30
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml $.Values.nodeSelector | nindent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- $command := ternary "initialize-shards" "migrate-shards" $.Values.initializePlacement }}
+      {{- if eq $owner "identity" }}
+        {{- $command = ternary "bootstrap-genesis" "migrate-shards" $.Values.initializePlacement }}
+      {{- end }}
+      {{- if and (eq $owner "media") $.Values.initializePlacement }}
+      initContainers:
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "schema-and-placement" "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "archive-capacity" "image" $settings.image "args" (list "initialize-archive-capacity" ($.Values.archiveCapacityBytes | int64 | toString))) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-policy" "image" $settings.image "args" (list "initialize-quota-policy")) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-coordinator" "image" $settings.image "args" (list "initialize-quota-coordinator")) | nindent 10 | trim }}
+      {{- $command = "initialize-runtime" }}
+      {{- end }}
+      containers:
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "prepare" "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+      volumes:
+        - name: migration
+          secret:
+            secretName: {{ $settings.existingMigrationSecret }}
+            defaultMode: 0440
+        - name: database-ca
+          secret:
+            secretName: {{ $.Values.databaseCASecret }}
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+        - name: work
+          emptyDir:
+            sizeLimit: 128Mi
+{{- end }}
+{{- end }}

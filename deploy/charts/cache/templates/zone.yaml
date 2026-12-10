@@ -1,0 +1,156 @@
+{{- if eq .Values.role "zone" }}
+{{- if not (has .Values.zone .Values.zones) }}{{ fail "cache zone must belong to the configured zones" }}{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-{{ .Values.zone }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/part-of: memoryplanet
+spec:
+  serviceName: redis-headless
+  replicas: {{ .Values.shards }}
+  podManagementPolicy: Parallel
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+      memoryplanet.io/cache-zone: {{ .Values.zone }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+        app.kubernetes.io/part-of: memoryplanet
+        memoryplanet.io/cache-zone: {{ .Values.zone }}
+      annotations:
+        sidecar.istio.io/inject: "false"
+        memoryplanet.io/deployment-revision: {{ .Values.deploymentRevision | quote }}
+        checksum/config: {{ include "cache.configuration" . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "cache.podSecurity" . | nindent 8 }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+        topology.kubernetes.io/zone: {{ .Values.zone }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+              memoryplanet.io/cache-zone: {{ .Values.zone }}
+      containers:
+        - name: redis
+          image: {{ .Values.server.image }}
+          command: [sh, /etc/redis-config/start.sh]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+          ports:
+            - {name: redis-tls, containerPort: 6379}
+            - {name: redis-bus, containerPort: 16379}
+          startupProbe:
+            exec: {command: [sh, /etc/redis-config/health.sh]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 120
+          readinessProbe:
+            # Fresh nodes permit the first bootstrap. Existing replicas must
+            # finish synchronization before another copy can be evicted.
+            exec: {command: [sh, /etc/redis-config/health.sh, ready]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: {command: [sh, /etc/redis-config/health.sh]}
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 6
+          securityContext:
+            {{- include "cache.security" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: local-config, mountPath: /run/local}
+            - {name: config, mountPath: /etc/redis-config, readOnly: true}
+            - {name: credentials, mountPath: /run/credentials, readOnly: true}
+            - {name: server-tls, mountPath: /run/server-tls, readOnly: true}
+        - name: exporter
+          image: {{ .Values.exporter.image }}
+          args:
+            - --redis.addr=rediss://localhost:6379
+            - --redis.user=exporter
+            - --redis.password-file=/run/exporter-credentials/passwords.json
+            - --tls-ca-cert-file=/run/exporter-tls/ca.crt
+            - --tls-client-cert-file=/run/exporter-tls/tls.crt
+            - --tls-client-key-file=/run/exporter-tls/tls.key
+            - --redis-only-metrics=true
+            - --config-command=-
+            - --exclude-slowlog-metrics=true
+            - --exclude-commandlog-metrics=true
+            - --disable-exporting-key-values=true
+            - --redact-config-metrics=true
+            - --disable-scrape-endpoint=true
+            - --connection-timeout=2s
+          ports:
+            - {name: metrics, containerPort: 9121}
+          readinessProbe:
+            httpGet: {path: /, port: metrics}
+            periodSeconds: 10
+          securityContext:
+            {{- include "cache.security" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.exporter.resources | nindent 12 }}
+          volumeMounts:
+            - {name: exporter-credentials, mountPath: /run/exporter-credentials, readOnly: true}
+            - {name: exporter-tls, mountPath: /run/exporter-tls, readOnly: true}
+      volumes:
+        - name: local-config
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - name: config
+          configMap: {name: redis-config}
+        - name: credentials
+          secret:
+            secretName: {{ .Values.credentialsSecret }}
+            defaultMode: 0440
+            items:
+              {{- range list "discovery" "operator" "replicator" "exporter" "health" }}
+              - {key: {{ . }}-password, path: {{ . }}-password}
+              {{- end }}
+        - name: server-tls
+          secret: {secretName: {{ .Values.serverTLSSecret }}, defaultMode: 0440}
+        - name: exporter-credentials
+          secret:
+            secretName: {{ .Values.credentialsSecret }}
+            defaultMode: 0440
+            items:
+              - {key: exporter-passwords.json, path: passwords.json}
+        - name: exporter-tls
+          secret: {secretName: {{ .Values.exporterTLSSecret }}, defaultMode: 0440}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.server.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.server.storage }}
+{{- end }}

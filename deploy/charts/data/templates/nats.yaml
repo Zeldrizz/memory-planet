@@ -1,0 +1,186 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: nats
+  ports:
+    - name: nats-tls
+      port: 4222
+      targetPort: client
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats-headless
+  namespace: {{ .Release.Namespace }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: nats
+  ports:
+    - name: routes
+      port: 6222
+      targetPort: routes
+    - name: monitor
+      port: 8222
+      targetPort: monitor
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nats
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: nats-headless
+  replicas: {{ .Values.nats.replicas }}
+  podManagementPolicy: Parallel
+  revisionHistoryLimit: 3
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nats
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nats
+        app.kubernetes.io/part-of: memoryplanet
+      annotations:
+        sidecar.istio.io/inject: "false"
+        memoryplanet.io/deployment-revision: {{ .Values.deploymentRevision | quote }}
+        checksum/config: {{ include (print $.Template.BasePath "/nats-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- if .Values.nats.antiAffinity }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: topology.kubernetes.io/zone
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: nats
+      {{- end }}
+      containers:
+        - name: nats
+          image: {{ .Values.nats.image }}
+          args: ["--config", "/etc/nats/nats.conf", "--name", "$(POD_NAME)"]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ROUTE_ADVERTISE
+              value: "$(POD_NAME).nats-headless.{{ .Release.Namespace }}.svc.cluster.local:6222"
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: routes
+              containerPort: 6222
+            - name: monitor
+              containerPort: 8222
+          startupProbe:
+            httpGet:
+              path: /healthz?js-server-only=true
+              port: monitor
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /healthz?js-server-only=true
+              port: monitor
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz?js-enabled-only=true
+              port: monitor
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - /bin/sh
+                  - -ec
+                  - |
+                    nats-server --signal ldm=/tmp/nats.pid
+                    sleep 35
+          resources:
+            {{- toYaml .Values.nats.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/nats
+              readOnly: true
+            - name: client-tls
+              mountPath: /run/client
+              readOnly: true
+            - name: route-tls
+              mountPath: /run/routes
+              readOnly: true
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: nats-config
+        - name: client-tls
+          secret:
+            secretName: {{ .Values.nats.clientTLSSecret }}
+            defaultMode: 0440
+        - name: route-tls
+          secret:
+            secretName: {{ .Values.nats.routeTLSSecret }}
+            defaultMode: 0440
+        - name: scratch
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.nats.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.nats.storage }}
+{{- if gt (int .Values.nats.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: nats-quorum
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nats
+{{- end }}

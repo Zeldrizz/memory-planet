@@ -1,0 +1,73 @@
+{{- if ge (int64 .Values.nats.streamMaxBytes) (int64 .Values.nats.maxFileBytes) }}
+{{- fail "NATS stream capacity must leave headroom within the server file-store limit" }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nats-bootstrap
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nats-bootstrap
+        app.kubernetes.io/part-of: memoryplanet
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: configure
+          image: {{ .Values.nats.bootstrap.image }}
+          args: ["configure-broker"]
+          env:
+            - name: MP_NATS_URL
+              value: "tls://nats.{{ .Release.Namespace }}.svc.cluster.local:4222"
+            - name: MP_RECOVERY_EPOCH
+              value: {{ .Values.nats.recoveryEpoch | quote }}
+            - name: MP_NATS_STREAM_REPLICAS
+              value: {{ .Values.nats.replicas | quote }}
+            - name: MP_NATS_STREAM_MAX_BYTES
+              value: {{ .Values.nats.streamMaxBytes | int64 | quote }}
+            - name: MP_TLS_CERT_FILE
+              value: /run/tls/tls.crt
+            - name: MP_TLS_KEY_FILE
+              value: /run/tls/tls.key
+            - name: MP_TLS_CA_FILE
+              value: /run/tls/ca.crt
+          resources:
+            {{- toYaml .Values.nats.bootstrap.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tls
+              mountPath: /run/tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Values.nats.bootstrap.existingTLSSecret }}
+            defaultMode: 0440
