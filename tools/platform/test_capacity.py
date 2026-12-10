@@ -133,6 +133,43 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             inventory([deployment, deployment])
 
+    def test_hard_host_anti_affinity_requires_distinct_real_nodes(self):
+        spec = pod(
+            "100m",
+            "128Mi",
+            affinity={
+                "podAntiAffinity": {
+                    "requiredDuringSchedulingIgnoredDuringExecution": [
+                        {
+                            "topologyKey": "kubernetes.io/hostname",
+                            "labelSelector": {"matchLabels": {"app": "test"}},
+                        }
+                    ],
+                }
+            },
+        )
+        (workload,) = inventory(
+            [
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "metadata": {"name": "test"},
+                    "spec": {"replicas": 2, "template": {"spec": spec}},
+                }
+            ]
+        )
+        self.assertTrue(workload.spread_hosts)
+        self.assertFalse(workload.anti_zone)
+        nodes = [
+            Node(name, "a", "data", Resources(1000, 1024)) for name in ("one", "two")
+        ]
+        place([(workload, "a")] * 2, nodes)
+        self.assertTrue(all(node.pods[workload.key] == 1 for node in nodes))
+        with self.assertRaisesRegex(ValueError, "cannot place"):
+            place(
+                [(workload, "a")] * 2, [Node("one", "a", "data", Resources(1000, 1024))]
+            )
+
     def test_unmodeled_placement_constraint_fails(self):
         for spec in (
             pod(nodeSelector={"gpu": "yes"}),

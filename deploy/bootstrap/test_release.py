@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -18,7 +19,7 @@ import catalogues
 from files import read, write
 from material import openssl
 from prepare import initialize
-from release import assemble, validate
+from release import assemble, validate, require_peer_region, peer_bundle
 from release_config import Inputs, load
 from release_material import ROOT, public_certificate
 
@@ -234,8 +235,63 @@ class ReleaseTest(unittest.TestCase):
         for region in ("ru-6", "ru-1"):
             self.assertEqual(
                 {p.name for p in (self.target / "peers" / region).iterdir()},
-                {"tls.crt", "tls.key", "ca.crt"},
+                {"tls.crt", "tls.key", "ca.crt", "secrets.json"},
             )
+
+    def test_regional_bundles_contain_only_distinct_tls_and_pull_credentials(self):
+        leaves = []
+        for region in ("ru-6", "ru-1"):
+            bundle = json.loads(read(self.target / "peers" / region / "secrets.json"))
+            self.assertEqual(bundle["kind"], "List")
+            secrets = catalogues.unpack(bundle["items"])
+            self.assertEqual(
+                set(secrets),
+                {
+                    ("memoryplanet-journal", "journal-replica-tls"),
+                    ("memoryplanet-journal", "registry-credentials"),
+                },
+            )
+            tls = secrets["memoryplanet-journal", "journal-replica-tls"]
+            self.assertEqual(
+                tls["tls.key"], read(self.target / "peers" / region / "tls.key")
+            )
+            self.assertEqual(tls["ca.crt"], read(self.authority / "authority/ca.crt"))
+            leaves.append(tls["tls.key"])
+            for item in bundle["items"]:
+                self.assertEqual(
+                    item["metadata"]["labels"]["memoryplanet.io/region"], region
+                )
+        self.assertNotEqual(*leaves)
+
+    def test_rehashed_peer_trust_root_cannot_replace_the_offline_authority(self):
+        path = self.target / "peers/ru-1/ca.crt"
+        path.write_bytes(self.inputs.certificate)
+        (self.target / "peers/ru-1/secrets.json").write_text(
+            json.dumps(peer_bundle(self.target, self.metadata, self.resources, "ru-1")),
+        )
+        state = json.loads(read(self.target / "state.json"))
+        for name in ("peers/ru-1/ca.crt", "peers/ru-1/secrets.json"):
+            state["files"][name] = hashlib.sha256(read(self.target / name)).hexdigest()
+        (self.target / "state.json").write_text(json.dumps(state))
+        with self.assertRaisesRegex(ValueError, "trust root"):
+            validate(
+                self.target,
+                self.inputs,
+                self.metadata,
+                self.base,
+                self.authority,
+                "openssl",
+            )
+
+    def test_peer_apply_requires_the_matching_namespace_region(self):
+        with patch(
+            "release.kubectl",
+            return_value={"metadata": {"labels": {"memoryplanet.io/region": "ru-6"}}},
+        ) as api:
+            require_peer_region("primary-context", "ru-6")
+            with self.assertRaisesRegex(ValueError, "requested journal region"):
+                require_peer_region("primary-context", "ru-1")
+            self.assertTrue(all(call.args[1] == "get" for call in api.call_args_list))
 
     def test_browser_csp_contains_media_and_configured_map_origin(self):
         projected = catalogues.unpack(self.resources)

@@ -37,7 +37,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
         ContainerDb(redis, "Redis Cluster · 9 primary ×3", "Redis · TLS · ACL", "Кандидаты карты; primary и две копии в разных зонах")
         ContainerQueue(nats, "NATS JetStream ×3", "NATS · TLS · explicit ACK", "Outbox/inbox; ограниченные потоки и постоянные pull-consumer")
         Container(journal, "Privacy Journal · 3–6", "Go · mTLS · Istio sidecar", "Координатор подтверждения региональных копий и независимого свидетеля")
-        ContainerDb(jru6, "Региональная копия журнала ru-6", "Go · fsync · отдельный том", "Принимает только идентичность координатора", $tags="external-input")
+        ContainerDb(jru6, "Региональная копия журнала ru-6", "Go · fsync · отдельный том", "StatefulSet ×1 · ru-6b · Retain PVC 8 ТиБ; публичный mTLS 443")
       }
       Deployment_Node(opsns, "Мониторинг и операторы", "Pod на тех же узлах data-pool") {
         Container(monitoring, "Prometheus и операторы", "Prometheus Operator · ServiceMonitor", "Служебные метрики; Istio CNI и istiod; оператор PostgreSQL")
@@ -48,7 +48,10 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
   }
   Deployment_Node(backupregion, "Резервный регион ru-1", "Независимая площадка") {
     ContainerDb(backups, "Независимые копии и свидетель", "Managed S3 ru-1", "WAL, резервные данные, журнал квитанций и годовые суммы")
-    ContainerDb(jru1, "Региональная копия журнала ru-1", "Go · fsync · отдельный том", "Вторая независимая копия ограничений", $tags="external-input")
+    Deployment_Node(regionalmks, "MKS memoryplanet-prod-regional", "ru-1a · HIGH_AVAILABILITY в одной зоне", "Два worker по 8 vCPU / 32 ГиБ; отдельные сеть и приватный API") {
+      ContainerDb(jru1, "Региональная копия журнала ru-1", "Go · mTLS · StatefulSet ×1", "Retain PVC 8 ТиБ fast.ru-1; отдельный балансировщик TCP 443")
+      Container(regionalmonitoring, "Prometheus ru-1 ×2", "Prometheus Operator · ServiceMonitor", "Разные worker-ноды; локальная диагностика реплики")
+    }
   }
   Container(edge, "Собственный CDN / edge", "Публичные тайлы · обход приватных данных", "Размещение и правила доступа задаются отдельно", $tags="external-input")
 }
@@ -66,7 +69,9 @@ Rel(appnodes, nats, "Outbox и inbox обработчиков", "NATS / TLS")
 Rel(appnodes, journal, "Ограничения Identity, Memories, Media", "mTLS 1.3")
 Rel(discovery, redis, "Восстанавливаемый кэш", "RESP / TLS")
 Rel(journal, jru6, "Совпадающая fsync-квитанция", "mTLS 1.3")
-Rel(journal, jru1, "Совпадающая fsync-квитанция", "mTLS 1.3")
+Rel(journal, jru1, "Совпадающая fsync-квитанция", "mTLS 1.3 / 443")
+Rel(monitoring, jru6, "Метрики реплики", "HTTP 9090 внутри кластера")
+Rel(regionalmonitoring, jru1, "Метрики реплики", "HTTP 9090 внутри кластера")
 Rel(journal, backups, "Свидетельство устойчивого подтверждения", "S3 / TLS 1.3")
 Rel(appnodes, objects, "Media, codec и archives работают с файлами", "S3 / HTTPS")
 Rel(browser, objects, "Передача частей оригинала", "Подписанный HTTPS PUT")

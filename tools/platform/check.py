@@ -20,6 +20,7 @@ from connections import check as check_connections
 from schemas import documents, extract, kubernetes_crd
 from sizing import check as check_sizing
 from monitoring import check as check_monitoring
+from journal import validate as validate_journal
 from terraform import backends
 from terraform import check as check_terraform
 
@@ -129,7 +130,8 @@ def official_charts(environment: str, work: Path, cache: Path):
             filename = work / f"{release.name}-{environment}-values-{index}.yaml"
             filename.write_text(value)
             value_files.append(filename)
-        path = work / f"{release.name}-{environment}.yaml"
+        prefix = "regional-" if release.cluster == "regional" else ""
+        path = work / f"{prefix}{release.name}-{environment}.yaml"
         parsed = render(release.name, archive, release.namespace, value_files, path)
         if release.chart == "kube-prometheus-stack":
             crds = {
@@ -523,6 +525,7 @@ def local_charts(environment: str, work: Path):
             "istio-system",
         ),
         ("memoryplanet-data", charts / "data", "memoryplanet-data"),
+        ("privacy-journal-replica", charts / "journal-replica", "memoryplanet-journal"),
         ("memoryplanet-journey-prober", charts / "journey-prober", "monitoring"),
     ]
     for name, chart, namespace in plans:
@@ -533,7 +536,37 @@ def local_charts(environment: str, work: Path):
         rendered.append((path, parsed))
         if name == "memoryplanet":
             validate_application(parsed, chart, values, environment)
+        if name == "privacy-journal-replica":
+            validate_journal(parsed, "ru-6")
 
+    for name, chart, namespace, overrides in (
+        ("regional-foundation", charts / "foundation", "kube-system", ()),
+        (
+            "regional-journal",
+            charts / "journal-replica",
+            "memoryplanet-journal",
+            ("region=ru-1", "zone=ru-1a", "loadBalancerIP=192.0.2.22"),
+        ),
+    ):
+        profile = (
+            f"values-regional-{environment}.yaml"
+            if name == "regional-foundation"
+            else f"values-{environment}.yaml"
+        )
+        path = work / f"{name}-{environment}.yaml"
+        parsed = render(
+            "memoryplanet-foundation"
+            if name == "regional-foundation"
+            else "privacy-journal-replica",
+            chart,
+            namespace,
+            [chart / profile],
+            path,
+            overrides=overrides,
+        )
+        if name == "regional-journal":
+            validate_journal(parsed, "ru-1")
+        rendered.append((path, parsed))
     rendered.extend(bootstrap_charts(environment, work))
     rendered.extend(cache_charts(environment, work))
     return rendered
@@ -542,7 +575,12 @@ def local_charts(environment: str, work: Path):
 def planned_local_charts(releases: list[dict], work: Path):
     rendered = []
     for release in releases:
-        prefix = "terraform-" + release["scenario"] + "-" + release["name"]
+        prefix = (
+            "terraform-"
+            + release["scenario"]
+            + "-"
+            + release.get("resource", release["name"])
+        )
         values = []
         for index, raw in enumerate(release["values"]):
             path = work / f"{prefix}-values-{index}.yaml"
@@ -608,6 +646,7 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
             item
             for path, parsed in official + local
             if "-upgrade.yaml" not in path.name
+            and not path.name.startswith("regional-")
             for item in parsed
         ]
         capacity = check_capacity(installed, cloud)
@@ -616,6 +655,35 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         report["capacity"][environment] = {
             "file": capacity_path.name,
             "scenarios": list(capacity["scenarios"]),
+        }
+        regional = [
+            item
+            for path, parsed in official + local
+            if path.name.startswith("regional-")
+            for item in parsed
+        ]
+        regional_nodes = cloud["regional_node_group"]
+        regional_cloud = {
+            "environment": environment,
+            "zones": ["ru-1a"],
+            "node_groups": {
+                "data": {
+                    "nodes_per_zone": regional_nodes["nodes_count"],
+                    "cpus": regional_nodes["cpus"],
+                    "memory_mb": regional_nodes["memory_mb"],
+                    "boot_disk_gb": regional_nodes["boot_disk_gb"],
+                    "workload": "data",
+                }
+            },
+        }
+        regional_capacity = check_capacity(regional, regional_cloud, application=False)
+        regional_capacity_path = work / f"capacity-regional-{environment}.json"
+        regional_capacity_path.write_text(
+            json.dumps(regional_capacity, indent=2) + "\n"
+        )
+        report["capacity"]["regional-" + environment] = {
+            "file": regional_capacity_path.name,
+            "scenarios": list(regional_capacity["scenarios"]),
         }
         rendered.extend(local)
     if not skip_terraform:

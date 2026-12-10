@@ -78,6 +78,7 @@ resource "helm_release" "application" {
 
   depends_on = [
     helm_release.gateway, helm_release.security_profiles,
+    helm_release.journal, helm_release.regional_journal,
     helm_release.database_bootstrap, helm_release.geodata_bootstrap,
     helm_release.witness_bootstrap, helm_release.cors_bootstrap,
     helm_release.cache_zone_1, helm_release.cache_zone_3, helm_release.cache_bootstrap

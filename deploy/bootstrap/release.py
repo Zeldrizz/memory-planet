@@ -19,10 +19,11 @@ from pathlib import Path
 
 from files import directory, lock, read, sync_directory, sync_tree, write
 from material import validate as validate_bootstrap
-from prepare import apply
+from prepare import apply, kubectl
 from release_config import Inputs, load, obj
 from release_material import (
     peers,
+    peer_secrets,
     primary_secrets,
     public_certificate,
     public_variables,
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = {"secrets.json", "platform.tfvars.json"} | {
     f"peers/{region}/{name}"
     for region in ("ru-6", "ru-1")
-    for name in ("tls.crt", "tls.key", "ca.crt")
+    for name in ("tls.crt", "tls.key", "ca.crt", "secrets.json")
 }
 
 
@@ -76,7 +77,7 @@ def validate(
             "inputs_digest",
             "files",
         }
-        or metadata["format"] != 1
+        or metadata["format"] != 2
         or type(metadata["format"]) is not int
     ):
         raise ValueError("unsupported private release state")
@@ -111,6 +112,13 @@ def validate(
         read(target / "platform.tfvars.json")
     ) != public_variables(inputs, base_metadata):
         raise ValueError("release projections disagree with their original inputs")
+    for region in ("ru-6", "ru-1"):
+        if json.loads(read(target / "peers" / region / "secrets.json")) != peer_bundle(
+            target, base_metadata, bundle["items"], region
+        ):
+            raise ValueError(
+                "regional Secret projection disagrees with its source certificate"
+            )
     if verify_crypto:
         with tempfile.TemporaryDirectory(
             prefix=".release-check-", dir=target.parent
@@ -160,8 +168,17 @@ def assemble(
                 json.dumps(public_variables(inputs, base_metadata), indent=2) + "\n",
             )
             peers(temporary, authority, binary, inputs, base_metadata)
+            for region in ("ru-6", "ru-1"):
+                write(
+                    temporary / "peers" / region / "secrets.json",
+                    json.dumps(
+                        peer_bundle(temporary, base_metadata, resources, region),
+                        indent=2,
+                    )
+                    + "\n",
+                )
             metadata = {
-                "format": 1,
+                "format": 2,
                 "environment": environment,
                 "bootstrap_id": base_metadata["bootstrap_id"],
                 "base_digest": digest(base_metadata),
@@ -190,6 +207,22 @@ def assemble(
         return metadata, resources
 
 
+def peer_bundle(state: Path, metadata: dict, primary: list[dict], region: str) -> dict:
+    return {
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": peer_secrets(state, metadata, primary, region),
+    }
+
+
+def require_peer_region(context: str, region: str) -> None:
+    namespace = kubectl(
+        context, "get", "namespace", "memoryplanet-journal", "-o", "json"
+    )
+    if namespace["metadata"].get("labels", {}).get("memoryplanet.io/region") != region:
+        raise ValueError("selected cluster does not own the requested journal region")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("assemble", "check", "apply"))
@@ -200,6 +233,11 @@ def main() -> int:
     parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--initial-placement", action="store_true")
     parser.add_argument("--context")
+    parser.add_argument(
+        "--peer-region",
+        choices=("ru-6", "ru-1"),
+        help="Apply only one regional peer bundle, never application credentials",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     for path in (args.authority, args.inputs, args.directory):
@@ -221,6 +259,8 @@ def main() -> int:
         parser.error("authority and release directories must be separate")
     if (args.action == "apply") != bool(args.context):
         parser.error("--context is required exactly for apply")
+    if args.peer_region and args.action != "apply":
+        parser.error("--peer-region only applies to apply")
     if args.initial_placement and args.action != "assemble":
         parser.error("--initial-placement only applies to assemble")
     try:
@@ -244,14 +284,20 @@ def main() -> int:
                     target, inputs, base_metadata, base, authority, args.openssl
                 )
                 if args.action == "apply":
-                    created, unchanged = apply(args.context, metadata, resources)
+                    region = args.peer_region or "ru-6"
+                    require_peer_region(args.context, region)
+                    regional = json.loads(
+                        read(target / "peers" / region / "secrets.json")
+                    )["items"]
+                    selected = regional if args.peer_region else resources + regional
+                    created, unchanged = apply(args.context, metadata, selected)
                     print(f"Secrets created: {created}; unchanged: {unchanged}.")
                     return 0
         print(
             f"Private initial release is valid for {args.environment}: {len(resources)} Secrets. No cluster was contacted."
         )
         print(
-            "Regional peer certificates are prepared; their deployment and readiness are separate checks."
+            "Regional Secret bundles are prepared; deployment and readiness remain separate checks."
         )
         return 0
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:

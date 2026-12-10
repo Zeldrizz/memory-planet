@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from material import (
     openssl,
 )
 from release_config import Inputs
-from files import write
+from files import read, write
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -274,6 +275,8 @@ def validate_peers(state: Path, authority: Path, binary: str, inputs: Inputs) ->
         identity = "journal-replica-" + region
         target = state / "peers" / region
         cert, key = target / "tls.crt", target / "tls.key"
+        if read(target / "ca.crt") != read(authority / "authority/ca.crt"):
+            raise ValueError("regional peer trust root disagrees with the authority")
         openssl(
             binary,
             "verify",
@@ -304,3 +307,32 @@ def validate_peers(state: Path, authority: Path, binary: str, inputs: Inputs) ->
         ]
         if identities != ["URI:spiffe://memoryplanet.local/service/" + identity]:
             raise ValueError("regional peer has an unexpected workload identity")
+
+
+def peer_secrets(
+    state: Path, metadata: dict, primary: list[dict], region: str
+) -> list[dict]:
+    """Export only a regional TLS leaf and optional pull credential, never authority keys."""
+    if region not in {"ru-6", "ru-1"}:
+        raise ValueError("unsupported journal region")
+    target = state / "peers" / region
+    resources = [
+        object_secret(
+            "journal-replica-tls",
+            "memoryplanet-journal",
+            {name: read(target / name) for name in ("tls.crt", "tls.key", "ca.crt")},
+            metadata,
+            "kubernetes.io/tls",
+        )
+    ]
+    for item in primary:
+        if (
+            item["metadata"]["name"] == "registry-credentials"
+            and item["metadata"]["namespace"] == APP_NAMESPACE
+        ):
+            secret = copy.deepcopy(item)
+            secret["metadata"]["namespace"] = "memoryplanet-journal"
+            resources.append(secret)
+    for item in resources:
+        item["metadata"]["labels"]["memoryplanet.io/region"] = region
+    return resources

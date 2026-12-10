@@ -53,6 +53,19 @@ resource "helm_release" "gateway" {
             },
         )
 
+    def test_regional_release_keeps_its_explicit_provider_scope(self):
+        path = self.root / "main.tf"
+        path.write_text(
+            path.read_text().replace(
+                'name = "gateway"', 'provider = helm.regional\n  name = "gateway"'
+            )
+        )
+        (release,) = Inputs(self.root, "dev").releases()
+        self.assertEqual(release.cluster, "regional")
+        path.write_text(path.read_text().replace("helm.regional", "helm.unknown"))
+        with self.assertRaisesRegex(ValueError, "unknown Helm cluster binding"):
+            Inputs(self.root, "dev").releases()
+
     def test_unknown_variable_is_not_silently_discarded(self):
         with (self.root / "envs/dev.tfvars").open("a") as output:
             output.write('typo = "unexpected"\n')
@@ -243,6 +256,7 @@ class PlannedHelmInputsTest(unittest.TestCase):
                         local_release_inputs(json.dumps(event), module)
             with self.assertRaisesRegex(ValueError, "no local"):
                 local_release_inputs(json.dumps({"type": "test_summary"}), module)
+
 
 if __name__ == "__main__":
     unittest.main()

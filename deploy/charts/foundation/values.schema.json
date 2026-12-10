@@ -4,7 +4,8 @@
   "required": [
     "environment",
     "namespaces",
-    "storage"
+    "storage",
+    "region"
   ],
   "properties": {
     "environment": {
@@ -48,7 +49,10 @@
           "minLength": 1
         },
         "type": {
-          "const": "fast2.ru-6"
+          "enum": [
+            "fast2.ru-6",
+            "fast.ru-1"
+          ]
         },
         "zones": {
           "type": "array",
@@ -59,11 +63,94 @@
             "enum": [
               "ru-6a",
               "ru-6b",
-              "ru-6c"
+              "ru-6c",
+              "ru-1a"
             ]
           }
         }
       }
+    },
+    "region": {
+      "enum": [
+        "ru-6",
+        "ru-1"
+      ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "type": {
+                "const": "fast.ru-1"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "zones": {
+                "const": [
+                  "ru-1a"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "zones": {
+                "items": {
+                  "enum": [
+                    "ru-6a",
+                    "ru-6b",
+                    "ru-6c"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "region": {
+            "const": "ru-1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "type": {
+                "const": "fast.ru-1"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "storage": {
+            "properties": {
+              "type": {
+                "const": "fast2.ru-6"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

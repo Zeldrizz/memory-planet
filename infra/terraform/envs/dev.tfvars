@@ -23,3 +23,7 @@ node_groups = {
 }
 
 bucket_prefix = "memoryplanet-project"
+
+regional_network_cidr = "10.80.0.0/20"
+
+regional_node_group = { nodes_count = 2, cpus = 2, memory_mb = 8192, boot_disk_gb = 50 }

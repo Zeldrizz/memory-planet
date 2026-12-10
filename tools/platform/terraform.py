@@ -111,6 +111,7 @@ def local_release_inputs(output: str, module: Path) -> list[dict]:
             releases.append(
                 {
                     "scenario": scenario,
+                    "resource": change.get("name", after["name"]),
                     "name": after["name"],
                     "namespace": after["namespace"],
                     "chart": chart,

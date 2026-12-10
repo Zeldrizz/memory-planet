@@ -9,6 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: memoryplanet
     memoryplanet.io/environment: {{ $.Values.environment }}
+    memoryplanet.io/region: {{ $.Values.region }}
     pod-security.kubernetes.io/enforce: {{ $settings.security }}
     pod-security.kubernetes.io/enforce-version: v1.36
     pod-security.kubernetes.io/audit: restricted

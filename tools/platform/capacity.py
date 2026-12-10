@@ -82,17 +82,26 @@ def selectors(spec: dict) -> tuple[str, str | None]:
     return pool, selector.get(ZONE)
 
 
-def anti_zone(spec: dict) -> bool:
+def hard_anti_topologies(spec: dict) -> set[str]:
     rules = (
         spec.get("affinity", {})
         .get("podAntiAffinity", {})
         .get("requiredDuringSchedulingIgnoredDuringExecution", [])
     )
-    if any(rule["topologyKey"] != ZONE for rule in rules):
+    topologies = {rule["topologyKey"] for rule in rules}
+    if topologies - {ZONE, HOST}:
         raise ValueError("unsupported hard pod anti-affinity")
     if spec.get("affinity", {}).get("podAffinity"):
         raise ValueError("pod affinity requires an explicit placement model")
-    return bool(rules)
+    return topologies
+
+
+def anti_zone(spec: dict) -> bool:
+    return ZONE in hard_anti_topologies(spec)
+
+
+def anti_host(spec: dict) -> bool:
+    return HOST in hard_anti_topologies(spec)
 
 
 def replicas(spec: dict, count: int) -> int:
@@ -190,7 +199,7 @@ def inventory(objects: list[dict]) -> list[Workload]:
                 raise ValueError(
                     "multi-completion Job needs explicit concurrency accounting"
                 )
-            spread_hosts = False
+            spread_hosts = anti_host(pod)
             for spread in pod.get("topologySpreadConstraints", []):
                 if spread["whenUnsatisfiable"] != "DoNotSchedule":
                     continue
@@ -291,6 +300,7 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     zone=zone,
                     stateful=True,
                     anti_zone=anti_zone(spec),
+                    spread_hosts=anti_host(spec),
                     category="monitoring",
                 )
             )
@@ -500,12 +510,12 @@ def placement(
     }
 
 
-def check(objects: list[dict], cloud: dict) -> dict:
+def check(objects: list[dict], cloud: dict, *, application: bool = True) -> dict:
     workloads = inventory(objects)
     scenarios = {
         "normal": placement(workloads, cloud, all_surges=cloud["environment"] == "prod")
     }
-    if cloud["environment"] == "prod":
+    if cloud["environment"] == "prod" and application:
         bff = next(w for w in workloads if w.key == "memoryplanet-app/web-bff")
         canary = Workload(
             "memoryplanet-app/web-bff-canary",

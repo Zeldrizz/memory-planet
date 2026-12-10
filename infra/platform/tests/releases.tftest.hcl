@@ -1,13 +1,18 @@
 # Evaluate real HCL inputs without a Kubernetes API or cloud credentials.
 # Provider mocks prove value binding, not Helm installation or readiness.
 mock_provider "helm" {}
+mock_provider "helm" { alias = "regional" }
 
 variables {
-  environment            = "dev"
-  kubeconfig_path        = "/offline/config"
-  kube_context           = "offline"
-  monitoring_values_file = "monitoring-values-dev.yaml"
-  ingress_ip             = "192.0.2.20"
+  environment                 = "dev"
+  kubeconfig_path             = "/offline/config"
+  kube_context                = "offline"
+  monitoring_values_file      = "monitoring-values-dev.yaml"
+  ingress_ip                  = "192.0.2.20"
+  regional_kubeconfig_path    = "/offline/regional-config"
+  regional_kube_context       = "offline-regional"
+  journal_ingress_ip          = "192.0.2.21"
+  regional_journal_ingress_ip = "192.0.2.22"
 }
 
 run "foundation_before_credentials" {
@@ -174,4 +179,29 @@ run "partial_backup_override_is_rejected" {
     backup_s3_bucket   = ""
   }
   expect_failures = [helm_release.data]
+}
+
+run "two_regions_share_release_but_not_storage" {
+  command = plan
+  variables { deploy_workloads = true }
+  assert {
+    condition = (
+      yamldecode(helm_release.journal[0].values[1]).region == "ru-6" &&
+      yamldecode(helm_release.regional_journal[0].values[1]).region == "ru-1" &&
+      yamldecode(helm_release.journal[0].values[1]).zone == "ru-6b" &&
+      yamldecode(helm_release.regional_journal[0].values[1]).zone == "ru-1a" &&
+      yamldecode(helm_release.journal[0].values[1]).image == yamldecode(helm_release.regional_journal[0].values[1]).image &&
+      yamldecode(helm_release.journal[0].values[1]).loadBalancerIP != yamldecode(helm_release.regional_journal[0].values[1]).loadBalancerIP
+    )
+    error_message = "Regional copies must use different locations and addresses with one released image."
+  }
+}
+
+run "shared_journal_address_is_rejected" {
+  command = plan
+  variables {
+    deploy_workloads            = true
+    regional_journal_ingress_ip = "192.0.2.21"
+  }
+  expect_failures = [helm_release.journal, helm_release.regional_journal]
 }

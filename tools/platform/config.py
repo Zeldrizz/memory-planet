@@ -52,6 +52,7 @@ class Release:
     version: str
     namespace: str
     values: tuple[str, ...]
+    cluster: str = "primary"
 
 
 class Inputs:
@@ -133,9 +134,13 @@ class Inputs:
                 raise ValueError(f"official Helm version must be fixed: {key}")
             if not attributes["repository"].startswith("https://"):
                 raise ValueError(f"official chart repository must use HTTPS: {key}")
+            provider = raw.get("provider", "helm").removeprefix("${").removesuffix("}")
+            if provider not in {"helm", "helm.regional"}:
+                raise ValueError(f"unknown Helm cluster binding: {provider}")
             result.append(
                 Release(
                     key=key,
+                    cluster="regional" if provider == "helm.regional" else "primary",
                     **attributes,
                     values=tuple(self.resolve(raw.get("values", []))),
                 )

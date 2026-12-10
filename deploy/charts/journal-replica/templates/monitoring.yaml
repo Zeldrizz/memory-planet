@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: privacy-journal-replica
+  labels:
+    {{- include "journal.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "journal.selector" . | nindent 6 }}
+  endpoints:
+    - port: diagnostics
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        - targetLabel: service
+          replacement: privacy-journal-replica
+        - targetLabel: region
+          replacement: {{ .Values.region }}
+  sampleLimit: 25000

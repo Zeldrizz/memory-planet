@@ -21,6 +21,9 @@ namespaces:
   database-system:
     security: restricted
     injection: false
+  memoryplanet-journal:
+    security: restricted
+    injection: false
 storage:
   name: fast-retain
   type: fast2.ru-6
@@ -28,3 +31,4 @@ storage:
   - ru-6a
   - ru-6b
   - ru-6c
+region: ru-6
