@@ -20,8 +20,11 @@ from shards import LABEL, cleanup, command, sql, start
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = {
-    "memories": "TestRoutedAssetReadyInboxAndFencedRefresh",
-    "media": "TestRoutedReadyAssetOwnerGenerationAndEpoch",
+    "memories": ("TestRoutedAssetReadyInboxAndFencedRefresh", "TestRoutedUploads"),
+    "media": (
+        "TestRoutedReadyAssetOwnerGenerationAndEpoch",
+        "TestRoutedAttachmentBindingDelivery",
+    ),
 }
 
 
@@ -72,7 +75,7 @@ def run(image: str) -> None:
             stack.enter_context(tempfile.TemporaryDirectory(prefix="mp-asset-ready-"))
         )
         binaries = {}
-        for service, case in CASES.items():
+        for service, cases in CASES.items():
             binary = state / f"{service}.test"
             command(
                 "go",
@@ -87,8 +90,8 @@ def run(image: str) -> None:
                 f"./services/{service}/internal/postgres",
                 timeout=180,
             )
-            listed = command(str(binary), f"-test.list=^{case}$")
-            if listed.splitlines() != [case]:
+            listed = command(str(binary), f"-test.list=^({'|'.join(cases)})$")
+            if set(listed.splitlines()) != set(cases):
                 raise RuntimeError("required ready-event test is absent")
             binaries[service] = binary
         certificates(state, key_algorithm="ec-p256")
@@ -98,15 +101,19 @@ def run(image: str) -> None:
         # runtime grants. Clone those, including Memories' PostGIS extension;
         # feature migrations are applied by the Go fixtures themselves.
         for node in nodes:
-            for service in CASES:
-                sql(
-                    node["container"],
-                    f"""
-CREATE DATABASE mp_{service}_ready TEMPLATE mp_{service} OWNER mp_{service}_owner;
-REVOKE ALL ON DATABASE mp_{service}_ready FROM PUBLIC;
-GRANT CONNECT ON DATABASE mp_{service}_ready TO mp_{service}_runtime,mp_{service}_migration;
+            for service, suffixes in {
+                "memories": ("ready", "uploads"),
+                "media": ("ready", "binding"),
+            }.items():
+                for suffix in suffixes:
+                    sql(
+                        node["container"],
+                        f"""
+CREATE DATABASE mp_{service}_{suffix} TEMPLATE mp_{service} OWNER mp_{service}_owner;
+REVOKE ALL ON DATABASE mp_{service}_{suffix} FROM PUBLIC;
+GRANT CONNECT ON DATABASE mp_{service}_{suffix} TO mp_{service}_runtime,mp_{service}_migration;
 """,
-                )
+                    )
         private_write(
             state / "shards.json",
             json.dumps({"format": 1, "epoch": epoch, "nodes": nodes}),
@@ -126,7 +133,7 @@ GRANT CONNECT ON DATABASE mp_{service}_ready TO mp_{service}_runtime,mp_{service
                     "-test.v",
                     "-test.count=1",
                     "-test.timeout=90s",
-                    f"-test.run=^{CASES[service]}$",
+                    f"-test.run=^({'|'.join(CASES[service])})$",
                 ],
                 cwd=ROOT,
                 env=env,
@@ -134,7 +141,7 @@ GRANT CONNECT ON DATABASE mp_{service}_ready TO mp_{service}_runtime,mp_{service
                 timeout=120,
             )
     print(
-        "Ready-event deduplication, owner routing, lease fencing and ready-descriptor scope passed.",
+        "Attachment-event delivery, owner routing, lease fencing, binding receipts and ready-descriptor scope passed.",
         flush=True,
     )
 

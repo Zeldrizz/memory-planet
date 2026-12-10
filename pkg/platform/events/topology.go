@@ -176,6 +176,7 @@ func compatibleConsumerPolicy(actual, expected jetstream.ConsumerConfig) bool {
 }
 
 const MemoriesMediaConsumerName = "memories-media-events-v1"
+const MediaLifecycleConsumerName = "media-lifecycle-v1"
 
 // ConfigureApplication prepares every deployed subscription with an operator
 // identity. It preserves existing events and delivery positions on every retry.
@@ -186,6 +187,7 @@ func ConfigureApplication(ctx context.Context, js jetstream.JetStream, epoch str
 	for _, consumer := range []struct{ name, event string }{
 		{DiscoveryConsumerName, "memories.owner.changed.v1"},
 		{MemoriesMediaConsumerName, "media.asset.ready.v1"},
+		{MediaLifecycleConsumerName, "memories.attachment.bound.v1"},
 	} {
 		if _, err := ConfigureConsumer(ctx, js, epoch, consumer.name, []string{"mp." + epoch + "." + consumer.event}); err != nil {
 			return err
