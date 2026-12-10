@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"memoryplanet/journey-prober/internal/pending"
 	"memoryplanet/journey-prober/internal/publicapi"
 	"memoryplanet/platform/journey"
@@ -56,38 +55,9 @@ func TestNativeMutationJourneys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	baseline, private := nativeBaseline(t, ctx, owner)
-	node := func(path, name string) string {
-		var row struct {
-			ID string `json:"id"`
-		}
-		if _, err := owner.JSON(ctx, "POST", path, map[string]string{"name": name}, &row, publicapi.Call{Key: uuid.NewString(), Want: []int{201}}); err != nil || !validID(row.ID) {
-			t.Fatal("control node preparation failed", err)
-		}
-		return row.ID
-	}
-	fixture := MutationFixture{Version: 1, Namespace: baseline.Namespace, OwnerID: owner.UserID(), ReaderID: reader.UserID(), PrivateCategoryID: private}
-	fixture.TagID = node("/api/v1/tags", "Mutation probe "+fixture.Namespace)
-	fixture.AccessCategoryID = node("/api/v1/access-categories", "Access probe "+fixture.Namespace)
-	fixture.GroupID = node("/api/v1/audience-groups", "Probe reader "+fixture.Namespace)
-	groupPath := "/api/v1/audience-groups/" + fixture.GroupID
-	meta, err := owner.JSON(ctx, "GET", groupPath, nil, nil, publicapi.Call{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = owner.JSON(ctx, "PUT", groupPath+"/members/"+reader.UserID(), nil, nil, publicapi.Call{Key: uuid.NewString(), ETag: meta.ETag}); err != nil {
-		t.Fatal("reader membership failed", err)
-	}
-	fixture.AccessRecord = Record{Title: "Access probe " + fixture.Namespace, Body: "Saved access control record.", Point: baseline.Records[0].Point}
-	var control memoryCard
-	meta, err = owner.JSON(ctx, "POST", "/api/v1/memories", map[string]any{"title": fixture.AccessRecord.Title, "body_markdown": fixture.AccessRecord.Body, "category_id": fixture.AccessCategoryID, "tag_ids": []string{}, "collection_ids": []string{}, "capture_time": nil, "location": map[string]any{"lon": fixture.AccessRecord.Point.Lon, "lat": fixture.AccessRecord.Point.Lat, "source": "MANUAL"}}, &control, publicapi.Call{Key: uuid.NewString(), Want: []int{201}})
-	if err != nil || !validID(control.ID) {
-		t.Fatal("access record preparation failed", err)
-	}
-	fixture.AccessRecord.ID = control.ID
-	if _, err = owner.JSON(ctx, "POST", "/api/v1/memories/"+control.ID+"/publish?owner_id="+owner.UserID(), nil, &control, publicapi.Call{Key: uuid.NewString(), ETag: meta.ETag}); err != nil {
-		t.Fatal(err)
-	}
+	prepared := nativePrepare(t, ctx, input.Origin, input.Objects, input.Owner, input.Reader)
+	baseline, fixture := prepared.Baseline, prepared.Mutations
+
 	reads, err := NewReads(owner, baseline)
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +132,6 @@ func TestNativeMutationJourneys(t *testing.T) {
 		t.Fatal("reader remained authorized", err)
 	}
 	nativeRuntime(t, ctx, input.Origin, input.Objects, input.Owner, input.Reader, baseline, fixture)
-	proof, _ := json.Marshal(map[string]any{"read_journeys": 3, "mutation_journeys": 3, "reopened_cycles": 3, "file_bytes": len(cycles.payload), "quota_restored": true, "access_revoked": true, "status_polls": polls, "cleanup_unavailable_reads": cleanupUnavailable, "daemon_slots_observed": 2, "annual_history_reopened": true, "daemon_restarted": true})
+	proof, _ := json.Marshal(map[string]any{"read_journeys": 3, "mutation_journeys": 3, "reopened_cycles": 3, "file_bytes": len(cycles.payload), "quota_restored": true, "access_revoked": true, "status_polls": polls, "cleanup_unavailable_reads": cleanupUnavailable, "daemon_slots_observed": 2, "annual_history_reopened": true, "daemon_restarted": true, "preparation_resumed": true, "existing_fixture_unchanged": true})
 	fmt.Fprintln(os.Stdout, string(proof))
 }
