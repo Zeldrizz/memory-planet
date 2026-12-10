@@ -15,6 +15,7 @@ const ActivationBuckets = 4096
 type ActivationLayout struct {
 	ManifestSHA256 string                     `json:"manifest_sha256"`
 	SourceEpoch    string                     `json:"source_epoch"`
+	Successor      ReplicationTarget          `json:"successor_replica"`
 	Primaries      map[string]ActivationShard `json:"primaries"`
 }
 

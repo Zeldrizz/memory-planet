@@ -67,5 +67,11 @@ func VerifyRecoveryActivation(ctx context.Context, tx pgx.Tx, p wire.ActivationP
 			return err
 		}
 	}
-	return CompleteRestoreGarbage(ctx, tx, p.Storage)
+	if err = CompleteRestoreGarbage(ctx, tx, p.Storage); err != nil {
+		return err
+	}
+	if p.Layout != nil {
+		return RebindRestoreReplication(ctx, tx, p)
+	}
+	return nil
 }

@@ -105,6 +105,7 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	Denied: []string{
 		"app.media_runtime_genesis",
+		"app.object_replication_lineages",
 		"runtime.control_placement",
 		"runtime.shard_identity",
 		"runtime.bucket_routes",
@@ -129,6 +130,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.queue_object_replication()",
 		"app.guard_replication_job()",
 		"app.guard_replication_progress()",
+		"app.keep_replication_history()",
 		"app.guard_media_runtime_genesis()",
 		"app.guard_quota_policy_genesis()",
 		"app.guard_quota_workflow()",

@@ -60,6 +60,10 @@ func prepareReplicaTarget(ctx context.Context, dsn, shardID string, target repli
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('memoryplanet/replication-target',0))`); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(ctx, `INSERT INTO app.object_replication_lineages(replica_id,recovery_epoch,source_bucket,target_bucket)
+   VALUES($1,$2,$3,$4) ON CONFLICT(replica_id) DO NOTHING`, target.ID, target.Epoch, target.SourceBucket, target.Bucket); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO app.object_replication_target(singleton,replica_id,recovery_epoch,source_bucket,target_bucket,phase)
    VALUES(true,$1,$2,$3,$4,'PREPARED') ON CONFLICT(singleton) DO NOTHING`, target.ID, target.Epoch, target.SourceBucket, target.Bucket); err != nil {
 		return err

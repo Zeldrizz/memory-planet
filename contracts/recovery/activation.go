@@ -43,7 +43,7 @@ func (p ActivationPlan) Digest() (string, error) {
 			return "", errors.New("incomplete restore activation proofs")
 		}
 	} else {
-		if p.Storage.ReplicaID == "" || p.Archives != (ArchiveGraph{}) || p.Accounts != (AccountProof{}) ||
+		if !p.Layout.Successor.ValidSuccessor(p.Storage, p.Stamp.Epoch) || p.Archives != (ArchiveGraph{}) || p.Accounts != (AccountProof{}) ||
 			p.Attachments != (AttachmentGraph{}) || p.Economy != (EconomyProof{}) || p.Projection != (ProjectionProof{}) {
 			return "", errors.New("sharded activation requires scoped proofs and the warm replica")
 		}

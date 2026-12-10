@@ -30,21 +30,6 @@ func AdoptRestoreReplica(ctx context.Context, tx pgx.Tx, target wire.StorageTarg
 		binding.ReplicaID != target.ReplicaID || binding.Digest == "" {
 		return errors.New("signed recovery set differs from Media restore target")
 	}
-	shard := recoveryset.Shard{Service: "media"}
-	var matches bool
-	if err = tx.QueryRow(ctx, `SELECT s.shard_id,b.database_id::text,
-    s.recovery_epoch=$1 AND t.recovery_epoch=$1 AND t.replica_id=$2
-    AND t.source_bucket=$3 AND t.target_bucket=$4 AND t.phase='READY' AND p.complete
-FROM runtime.shard_identity s CROSS JOIN runtime.recovery_barrier b
-CROSS JOIN app.object_replication_target t JOIN app.object_replication_progress p ON p.replica_id=t.replica_id
-WHERE s.singleton AND s.service='media' AND b.singleton AND t.singleton`,
-		binding.SourceEpoch, binding.ReplicaID, binding.SourceBucket, binding.ReplicaBucket).
-		Scan(&shard.ID, &shard.DatabaseID, &matches); err != nil {
-		return err
-	}
-	if !matches {
-		return errors.New("restored primary differs from the signed source")
-	}
 	if err = PlanRestoreObjects(ctx, tx, target); err != nil {
 		return err
 	}
@@ -60,6 +45,21 @@ WHERE s.singleton AND s.service='media' AND b.singleton AND t.singleton`,
 		// the old key mapping again after other offline restore steps ran.
 		return nil
 	}
+	shard := recoveryset.Shard{Service: "media"}
+	var matches bool
+	if err = tx.QueryRow(ctx, `SELECT s.shard_id,b.database_id::text,
+    s.recovery_epoch=$1 AND t.recovery_epoch=$1 AND t.replica_id=$2
+    AND t.source_bucket=$3 AND t.target_bucket=$4 AND t.phase='READY' AND p.complete
+FROM runtime.shard_identity s CROSS JOIN runtime.recovery_barrier b
+CROSS JOIN app.object_replication_target t JOIN app.object_replication_progress p ON p.replica_id=t.replica_id
+WHERE s.singleton AND s.service='media' AND b.singleton AND t.singleton`,
+		binding.SourceEpoch, binding.ReplicaID, binding.SourceBucket, binding.ReplicaBucket).
+		Scan(&shard.ID, &shard.DatabaseID, &matches); err != nil {
+		return err
+	}
+	if !matches {
+		return errors.New("restored primary differs from the signed source")
+	}
 	if err = stageReplicaInventory(ctx, tx, target, verified, directory, shard); err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ WHERE s.singleton AND s.service='media' AND b.singleton AND t.singleton`,
 	if err = tx.QueryRow(ctx, `SELECT
     EXISTS(SELECT 1 FROM app.restore_objects r
       LEFT JOIN pg_temp.restore_replica_inventory i ON i.blob_id=r.blob_id
-      LEFT JOIN app.object_replication_jobs j ON j.blob_id=r.blob_id
+      LEFT JOIN app.object_replication_jobs j ON j.blob_id=r.blob_id AND j.replica_id=$2
       WHERE r.restore_id=$1 AND (
         r.write_claimed_at IS NOT NULL OR r.verified_at IS NOT NULL
         OR i.blob_id IS NULL OR i.bytes<>r.bytes OR i.sha256<>r.sha256
