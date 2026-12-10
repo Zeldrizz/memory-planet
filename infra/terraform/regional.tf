@@ -115,3 +115,26 @@ output "platform_network_inputs" {
     regional_journal_ingress_ip = openstack_networking_floatingip_v2.regional_journal.address
   }
 }
+
+resource "selectel_mks_nodegroup_v1" "regional_sql_restore" {
+  for_each                     = var.enable_regional_sql_restore ? toset(["00", "01", "02", "03"]) : toset([])
+  provider                     = selectel.regional
+  cluster_id                   = selectel_mks_cluster_v1.regional.id
+  project_id                   = var.project_id
+  region                       = "ru-1"
+  availability_zone            = "ru-1a"
+  nodes_count                  = 12
+  cpus                         = 24
+  ram_mb                       = 98304
+  volume_gb                    = 100
+  volume_type                  = "fast.ru-1a"
+  install_nvidia_device_plugin = false
+  preemptible                  = false
+  enable_autoscale             = false
+  affinity_policy              = "soft-anti-affinity"
+  labels = {
+    "memoryplanet.io/pool"        = "regional-sql-restore-${each.key}"
+    "memoryplanet.io/workload"    = "sql-restore"
+    "memoryplanet.io/environment" = "prod"
+  }
+}

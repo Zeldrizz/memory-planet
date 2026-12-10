@@ -117,13 +117,15 @@ recovery-set postgres-values \
 Команда выводит имя отдельного namespace. В целевом кластере там
 предварительно создаются Secrets из настроек чарта. Сертификат PostgreSQL
 должен включать имена сервисов в этом namespace. Для
-`postgres-restore-s3` используются полномочия чтения архива. Нужны
-CloudNativePG и доступные узлы с меткой `memoryplanet.io/workload: data`.
+`postgres-restore-s3` используются полномочия чтения архива. В ru-1 подготовьте узлы и оператор CloudNativePG с параметром
+`enable_regional_sql_restore=true` в двух состояниях prod. Чарт
+направляет Pod восстановления на выделенный пул.
 
 ```bash
 helm upgrade --install memoryplanet-postgres-restore deploy/charts/data \
   --namespace "$RESTORE_NAMESPACE" \
   -f deploy/charts/data/values-prod.yaml \
+  -f deploy/charts/data/values-restore-regional.yaml \
   -f /secure/recovery/postgres-values.json
 ```
 
@@ -133,3 +135,37 @@ helm upgrade --install memoryplanet-postgres-restore deploy/charts/data \
 а обычный логин приложения закрыт ещё в `pg_hba`. NATS, пулеры и
 расписание новых копий относятся к следующему этапу. После восстановления
 шарды остаются под SQL-барьером. [Документация CloudNativePG о восстановлении](https://cloudnative-pg.io/docs/1.30/recovery/) и [о сетевых политиках](https://cloudnative-pg.io/docs/1.30/security/).
+
+### Ёмкость пула PostgreSQL в ru-1
+
+Пул состоит из четырёх групп по 12 узлов. На узел выделено 24 vCPU,
+96 ГиБ RAM и 100 ГБ boot. Плановый запас после ОС и агентов составляет
+22,5 vCPU и 87 ГиБ для Pod. Размер ноды и ограничение на группу сверены
+с [конфигурациями](https://docs.selectel.ru/managed-kubernetes/node-groups/configurations/)
+и [лимитами MKS](https://docs.selectel.ru/managed-kubernetes/about/about-managed-kubernetes/).
+
+| Владельцы данных | Экземпляры | Requests всего | PVC всего |
+| --- | ---: | --- | --- |
+| Identity и Memories | 128 | 768 vCPU, 3 072 ГиБ RAM | 20 ТиБ |
+| Media | 16 | 32 vCPU, 128 ГиБ RAM | 32 ТиБ |
+| Discovery | 16 | 64 vCPU, 256 ГиБ RAM | 2 ТиБ |
+| Archives | 1 | 2 vCPU, 8 ГиБ RAM | 64 ГиБ |
+| Сумма | 161 | 866 vCPU, 3 464 ГиБ RAM | 54,0625 ТиБ |
+
+По три крупных экземпляра помещаются на узел и занимают 18 vCPU и
+72 ГиБ. Для них достаточно 43 узлов. На четырёх из оставшихся узлов помещается
+по четыре Discovery и два Media, на пятом — восемь Media и Archives.
+При отказе одного worker часть Media можно разместить рядом с
+крупными экземплярами. В расчёте также учтён оператор. Постоянные тома остаются
+в той же зоне. Отдельно резервируются квоты на 161 PVC и пропускная
+способность S3 и Cinder. При переносе объёма, равного всей ёмкости
+этого пула PVC, за три часа поток данных составил бы около 5,13 ГиБ/с.
+Это оценка полосы для копирования. Скорость воспроизведения WAL и
+проверки целостности измеряется отдельно.
+
+Пул предназначен для подъёма одной закрытой копии каждого шарда и
+сохраняет независимые узлы журнала. Для публичного запуска в ru-1
+потребуются также узлы приложений, пулеры, брокер и новые рабочие
+полномочия. У пула один сегмент, поэтому отказ этой зоны выводит
+его из строя. Решение о запуске площадки принимается после проверки
+изоляции прежнего писателя и учений с данными.

@@ -78,3 +78,24 @@ run "production_secondary_is_not_multi_az" {
     error_message = "Production needs independent regional copies without inventing ru-1 availability zones."
   }
 }
+
+run "prod_regional_sql_restore_workers" {
+  command = plan
+  plan_options { target = [selectel_mks_nodegroup_v1.regional_sql_restore] }
+  variables {
+    environment                 = "prod"
+    zones                       = ["ru-6a", "ru-6b", "ru-6c"]
+    enable_regional_sql_restore = true
+  }
+  assert {
+    condition = (
+      length(selectel_mks_nodegroup_v1.regional_sql_restore) == 4 &&
+      alltrue([for pool in selectel_mks_nodegroup_v1.regional_sql_restore :
+        pool.nodes_count == 12 && pool.cpus == 24 && pool.ram_mb == 98304 &&
+        pool.region == "ru-1" && pool.availability_zone == "ru-1a" &&
+        pool.labels["memoryplanet.io/workload"] == "sql-restore"
+      ])
+    )
+    error_message = "The isolated recovery requires 48 workers across four supported groups."
+  }
+}

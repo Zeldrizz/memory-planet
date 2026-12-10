@@ -17,7 +17,12 @@ resource "helm_release" "regional_foundation" {
   namespace = "kube-system"
   wait      = true
   timeout   = 300
-  values    = [file("${path.module}/../../deploy/charts/foundation/values-regional-${var.environment}.yaml")]
+  values = concat(
+    [file("${path.module}/../../deploy/charts/foundation/values-regional-${var.environment}.yaml")],
+    var.enable_regional_sql_restore ? [yamlencode({
+      namespaces = { database-system = { security = "baseline", injection = false } }
+    })] : []
+  )
 }
 
 resource "helm_release" "regional_monitoring" {
@@ -78,4 +83,22 @@ resource "helm_release" "regional_journal" {
     }
   }
   depends_on = [helm_release.regional_foundation, helm_release.regional_monitoring]
+}
+
+resource "helm_release" "regional_postgresql_operator" {
+  count            = var.enable_regional_sql_restore ? 1 : 0
+  provider         = helm.regional
+  name             = "cloudnative-pg"
+  repository       = "https://cloudnative-pg.github.io/charts"
+  chart            = "cloudnative-pg"
+  version          = helm_release.postgresql_operator.version
+  namespace        = "database-system"
+  create_namespace = false
+  wait             = true
+  timeout          = 600
+  values = [
+    file("${path.module}/postgresql-values-prod.yaml"),
+    yamlencode({ nodeSelector = { "memoryplanet.io/workload" = "sql-restore" } })
+  ]
+  depends_on = [helm_release.regional_foundation]
 }

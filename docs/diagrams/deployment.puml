@@ -52,7 +52,8 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
     ContainerDb(mediareplica, "Тёплая копия файлов", "Managed S3 ru-1 · media-replica", "Сохраняются версия объекта и SHA-256")
     ContainerDb(witnessobjects, "Независимая история ограничений", "Managed S3 ru-1 · journal-witness bucket", "Разные ключи рабочих подтверждений и управления эпохой")
     ContainerDb(annualobjects, "Годовые суммы проверок", "Managed S3 ru-1 · journey-annual bucket", "Пробер только создает снимки; чтение отдельной ролью восстановления")
-    Deployment_Node(regionalmks, "MKS memoryplanet-prod-regional", "ru-1a · HIGH_AVAILABILITY в одной зоне", "Два worker по 8 vCPU / 32 ГиБ; отдельные сеть и приватный API") {
+    Deployment_Node(regionalmks, "MKS memoryplanet-prod-regional", "ru-1a · HIGH_AVAILABILITY в одной зоне", "Отдельные сеть и приватный API; журнал и закрытое восстановление") {
+      ContainerDb(recoverydb, "Закрытые копии PostgreSQL · 161", "CloudNativePG · ru-1a", "Отдельный пул 48 узлов по 24 vCPU / 96 ГиБ", $tags="external-input")
       ContainerDb(jru1, "Региональная копия журнала ru-1", "Go · mTLS · StatefulSet ×1", "Retain PVC 8 ТиБ fast.ru-1; отдельный балансировщик TCP 443")
       Container(regionalmonitoring, "Prometheus ru-1 ×2", "Prometheus Operator · ServiceMonitor", "Разные worker-ноды; локальная диагностика реплики")
     }
@@ -81,6 +82,7 @@ Rel(appnodes, objects, "Media, codec и archives работают с файла�
 Rel(browser, objects, "Передача частей оригинала", "Подписанный HTTPS PUT")
 Rel(workers, mediareplica, "Копия с проверкой содержимого", "S3 / TLS 1.3")
 Rel(postgres, backups, "WAL и базовые копии", "S3 / HTTPS")
+Rel(recoverydb, backups, "Базовая копия и WAL при восстановлении", "S3 / HTTPS")
 prober -[norank,dashed]-> lb : Шесть сценариев через публичный HTTPS
 Rel(prober, annualobjects, "Независимая копия годовых сумм", "S3 / TLS 1.3")
 monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090

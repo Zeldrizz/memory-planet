@@ -205,3 +205,22 @@ run "shared_journal_address_is_rejected" {
   }
   expect_failures = [helm_release.journal, helm_release.regional_journal]
 }
+
+run "regional_operator_for_closed_restore" {
+  command = plan
+  plan_options { target = [helm_release.regional_postgresql_operator] }
+  variables {
+    environment                 = "prod"
+    monitoring_values_file      = "monitoring-values-prod.yaml"
+    enable_regional_sql_restore = true
+  }
+  assert {
+    condition = (
+      helm_release.regional_postgresql_operator[0].version == helm_release.postgresql_operator.version &&
+      helm_release.regional_postgresql_operator[0].namespace == "database-system" &&
+      yamldecode(helm_release.regional_foundation.values[1]).namespaces.database-system.injection == false &&
+      yamldecode(helm_release.regional_postgresql_operator[0].values[1]).nodeSelector["memoryplanet.io/workload"] == "sql-restore"
+    )
+    error_message = "The regional PostgreSQL operator must run only on the prepared recovery pool."
+  }
+}

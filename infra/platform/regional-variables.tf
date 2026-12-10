@@ -31,3 +31,13 @@ variable "regional_journal_ingress_ip" {
     error_message = "Укажите IPv4 журнала ru-1."
   }
 }
+
+variable "enable_regional_sql_restore" {
+  description = "Установить CloudNativePG в резервный кластер с подготовленными узлами sql-restore."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.enable_regional_sql_restore || var.environment == "prod"
+    error_message = "Полный резерв PostgreSQL предусмотрен только для prod."
+  }
+}

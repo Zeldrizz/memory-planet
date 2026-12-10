@@ -32,3 +32,13 @@ variable "regional_node_group" {
     error_message = "Нужны 2–15 нод поддерживаемого размера ru-1 с отдельными системными дисками от 50 ГБ."
   }
 }
+
+variable "enable_regional_sql_restore" {
+  description = "Заранее выделить узлы для закрытого восстановления prod PostgreSQL в ru-1a. Требуются согласованные квоты."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.enable_regional_sql_restore || var.environment == "prod"
+    error_message = "Полный резерв PostgreSQL предусмотрен только для prod."
+  }
+}
