@@ -107,7 +107,7 @@ def verify_http_client(
 
 
 def verify_mutations(binary, state, environment, origin, smtp, object_origin):
-    from system_sharing import befriend, primary
+    from system_sharing import primary
 
     owner, credentials = register_account(origin, smtp)
     for _ in range(32):
@@ -116,7 +116,6 @@ def verify_mutations(binary, state, environment, origin, smtp, object_origin):
             break
     else:
         raise RuntimeError("cannot prepare ordinary accounts on both fixture primaries")
-    befriend(owner, reader)
     config = state / "journey-mutations.json"
     private_write(
         config,
@@ -146,6 +145,8 @@ def verify_mutations(binary, state, environment, origin, smtp, object_origin):
         "daemon_slots_observed": 2,
         "annual_history_reopened": True,
         "daemon_restarted": True,
+        "preparation_resumed": True,
+        "existing_fixture_unchanged": True,
     }
     polls = result.pop("status_polls", None)
     unavailable = result.pop("cleanup_unavailable_reads", None)

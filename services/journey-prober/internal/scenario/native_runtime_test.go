@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
@@ -220,4 +222,116 @@ func nativeRuntime(t *testing.T, ctx context.Context, origin string, objects []s
 		}
 	}
 	restarted.stop(t)
+}
+
+// Exercise the actual preparation command, interrupt it after a real record
+// appears, resume its on-disk journal, and prove repeat publication is inert.
+func nativePrepare(t *testing.T, ctx context.Context, origin string, objects []string, owner, reader publicapi.Credentials) Fixture {
+	t.Helper()
+	binary := os.Getenv("MP_JOURNEY_PROBER_BINARY")
+	if binary == "" {
+		t.Fatal("actual CLI binary missing")
+	}
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	fixture := filepath.Join(dir, "fixture.json")
+	work := filepath.Join(dir, "preparation.db")
+	namespace := uuid.NewString()
+	raw, _ := json.Marshal(map[string]any{"version": 1, "origin": origin, "object_origins": objects, "owner": owner, "reader": reader, "listen": "127.0.0.1:0"})
+	if err := os.WriteFile(config, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"prepare", "--config", config, "--fixture", fixture, "--work", work, "--namespace", namespace}
+	first := exec.CommandContext(ctx, binary, args...)
+	if err := first.Start(); err != nil {
+		t.Fatal("cannot start preparation")
+	}
+	done := make(chan error, 1)
+	go func() { done <- first.Wait() }()
+	stopped := false
+	defer func() {
+		if !stopped {
+			first.Process.Kill()
+			<-done
+		}
+	}()
+	client, err := publicapi.New(publicapi.Options{Origin: origin, Credentials: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err = client.Authenticate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(25 * time.Second)
+	for {
+		var page struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		if _, err = client.JSON(ctx, "GET", "/api/v1/memories?owner=me&author_id="+owner.UserID+"&q="+namespace+"&limit=100", nil, &page, publicapi.Call{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) > 0 {
+			if _, err = os.Stat(fixture); err == nil {
+				t.Fatal("preparation finished before interruption check")
+			}
+			if err = first.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+				stopped = true
+			case <-time.After(8 * time.Second):
+				t.Fatal("preparation interruption deadline")
+			}
+			break
+		}
+		select {
+		case <-done:
+			stopped = true
+			t.Fatal("preparation ended before record checkpoint")
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("preparation did not create its first record")
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("preparation context deadline")
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	resumed := exec.CommandContext(ctx, binary, args...)
+	if err = resumed.Run(); err != nil {
+		t.Fatal("actual interrupted preparation did not resume")
+	}
+	raw, err = os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result Fixture
+	if json.Unmarshal(raw, &result) != nil || result.Validate() != nil {
+		t.Fatal("actual prepared fixture invalid")
+	}
+	previous := append([]byte(nil), raw...)
+	if err = exec.CommandContext(ctx, binary, args...).Run(); err != nil {
+		t.Fatal("repeat preparation failed")
+	}
+	raw, err = os.ReadFile(fixture)
+	if err != nil || !bytes.Equal(raw, previous) {
+		t.Fatal("repeat preparation replaced immutable fixture")
+	}
+	var page struct {
+		Items []json.RawMessage `json:"items"`
+		Next  string            `json:"next_cursor"`
+	}
+	if _, err = client.JSON(ctx, "GET", "/api/v1/memories?owner=me&author_id="+owner.UserID+"&q="+namespace+"&limit=100", nil, &page, publicapi.Call{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != LibraryPageSize+1 || page.Next != "" {
+		t.Fatal("interrupted or repeated preparation duplicated records")
+	}
+	return result
 }
