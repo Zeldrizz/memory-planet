@@ -180,6 +180,26 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "termination"):
             inventory([job])
 
+    def test_istio_configuration_is_not_a_pod_creating_gateway_controller(self):
+        policies = [
+            {
+                "apiVersion": group,
+                "kind": kind,
+                "metadata": {"name": "policy"},
+                "spec": {},
+            }
+            for group, kind in (
+                ("networking.istio.io/v1", "Gateway"),
+                ("networking.istio.io/v1", "VirtualService"),
+                ("networking.istio.io/v1", "DestinationRule"),
+                ("security.istio.io/v1", "PeerAuthentication"),
+            )
+        ]
+        self.assertEqual(inventory(policies), [])
+        policies[0]["apiVersion"] = "gateway.networking.k8s.io/v1"
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            inventory(policies[:1])
+
     def test_unknown_controller_cannot_silently_disappear(self):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             inventory(

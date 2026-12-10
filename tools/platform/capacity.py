@@ -301,6 +301,16 @@ def inventory(objects: list[dict]) -> list[Workload]:
             # CNPG runs barman inside an existing instance; no extra worker Pod.
             if obj["apiVersion"] != "postgresql.cnpg.io/v1":
                 raise ValueError("unknown backup implementation")
+        elif (obj.get("apiVersion"), kind) in {
+            ("networking.istio.io/v1", "Gateway"),
+            ("networking.istio.io/v1", "VirtualService"),
+            ("networking.istio.io/v1", "DestinationRule"),
+            ("security.istio.io/v1", "PeerAuthentication"),
+        }:
+            # These configure existing Istio proxies; they create no pods.
+            # A Kubernetes Gateway API controller can create workloads, so a
+            # same-named kind from another API group must remain unaccounted.
+            continue
         elif kind not in {
             "ServiceAccount",
             "Role",
