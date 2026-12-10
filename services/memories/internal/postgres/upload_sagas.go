@@ -23,7 +23,7 @@ func (s *Store) StartUpload(
 	in wire.Input,
 	maxBytes int64,
 ) (memory.Mutation, error) {
-	if err := uploads.Validate(&in, maxBytes); err != nil {
+	if err := uploads.ValidateAdmission(&in, maxBytes); err != nil {
 		return memory.Mutation{}, err
 	}
 	var err error

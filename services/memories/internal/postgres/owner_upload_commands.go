@@ -50,7 +50,7 @@ func (r *RoutedCommands) StartUpload(ctx context.Context, snapshot access.Snapsh
 	if maximum <= 0 || maximum > wire.MaxBytes {
 		maximum = wire.MaxBytes
 	}
-	if err := uploads.Validate(&input, maximum); err != nil {
+	if err := uploads.ValidateAdmission(&input, maximum); err != nil {
 		return memory.Mutation{}, err
 	}
 	return r.mutate(ctx, snapshot, owner, c, ownerCommandData{Kind: "START_UPLOAD", ID: memoryID,

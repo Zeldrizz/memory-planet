@@ -39,7 +39,7 @@ func validatedImport(
 	record, err := s.BeginImport(
 		ctx,
 		workflow.Command{OwnerID: owner.ID, Key: uuid.NewString(), Hash: sum[:]},
-		uploads.Input{Filename: "source.zip", MIME: "application/zip", Bytes: 128},
+		uploads.Input{Filename: "source.zip", MIME: "application/zip", Bytes: 128, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		owner,
 	)
 	if err != nil {

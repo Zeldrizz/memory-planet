@@ -33,6 +33,18 @@ func Validate(in *wire.Input, max int64) error {
 	return nil
 }
 
+// ValidateAdmission applies the current public contract before creating any
+// slot, workflow or quota reservation. Validate also reads older sealed inputs.
+func ValidateAdmission(in *wire.Input, max int64) error {
+	if err := Validate(in, max); err != nil {
+		return err
+	}
+	if !ValidHash(in.SHA256) {
+		return fault.New("invalid_request")
+	}
+	return nil
+}
+
 func ValidHash(value string) bool {
 	return len(value) == 64 && strings.Trim(value, "0123456789abcdef") == ""
 }

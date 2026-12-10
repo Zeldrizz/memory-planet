@@ -27,7 +27,7 @@ func TestImportCancellationFencesLeaseAndRetainsOnlyOutcome(t *testing.T) {
 	record, err := s.BeginImport(
 		ctx,
 		command,
-		uploads.Input{Filename: "source.zip", MIME: "application/zip", Bytes: 128},
+		uploads.Input{Filename: "source.zip", MIME: "application/zip", Bytes: 128, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		owner,
 	)
 	if err != nil {

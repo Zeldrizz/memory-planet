@@ -254,7 +254,15 @@ try {
   };
   const denied = await friend.context.request.post(
     app.origin + `/api/v1/memories/${contribution.id}/uploads`,
-    { headers, data: { filename: 'denied.jpg', expected_bytes: 100, declared_mime: 'image/jpeg' } },
+    {
+      headers,
+      data: {
+        filename: 'denied.jpg',
+        expected_bytes: 100,
+        declared_mime: 'image/jpeg',
+        expected_sha256: 'a'.repeat(64),
+      },
+    },
   );
   assert.equal(denied.status(), 404);
   await owner.page.getByLabel('Доступ для Редактор', { exact: true }).uncheck();

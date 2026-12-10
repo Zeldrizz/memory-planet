@@ -1,4 +1,4 @@
-import { createSHA256 } from 'hash-wasm';
+import { hashFile } from './fileHash';
 import { api, APIError } from '../../api/client';
 import { putUploadPart } from './uploadTransport';
 import { ownedPath, resourceKey, type ResourceRef } from '../../api/owner';
@@ -17,6 +17,7 @@ export interface Upload {
   part_size: number;
   part_count: number;
   expected_bytes: number;
+  expected_sha256?: string;
   parts: Part[];
 }
 interface SignedPart {
@@ -104,6 +105,7 @@ export async function uploadArchive(
 interface Resume {
   key: string;
   upload_id?: string;
+  sha256?: string;
 }
 async function transfer(
   file: File,
@@ -113,6 +115,8 @@ async function transfer(
   progress: (value: UploadProgress) => void,
   onSession: (id: string) => void,
 ): Promise<Upload> {
+  progress({ file: file.name, bytes: 0, total: file.size, phase: 'Проверяем файл' });
+  const expectedSHA256 = await hashFile(file, signal);
   const storageKey = resumeKey(file, target, userID);
   const ownerID = targetOwner(target);
   let upload: Upload;
@@ -136,6 +140,12 @@ async function transfer(
   if (typeof resume.key !== 'string') {
     resume = { key: crypto.randomUUID() };
   }
+  // Name/size/mtime are only a lookup hint. Bind unknown outcomes to bytes
+  // before making a request, including a retry after the creation response was lost.
+  if (resume.sha256 && resume.sha256 !== expectedSHA256) {
+    throw new APIError(409, 'idempotency_conflict');
+  }
+  resume.sha256 = expectedSHA256;
   // Persist the creation key before the request: a lost response must not create
   // another upload reservation when the same file is selected again.
   sessionStorage.setItem(storageKey, JSON.stringify(resume));
@@ -161,6 +171,7 @@ async function transfer(
       body: {
         filename: file.name,
         expected_bytes: file.size,
+        expected_sha256: expectedSHA256,
         declared_mime: file.type.split(';', 1)[0].trim() || 'application/octet-stream',
       },
       signal,
@@ -201,6 +212,11 @@ async function transfer(
     resume.upload_id = upload.upload_id;
     sessionStorage.setItem(storageKey, JSON.stringify(resume));
   }
+  // Historic sessions may omit the hash; their retained part checks still
+  // protect resumption. A declared digest can never select another file.
+  if (upload.expected_sha256 && upload.expected_sha256 !== expectedSHA256) {
+    throw new APIError(409, 'idempotency_conflict');
+  }
   onSession(upload.upload_id);
   const id = upload.upload_id;
   const update = (bytes: number, phase: string) =>
@@ -225,11 +241,9 @@ async function transfer(
     sessionStorage.removeItem(storageKey);
     throw new APIError(409, 'state_conflict');
   }
-  const fullHash = await createSHA256();
-  fullHash.init();
   const parts: Part[] = [];
-  // Bound both network concurrency and retained buffers. Hash in file order;
-  // receipts are assembled in that same order even when PUTs finish out of order.
+  // Bound both network concurrency and retained buffers. Read parts in file
+  // order and assemble receipts in that order even when PUTs finish out of order.
   const parallelParts = 3;
   const transferController = new AbortController();
   const stop = () => transferController.abort(signal.reason);
@@ -251,7 +265,6 @@ async function transfer(
         const data = await file
           .slice(from, Math.min(from + upload.part_size, file.size))
           .arrayBuffer();
-        fullHash.update(new Uint8Array(data));
         const hash = hex(await crypto.subtle.digest('SHA-256', data));
         const stored = upload.parts.find((part) => part.part_number === number);
         if (stored && stored.sha256 !== hash) {
@@ -341,7 +354,7 @@ async function transfer(
   }
   await api(ownedPath('/uploads/' + encodeURIComponent(id) + '/complete', ownerID), {
     method: 'POST',
-    body: { parts, expected_sha256: fullHash.digest('hex') },
+    body: { parts, expected_sha256: expectedSHA256 },
     key: 'complete:' + id,
     signal,
   });

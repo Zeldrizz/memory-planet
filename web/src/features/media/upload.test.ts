@@ -4,6 +4,7 @@ import { api, APIError } from '../../api/client';
 import { uploadFile, uploadArchive, clearUploadResume } from './upload';
 import { putUploadPart } from './uploadTransport';
 import { webcrypto } from 'node:crypto';
+import { File as NodeFile } from 'node:buffer';
 
 vi.mock('../../api/client', async (original) => ({
   ...(await original<typeof import('../../api/client')>()),
@@ -12,10 +13,11 @@ vi.mock('../../api/client', async (original) => ({
 vi.mock('./uploadTransport', () => ({ putUploadPart: vi.fn() }));
 const put = vi.mocked(putUploadPart);
 const request = vi.mocked(api);
-const file = new File(['photo'], 'camera.jpg', {
+// jsdom's File omits arrayBuffer; use the standard Node implementation.
+const file = new NodeFile(['photo'], 'camera.jpg', {
   type: 'image/jpeg',
   lastModified: 1,
-});
+}) as unknown as File;
 const memory = { id: 'memory', owner_id: 'owner' };
 const send = () =>
   uploadFile(file, memory, 'owner', new AbortController().signal, vi.fn(), vi.fn());
@@ -27,6 +29,53 @@ afterEach(() => {
 });
 
 describe('upload admission retries', () => {
+  it('binds the initial request and unknown-outcome receipt to the full file digest', async () => {
+    request.mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    const expected = Buffer.from(
+      await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode('photo')),
+    ).toString('hex');
+    expect(request.mock.calls[0][1]?.body).toMatchObject({ expected_sha256: expected });
+    expect(JSON.parse(sessionStorage.getItem(Object.keys(sessionStorage)[0])!)).toMatchObject({
+      sha256: expected,
+    });
+  });
+
+  it('rejects another file with identical name, size and timestamp before reusing a request key', async () => {
+    request.mockRejectedValue(new APIError(503, 'dependency_unavailable'));
+    await expect(send()).rejects.toMatchObject({ status: 503 });
+    const before = sessionStorage.getItem(Object.keys(sessionStorage)[0]);
+    const other = new NodeFile(['other'], 'camera.jpg', {
+      type: 'image/jpeg',
+      lastModified: 1,
+    }) as unknown as File;
+    await expect(
+      uploadFile(other, memory, 'owner', new AbortController().signal, vi.fn(), vi.fn()),
+    ).rejects.toMatchObject({ code: 'idempotency_conflict' });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(Object.keys(sessionStorage)[0])).toBe(before);
+  });
+
+  it('makes no API request or reservation after cancellation during the file read', async () => {
+    const controller = new AbortController();
+    const interrupted = {
+      name: 'camera.jpg',
+      size: 5,
+      type: 'image/jpeg',
+      lastModified: 1,
+      slice: () => ({
+        arrayBuffer: async () => {
+          controller.abort();
+          return new Uint8Array(5).buffer;
+        },
+      }),
+    } as File;
+    await expect(
+      uploadFile(interrupted, memory, 'owner', controller.signal, vi.fn(), vi.fn()),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(request).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+  });
   it.each(['payload_too_large', 'quota_exceeded', 'rate_limited'])(
     'starts a new admission after a definitive %s rejection',
     async (code) => {
@@ -222,6 +271,26 @@ describe('multipart transfer', () => {
     expect(put.mock.calls[0][0]).toBe('https://storage.invalid/1');
   });
 
+  it('rejects a resumed server receipt for another digest before sending any bytes', async () => {
+    prepare();
+    request.mockResolvedValue({
+      upload_id: 'session',
+      state: 'STORED',
+      expected_sha256: 'a'.repeat(64),
+      parts: [],
+    } as never);
+    sessionStorage.setItem(
+      'memoryplanet:upload:owner:v2:memory/owner/memory:clip.mp4:7:2',
+      JSON.stringify({ key: 'original-creation', upload_id: 'session' }),
+    );
+    await expect(
+      uploadFile(makeFile(), memory, 'owner', new AbortController().signal, vi.fn(), vi.fn()),
+    ).rejects.toMatchObject({ code: 'idempotency_conflict' });
+    expect(put).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.length).toBe(1);
+  });
+
   it('bounds parallel buffers, reports intermediate bytes and completes in file order', async () => {
     prepare();
     const finish = new Map<number, () => void>();
@@ -269,6 +338,9 @@ describe('multipart transfer', () => {
     expect(completion.parts[2].etag).toBe('receipt-3');
     const digest = await webcrypto.subtle.digest('SHA-256', new Uint8Array([1, 2, 3, 4, 5, 6, 7]));
     expect(completion.expected_sha256).toBe(Buffer.from(digest).toString('hex'));
+    expect(request.mock.calls[0][1]?.body).toMatchObject({
+      expected_sha256: completion.expected_sha256,
+    });
     expect(sessionStorage.length).toBe(0);
   });
   it('cancels active PUTs and never completes an interrupted upload', async () => {

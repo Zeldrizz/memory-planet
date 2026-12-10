@@ -22,8 +22,9 @@ import (
 func TestImportAdmissionCheckpointAndValidationFence(t *testing.T) {
 	ctx := context.Background()
 	s, status := fixture(t)
-	in := uploads.Input{Filename: "library.zip", Bytes: 128, MIME: "application/zip"}
+	in := uploads.Input{Filename: "library.zip", Bytes: 128, MIME: "application/zip", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 	sum := sha256.Sum256([]byte("source"))
+	in.SHA256 = hex.EncodeToString(sum[:])
 	command := workflow.Command{OwnerID: status.ID, Key: uuid.NewString(), Hash: sum[:]}
 	record, err := s.BeginImport(ctx, command, in, status)
 	if err != nil || record.Kind != "IMPORT" || record.State != "UPLOADING" || record.Admitted {

@@ -34,7 +34,7 @@ func TestUploadSagaRetriesUnknownOutcomeAndFencesLateBinding(t *testing.T) {
 				ctx,
 				cmd,
 				memoryID,
-				wire.Input{Filename: "moment.png", MIME: "image/png", Bytes: 123},
+				wire.Input{Filename: "moment.png", MIME: "image/png", Bytes: 123, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 				1<<30,
 			)
 			if uploadID != "" && uploadID != out.ID {
@@ -113,7 +113,7 @@ func TestQuotaRefusalReleasesInvisibleSlot(t *testing.T) {
 			ctx,
 			command(owner, "POST /api/v1/memories/"+id+"/uploads"),
 			id,
-			wire.Input{Filename: "small.jpg", Bytes: 100},
+			wire.Input{Filename: "small.jpg", Bytes: 100, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 			1<<30,
 		)
 		uploadID = out.ID
@@ -154,7 +154,7 @@ func TestDefinitiveRefusalAfterUnknownOutcomeStillCompensates(t *testing.T) {
 			ctx,
 			command(owner, "POST /api/v1/memories/"+memoryID+"/uploads"),
 			memoryID,
-			wire.Input{Filename: "file.bin", MIME: "application/octet-stream", Bytes: 128},
+			wire.Input{Filename: "file.bin", MIME: "application/octet-stream", Bytes: 128, SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 			1<<30,
 		)
 		id = out.ID
@@ -176,5 +176,29 @@ func TestDefinitiveRefusalAfterUnknownOutcomeStillCompensates(t *testing.T) {
         AND kind='CANCEL_UPLOAD' AND (fence->>'asset_generation')::bigint=$2`, work.Preparation.Fence.AssetID,
 		work.Preparation.Fence.AssetGeneration).Scan(&count); err != nil || count != 1 {
 		t.Fatal("unknown committed reservation left uncompensated", count, err)
+	}
+}
+
+func TestMissingInitialDigestCreatesNoUploadSaga(t *testing.T) {
+	ctx := t.Context()
+	store := fixtureStore(t)
+	directory := directory{statuses: map[string]identity.AccountStatus{}}
+	owner := seed(t, store, directory)
+	memoryID := emptyMemory(t, store, directory, owner)
+	err := scoped(t, store, directory, owner, func(request *postgres.Store) error {
+		_, err := request.StartUpload(ctx, command(owner, "POST /api/v1/memories/"+memoryID+"/uploads"), memoryID,
+			wire.Input{Filename: "photo.jpg", Bytes: 128, MIME: "image/jpeg"}, 0)
+		return err
+	})
+	if fault.Code(err) != "invalid_request" {
+		t.Fatal("hashless admission", err)
+	}
+	var sagas, slots, jobs int
+	if err := store.Pool.QueryRow(ctx, `SELECT
+  (SELECT count(*) FROM app.upload_sagas WHERE owner_id=$1),
+  (SELECT count(*) FROM app.attachment_slots WHERE memory_id=$2),
+  (SELECT count(*) FROM app.jobs WHERE owner_id=$1 AND kind='UPLOAD_SAGA')`, owner, memoryID).
+		Scan(&sagas, &slots, &jobs); err != nil || sagas != 0 || slots != 0 || jobs != 0 {
+		t.Fatal("invalid admission left durable effects", sagas, slots, jobs, err)
 	}
 }
