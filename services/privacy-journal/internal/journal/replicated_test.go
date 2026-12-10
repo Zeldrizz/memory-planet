@@ -167,6 +167,34 @@ func TestReplicatedAppendRetryAndRestart(t *testing.T) {
 	}
 }
 
+func TestMixedLegacyAndPrefixedReplicasKeepTheSameReceipt(t *testing.T) {
+	ca := testkit.CA(t)
+	legacyDirectory := privateJournalDirectory(t)
+	event := fixture()
+	raw, expected := writeLegacyJournal(t, legacyDirectory, event)
+	first := disk(t, ca, "ru-6", legacyDirectory)
+	second := disk(t, ca, "ru-1", "")
+	coordinator := replicated(t, ca, first, second)
+	receipt, err := coordinator.Append(t.Context(), event)
+	if err != nil || receipt != expected {
+		t.Fatal("replica format changed the immutable receipt", err)
+	}
+	data, _, err := coordinator.Read(t.Context(), event.ID)
+	if err != nil || !bytes.Equal(data, raw) {
+		t.Fatal("mixed layouts changed encrypted bytes", err)
+	}
+	manifest, err := coordinator.Manifest(t.Context())
+	if err != nil || manifest.Count != 1 || manifest.Items[0] != expected {
+		t.Fatal("mixed layouts produced inconsistent history", err)
+	}
+	if _, err = os.Stat(filepath.Join(legacyDirectory, event.ID+".json")); err != nil {
+		t.Fatal("migration moved the original legacy file", err)
+	}
+	if _, err = os.Stat(second.store.eventPath(event.ID, prefixedFile)); err != nil {
+		t.Fatal("new replica did not use the bounded prefix layout", err)
+	}
+}
+
 func TestLostReplyAndConflictCannotBecomeFalseSuccess(t *testing.T) {
 	ca := testkit.CA(t)
 	first, second := disk(t, ca, "ru-6", ""), disk(t, ca, "ru-1", "")
@@ -210,7 +238,7 @@ func TestReplicaLossAndCorruptionFailClosed(t *testing.T) {
 	if _, err := coordinator.Append(t.Context(), event); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(second.directory, event.ID+".json"), []byte("{}"), 0600); err != nil {
+	if err := os.WriteFile(second.store.eventPath(event.ID, prefixedFile), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := coordinator.Read(t.Context(), event.ID); err == nil {

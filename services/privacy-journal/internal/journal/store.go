@@ -1,10 +1,9 @@
 // Package journal stores encrypted privacy intents independently of application
-// database backups. Acknowledgement follows file and directory fsync, not write().
+// backups. Acknowledgement follows file, directory and receipt-index fsync.
 package journal
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 
+	bolt "go.etcd.io/bbolt"
 	wire "memoryplanet/contracts/privacy"
 )
 
@@ -21,109 +21,156 @@ type Receipt = wire.Receipt
 type Store struct {
 	dir   string
 	mu    sync.Mutex
-	index map[string]string
+	index *bolt.DB
 	lock  *os.File
 }
 
-func Open(dir string) (*Store, error) {
-	if dir == "" {
+func Open(directory string) (*Store, error) {
+	if directory == "" {
 		return nil, fmt.Errorf("journal directory required")
 	}
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return nil, e
+	if err := ensureJournalRoot(directory); err != nil {
+		return nil, err
 	}
-	info, e := os.Stat(dir)
-	if e != nil {
-		return nil, e
+	store := &Store{dir: directory}
+	descriptor, err := syscall.Open(filepath.Join(directory, "writer.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
 	}
-	if info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("journal directory must be private")
+	store.lock = os.NewFile(uintptr(descriptor), "journal writer lock")
+	info, err := store.lock.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		store.lock.Close()
+		return nil, ErrCorrupt
 	}
-	s := &Store{dir: dir}
-	s.lock, e = os.OpenFile(filepath.Join(dir, "writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if e != nil {
-		return nil, e
+	details, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || details.Nlink != 1 {
+		store.lock.Close()
+		return nil, ErrCorrupt
 	}
-	if e = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		s.lock.Close()
+	if err = syscall.Flock(int(store.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		store.lock.Close()
 		return nil, fmt.Errorf("journal directory already has a writer")
 	}
-	if e := s.loadIndex(); e != nil {
-		s.Close()
-		return nil, e
+	if err = store.loadIndex(); err != nil {
+		_ = store.Close()
+		return nil, err
 	}
-	return s, nil
+	return store, nil
 }
 
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lock != nil {
-		err := s.lock.Close()
-		s.lock = nil
-		return err
+	var result error
+	if s.index != nil {
+		result = s.index.Close()
+		s.index = nil
 	}
-	return nil
+	if s.lock != nil {
+		result = errors.Join(result, s.lock.Close())
+		s.lock = nil
+	}
+	return result
 }
 
-func (s *Store) Append(e Envelope) (Receipt, error) {
-	if err := e.Validate(); err != nil {
-		return Receipt{}, err
-	}
-	b, err := json.Marshal(e)
+func (s *Store) Append(event Envelope) (Receipt, error) {
+	raw, err := event.Encode()
 	if err != nil {
 		return Receipt{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.lock == nil {
+	if s.lock == nil || s.index == nil {
 		return Receipt{}, errors.New("journal closed")
 	}
-	path := filepath.Join(s.dir, e.ID+".json")
-	receipt := Receipt{ID: e.ID, Reference: wire.HexHash(b)}
-	if old, err := os.ReadFile(path); err == nil {
-		if !bytes.Equal(old, b) {
-			return Receipt{}, ErrConflict
-		}
-		// A previous attempt may have linked the event before directory fsync
-		// or index publication failed. Complete both durability steps on retry.
-		if err = s.recordReceipt(receipt); err != nil {
+	var existing indexRecord
+	err = s.index.View(func(tx *bolt.Tx) error { var err error; existing, err = lookupIndex(tx, event.ID); return err })
+	if err == nil {
+		old, _, err := s.readRecord(existing)
+		if err != nil {
 			return Receipt{}, err
 		}
-		return receipt, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+		if !bytes.Equal(old, raw) {
+			return Receipt{}, ErrConflict
+		}
+		return existing.Receipt, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
 		return Receipt{}, err
 	}
-	file, err := os.CreateTemp(s.dir, ".append-*")
-	if err != nil {
+	receipt := Receipt{ID: event.ID, Reference: wire.HexHash(raw)}
+	// An unindexed file may be the durable first half of a canceled append.
+	// Preserve its layout on replay, including pre-index legacy envelopes.
+	layout := prefixedFile
+	old, err := readSmallFile(s.eventPath(event.ID, legacyFile), 2<<20)
+	if err == nil {
+		if _, otherErr := os.Lstat(s.eventPath(event.ID, prefixedFile)); !errors.Is(otherErr, os.ErrNotExist) {
+			return Receipt{}, ErrCorrupt
+		}
+		layout = legacyFile
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err = s.prepareEventDirectory(event.ID); err != nil {
+			return Receipt{}, err
+		}
+		old, err = readSmallFile(s.eventPath(event.ID, layout), 2<<20)
+	}
+	path := s.eventPath(event.ID, layout)
+	if err == nil {
+		if !bytes.Equal(old, raw) {
+			return Receipt{}, ErrConflict
+		}
+		if err = syncExistingFile(path); err != nil {
+			return Receipt{}, err
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err = publishEvent(path, raw); err != nil {
+			return Receipt{}, err
+		}
+	} else {
 		return Receipt{}, err
 	}
-	defer os.Remove(file.Name())
-	if _, err = file.Write(b); err != nil {
-		file.Close()
-		return Receipt{}, err
-	}
-	if err = file.Sync(); err != nil {
-		file.Close()
-		return Receipt{}, err
-	}
-	if err = file.Close(); err != nil {
-		return Receipt{}, err
-	}
-	// link publishes an already durable complete inode and cannot overwrite an ID.
-	if err = os.Link(file.Name(), path); err != nil {
-		return Receipt{}, err
-	}
-	directory, err := os.Open(s.dir)
-	if err != nil {
-		return Receipt{}, err
-	}
-	defer directory.Close()
-	if err = directory.Sync(); err != nil {
-		return Receipt{}, err
-	}
-	if err = s.recordReceipt(receipt); err != nil {
+	if err = s.recordReceipt(receipt, layout); err != nil {
 		return Receipt{}, err
 	}
 	return receipt, nil
+}
+
+func syncExistingFile(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = file.Sync()
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return syncDirectory(filepath.Dir(path))
+}
+
+func publishEvent(path string, raw []byte) error {
+	directory := filepath.Dir(path)
+	file, err := os.CreateTemp(directory, ".append-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err = file.Write(raw); err != nil {
+		return err
+	}
+	if err = file.Sync(); err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	if err = os.Link(file.Name(), path); err != nil {
+		return err
+	}
+	return syncDirectory(directory)
 }
