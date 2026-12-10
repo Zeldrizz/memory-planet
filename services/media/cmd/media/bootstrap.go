@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"memoryplanet/media/internal/postgres"
+	"memoryplanet/media/migrations"
 	"memoryplanet/platform/shards"
 )
 
@@ -18,6 +19,14 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 		return false, nil
 	}
 	switch args[0] {
+	case "initialize-shards", "migrate-shards":
+		if len(args) != 1 {
+			return true, errors.New("shard preparation takes no arguments")
+		}
+		return true, shards.Prepare(ctx, shards.Preparation{
+			Service: "media", CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
+			Epoch: os.Getenv("MP_RECOVERY_EPOCH"), InitializePlacement: args[0] == "initialize-shards",
+		}, migrations.Apply)
 	case "initialize-shard", "initialize-archive-capacity":
 		if len(args) != 2 {
 			return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")

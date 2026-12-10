@@ -35,6 +35,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) == 2 && os.Args[1] == "bootstrap-genesis" {
 		return initializeGenesis(ctx, logger)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "migrate-shards" {
+		return shards.Prepare(ctx, shards.Preparation{
+			Service: "identity", CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
+			Epoch: os.Getenv("MP_RECOVERY_EPOCH"),
+		}, migrations.Apply)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate" {
 		deadline, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()

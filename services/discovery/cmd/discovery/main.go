@@ -41,6 +41,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return worker.ConfigureBroker(deadline)
 	}
+	if len(os.Args) == 2 && (os.Args[1] == "initialize-shards" || os.Args[1] == "migrate-shards") {
+		return shards.Prepare(ctx, shards.Preparation{
+			Service: "discovery", CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
+			Epoch: os.Getenv("MP_RECOVERY_EPOCH"), InitializePlacement: os.Args[1] == "initialize-shards",
+		}, migrations.Apply)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate" {
 		deadline, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()

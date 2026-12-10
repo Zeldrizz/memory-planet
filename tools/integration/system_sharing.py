@@ -199,6 +199,22 @@ def exercise_shared(origin, smtp, check, *, observe=None):
         or owner.request("GET", content).body != displayed
     ):
         raise RuntimeError("revocation removed the storage owner's file")
+    snapshot = owner.request("GET", path).json()
+    snapshot_usage = owner.request("GET", "/api/v1/me/storage").json()
+
+    def verify_after_schema_upgrade():
+        if owner.request("GET", path).json() != snapshot:
+            raise RuntimeError("repeated schema preparation changed a saved memory")
+        if owner.request("GET", "/api/v1/me/storage").json() != snapshot_usage:
+            raise RuntimeError("repeated schema preparation changed owner quota")
+        if (
+            owner.request("GET", original).body != payload
+            or owner.request("GET", content).body != displayed
+        ):
+            raise RuntimeError("repeated schema preparation lost the owner's files")
+        editor.request("GET", path, expected=(404,))
+        editor.request("GET", content, expected=(404,))
+
     emit(
         "actual_shared_album_checked",
         distinct_primaries=True,
@@ -207,3 +223,4 @@ def exercise_shared(origin, smtp, check, *, observe=None):
         viewer_write_denied=True,
         revoked_file_status=404,
     )
+    return verify_after_schema_upgrade
