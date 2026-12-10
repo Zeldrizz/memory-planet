@@ -62,12 +62,42 @@ func (t *MediaTotals) Add(other MediaTotals) bool {
 // membership in a single pass with bounded memory. The object key in S3 is
 // restore/<replica_id>/blobs/<blob_id>, independent of the manifest set ID.
 func (m Manifest) VerifyMediaInventory(ctx context.Context, input io.Reader) error {
+	if len(m.Objects.Sections) != 0 {
+		return fmt.Errorf("%w: sharded inventory is verified per section", ErrManifest)
+	}
+	return m.walkInventory(ctx, input, m.mediaShards(), MediaTotals{Count: m.Objects.Count, Bytes: m.Objects.TotalBytes}, nil)
+}
+
+func (m Manifest) mediaShards() []Shard {
 	var media []Shard
 	for _, database := range m.Databases {
 		if database.Shard.Service == "media" {
 			media = append(media, database.Shard)
 		}
 	}
+	return media
+}
+
+func (m Manifest) validMediaEvidence(prefix string) bool {
+	if len(m.Objects.Sections) == 0 {
+		return m.Objects.Inventory.valid(prefix)
+	}
+	media := m.mediaShards()
+	if m.Objects.Inventory != (Object{}) || len(media) != len(m.Objects.Sections) {
+		return false
+	}
+	var total MediaTotals
+	for i, entry := range m.Objects.Sections {
+		shard := media[i]
+		if entry.Shard != shard || !entry.File.valid(prefix+shard.ID+"/") ||
+			(entry.Total.Count == 0) != (entry.Total.Bytes == 0) || !total.Add(entry.Total) {
+			return false
+		}
+	}
+	return total == (MediaTotals{Count: m.Objects.Count, Bytes: m.Objects.TotalBytes})
+}
+
+func (m Manifest) walkInventory(ctx context.Context, input io.Reader, media []Shard, want MediaTotals, visit func(MediaObject) error) error {
 	if len(media) == 0 {
 		return fmt.Errorf("%w: inventory has no expected Media primary", ErrManifest)
 	}
@@ -109,6 +139,11 @@ func (m Manifest) VerifyMediaInventory(ctx context.Context, input io.Reader) err
 				entry.Object.Valid() && entry.Object.BlobID > lastBlob {
 				valid = local.Add(MediaTotals{Count: 1, Bytes: entry.Object.Bytes})
 				lastBlob = entry.Object.BlobID
+				if valid && visit != nil {
+					if err := visit(*entry.Object); err != nil {
+						return err
+					}
+				}
 			}
 		case "end":
 			if opened && entry.Totals != nil && entry.Header == nil && entry.Object == nil &&
@@ -125,7 +160,7 @@ func (m Manifest) VerifyMediaInventory(ctx context.Context, input io.Reader) err
 	if err := reader.Err(); err != nil {
 		return err
 	}
-	if opened || shard != len(media) || all.Count != m.Objects.Count || all.Bytes != m.Objects.TotalBytes {
+	if opened || shard != len(media) || all != want {
 		return fmt.Errorf("%w: incomplete Media inventory", ErrManifest)
 	}
 	return ctx.Err()

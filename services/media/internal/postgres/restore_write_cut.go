@@ -23,7 +23,7 @@ func CloseRestoreWrites(ctx context.Context, tx pgx.Tx, target wire.StorageTarge
 	var old *wire.WriteCut
 	var complete bool
 	err = tx.QueryRow(ctx, `SELECT write_cut,verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM app.restore_objects WHERE restore_id=$1 AND verified_at IS NULL)
- FROM app.restore_storage WHERE restore_id=$1 AND source_bucket=$2 AND target_bucket=$3 AND journal_digest=$4 FOR UPDATE`, target.RestoreID, target.SourceBucket, target.TargetBucket, stamp.JournalDigest).
+ FROM app.restore_storage WHERE restore_id=$1 AND source_bucket=$2 AND target_bucket=$3 AND journal_digest=$4 AND coalesce(replica_id::text,'')=$5 FOR UPDATE`, target.RestoreID, target.SourceBucket, target.TargetBucket, stamp.JournalDigest, target.ReplicaID).
 		Scan(&old, &complete)
 	if err != nil {
 		return out, err
@@ -96,6 +96,9 @@ func AcknowledgeRestoreQuiescence(
 }
 
 func requireRestoreWritesOpen(ctx context.Context, tx pgx.Tx, target wire.StorageTarget) error {
+	if target.ReplicaID != "" {
+		return errors.New("prepositioned replica versions do not admit restore writes")
+	}
 	var closed bool
 	if err := tx.QueryRow(ctx, `SELECT write_cut IS NOT NULL FROM app.restore_storage WHERE restore_id=$1`, target.RestoreID).
 		Scan(&closed); err != nil {

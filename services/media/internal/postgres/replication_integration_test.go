@@ -269,15 +269,19 @@ func TestRoutedMediaReplication(t *testing.T) {
 	inventory.Reset()
 	setID = uuid.NewString()
 	manifest := recoveryset.Manifest{ID: setID, SourceEpoch: fixture.Epoch, Objects: recoveryset.Objects{ReplicaID: target.ID, SourceBucket: target.SourceBucket, ReplicaBucket: target.Bucket, TotalBytes: uint64(receipt.Bytes + copied.Bytes + retiredReceipt.Bytes), Count: 3, VerifiedAt: time.Now()}}
+	sections := make([][]byte, 0, len(fixture.Nodes))
 	for index, node := range fixture.Nodes {
 		status, err := recovery.Change(ctx, admins[index], recovery.Fence{SetID: setID, Epoch: 2}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: recoveryset.Shard{Service: "media", ID: node.ID, DatabaseID: status.DatabaseID}})
-		if err = postgres.ExportReplicationInventory(ctx, migrationCatalog, folder, node.ID, setID, &inventory); err != nil {
+		var part bytes.Buffer
+		if err = postgres.ExportReplicationInventory(ctx, migrationCatalog, folder, node.ID, setID, &part); err != nil {
 			t.Fatal("export closed Media primary", err)
 		}
+		sections = append(sections, part.Bytes())
+		inventory.Write(part.Bytes())
 	}
 	if err = manifest.VerifyMediaInventory(ctx, bytes.NewReader(inventory.Bytes())); err != nil {
 		t.Fatal("restoration manifest rejected actual SQL receipts", err)
@@ -286,5 +290,10 @@ func TestRoutedMediaReplication(t *testing.T) {
 	if err = manifest.VerifyMediaInventory(ctx, bytes.NewReader(inventory.Bytes())); err == nil {
 		t.Fatal("partial count accepted")
 	}
+	manifest.Objects.Count++
+	router.Close()
+	t.Run("restore pinned versions", func(t *testing.T) {
+		checkPinnedReplicaRestore(t, fixture, targetConfig, bootstrap, manifest, sections, small)
+	})
 	t.Log("Actual two-primary owner queue, seed+future trigger, S3 TLS single/multipart, read-back SHA/version, lease replacement and unchanged retries passed")
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 
+	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/media/internal/blob"
 	"memoryplanet/platform/fault"
 )
@@ -97,7 +98,7 @@ func translate(err error) error {
 	var api smithy.APIError
 	if errors.As(err, &api) {
 		switch api.ErrorCode() {
-		case "NoSuchKey", "NotFound", "NoSuchUpload":
+		case "NoSuchKey", "NoSuchVersion", "NotFound", "NoSuchUpload":
 			return fault.Wrap("resource_not_found", err)
 		case "BadDigest", "InvalidPart", "InvalidPartOrder", "EntityTooSmall":
 			return fault.Wrap("state_conflict", err)
@@ -238,9 +239,16 @@ func (s *Store) Abort(ctx context.Context, key, id string) error {
 }
 
 func (s *Store) Head(ctx context.Context, key string) (blob.Info, error) {
-	v, e := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key})
+	key, version, err := objectAddress(key)
+	if err != nil {
+		return blob.Info{}, err
+	}
+	v, e := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version})
 	if e != nil {
 		return blob.Info{}, translate(e)
+	}
+	if version != nil && aws.ToString(v.VersionId) != *version {
+		return blob.Info{}, fault.New("dependency_unavailable")
 	}
 	return blob.Info{
 		Bytes: aws.ToInt64(v.ContentLength),
@@ -250,13 +258,21 @@ func (s *Store) Head(ctx context.Context, key string) (blob.Info, error) {
 }
 
 func (s *Store) Read(ctx context.Context, key, rng string) (io.ReadCloser, blob.Info, error) {
-	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
+	key, version, err := objectAddress(key)
+	if err != nil {
+		return nil, blob.Info{}, err
+	}
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version}
 	if rng != "" {
 		in.Range = &rng
 	}
 	v, e := s.client.GetObject(ctx, in)
 	if e != nil {
 		return nil, blob.Info{}, translate(e)
+	}
+	if version != nil && aws.ToString(v.VersionId) != *version {
+		_ = v.Body.Close()
+		return nil, blob.Info{}, fault.New("dependency_unavailable")
 	}
 	return v.Body, blob.Info{
 		Bytes: aws.ToInt64(v.ContentLength),
@@ -299,6 +315,21 @@ func (s *Store) Put(ctx context.Context, key, mime string, r io.ReadSeeker, size
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {
-	_, e := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key})
+	key, version, err := objectAddress(key)
+	if err != nil {
+		return err
+	}
+	_, e := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version})
 	return translate(e)
+}
+
+func objectAddress(locator string) (string, *string, error) {
+	key, version, pinned, valid := wire.SplitReplicaKey(locator)
+	if !valid {
+		return "", nil, fault.New("invalid_request")
+	}
+	if pinned {
+		return key, &version, nil
+	}
+	return key, nil, nil
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/media/internal/upload"
 )
 
@@ -63,6 +64,9 @@ func (o RetiredObject) Valid() bool {
 }
 
 func validObjectKey(key string) bool {
+	if _, _, pinned, valid := wire.SplitReplicaKey(key); pinned {
+		return valid
+	}
 	return key != "" && len(key) <= 1024 && utf8.ValidString(key) && !strings.ContainsRune(key, 0)
 }
 

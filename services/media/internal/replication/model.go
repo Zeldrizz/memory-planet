@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
+	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/contracts/uploads"
 )
 
@@ -43,7 +44,8 @@ type Candidate struct {
 }
 
 func (c Candidate) Valid() bool {
-	return c.Target.Valid() && UUID(c.BlobID) && UUID(c.OwnerID) && UUID(c.LeaseToken) && c.Key != "" && len(c.Key) <= 1024 && !strings.ContainsAny(c.Key, "\x00\r\n") && c.Bytes > 0 && c.Bytes <= uploads.MaxBytes && hashPattern.MatchString(c.SHA256)
+	_, _, pinned, valid := wire.SplitReplicaKey(c.Key)
+	return valid && c.Target.Valid() && UUID(c.BlobID) && UUID(c.OwnerID) && UUID(c.LeaseToken) && c.Key != "" && (pinned || len(c.Key) <= 1024) && !strings.ContainsAny(c.Key, "\x00\r\n") && c.Bytes > 0 && c.Bytes <= uploads.MaxBytes && hashPattern.MatchString(c.SHA256)
 }
 
 type Receipt struct {

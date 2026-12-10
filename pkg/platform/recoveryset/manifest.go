@@ -68,14 +68,22 @@ type Database struct {
 	WALThroughAt      time.Time `json:"wal_through_at"`
 }
 
+// MediaSection is the independently authenticated inventory of a single primary.
+type MediaSection struct {
+	Shard Shard       `json:"shard"`
+	File  Object      `json:"file"`
+	Total MediaTotals `json:"total"`
+}
+
 type Objects struct {
-	ReplicaID     string    `json:"replica_id"`
-	SourceBucket  string    `json:"source_bucket"`
-	ReplicaBucket string    `json:"replica_bucket"`
-	Inventory     Object    `json:"inventory"`
-	Count         uint64    `json:"count"`
-	TotalBytes    uint64    `json:"total_bytes"`
-	VerifiedAt    time.Time `json:"verified_at"`
+	ReplicaID     string         `json:"replica_id"`
+	SourceBucket  string         `json:"source_bucket"`
+	ReplicaBucket string         `json:"replica_bucket"`
+	Inventory     Object         `json:"inventory"`
+	Sections      []MediaSection `json:"sections,omitempty"`
+	Count         uint64         `json:"count"`
+	TotalBytes    uint64         `json:"total_bytes"`
+	VerifiedAt    time.Time      `json:"verified_at"`
 }
 
 type Keys struct {
@@ -242,7 +250,7 @@ func (m Manifest) Validate(t Topology, incident time.Time) error {
 	}
 	if !validUUID(m.Objects.ReplicaID) || !validBucket(m.Objects.SourceBucket) || !validBucket(m.Objects.ReplicaBucket) ||
 		m.Objects.SourceBucket == m.Objects.ReplicaBucket || m.Objects.ReplicaBucket == m.BackupBucket || m.Objects.SourceBucket == m.BackupBucket ||
-		!m.Objects.Inventory.valid(prefix+"objects/") || !m.evidenceTime(m.Objects.VerifiedAt) ||
+		!m.validMediaEvidence(prefix+"objects/") || !m.evidenceTime(m.Objects.VerifiedAt) ||
 		(m.Objects.Count == 0) != (m.Objects.TotalBytes == 0) {
 		return ErrManifest
 	}

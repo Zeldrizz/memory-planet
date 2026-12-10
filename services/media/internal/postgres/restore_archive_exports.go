@@ -40,7 +40,7 @@ func RetainRestoredExport(
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.blob_objects b JOIN app.restore_objects r ON r.blob_id=b.id AND r.restore_id=$1
  WHERE b.id=$2 AND b.archive_workflow_id=$3 AND b.owner_id=$4 AND b.recovery_epoch=$5 AND b.purpose='EXPORT'
  AND b.state='AVAILABLE' AND b.health='HEALTHY' AND b.object_key=r.target_key AND b.actual_bytes=$6 AND b.expected_bytes=$6
- AND b.sha256=$7 AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND r.write_claimed_at IS NOT NULL)
+ AND b.sha256=$7 AND r.bytes=$6 AND r.sha256=$7 AND r.verified_at IS NOT NULL AND (r.write_claimed_at IS NOT NULL OR r.replica_pinned))
  AND NOT EXISTS(SELECT 1 FROM app.blob_objects WHERE archive_workflow_id=$3 AND id<>$2 AND state<>'DELETED')
  AND NOT EXISTS(SELECT 1 FROM app.archive_source_pins s JOIN app.pin_workflows p ON p.id=s.pin_id
  JOIN app.blob_objects b ON b.id=s.blob_id WHERE s.workflow_id=$3 AND (p.owner_id<>$4 OR p.caller<>'archives' OR b.owner_id<>$4))`,

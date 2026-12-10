@@ -17,12 +17,25 @@ func Transaction(
 	path, owner string,
 	apply func(pgx.Tx, recovery.RestoreTarget) error,
 ) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return TransactionUntilDeadline(ctx, path, owner, apply)
+}
+
+// TransactionUntilDeadline uses a caller-selected deadline for streaming one
+// primary's replica inventory. The same role and recovery barrier apply.
+func TransactionUntilDeadline(
+	ctx context.Context,
+	path, owner string,
+	apply func(pgx.Tx, recovery.RestoreTarget) error,
+) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("restore transaction deadline required")
+	}
 	cfg, err := load(path, owner)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	conn, err := pgx.Connect(ctx, cfg.DSN)
 	if err != nil {
 		return errors.New("restore database unavailable")
