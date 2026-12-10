@@ -131,6 +131,12 @@ model {
             icon bootstrap:device-hdd
         }
 
+        journal_witness = storage 'journal-witness' {
+            technology 'Selectel S3 / conditional writes'
+            description 'Хранит независимые цепочки подтверждений и закрытые эпохи. Не откатывается вместе с базами и томами журнала.'
+            icon bootstrap:cloud
+        }
+
         redis = storage 'redis' {
             technology 'Redis'
             description 'Кэширует кандидатов индекса по владельцу и редакции. В M15 redis_exporter снимает показатели кэша.'
@@ -287,6 +293,10 @@ model {
 
     planet.discovery .request planet.memories '32. HTTPS / mTLS / projection delta' {
         description 'Получает изменившиеся точки и текущую редакцию индекса.'
+    }
+
+    planet.privacy_journal .request planet.journal_witness '33. HTTPS / S3 conditional' {
+        description 'Фиксирует независимую квитанцию условной заменой указателя и проверяет полноту истории.'
     }
 }
 views {

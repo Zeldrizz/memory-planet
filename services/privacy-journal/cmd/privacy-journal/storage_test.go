@@ -11,6 +11,7 @@ import (
 func TestLocalModeRequiresExplicitLoopbackDevelopment(t *testing.T) {
 	t.Setenv("MP_JOURNAL_DIR", filepath.Join(t.TempDir(), "journal"))
 	t.Setenv("MP_JOURNAL_REPLICAS_FILE", "")
+	t.Setenv("MP_JOURNAL_WITNESS_FILE", "")
 	t.Setenv("MP_LISTEN", "127.0.0.1:8080")
 	t.Setenv("MP_ENVIRONMENT", "development")
 	logger := slog.New(slog.DiscardHandler)

@@ -438,6 +438,16 @@ def run(
                 for owner in (*OWNERS, "web-bff", "privacy-journal")
             ],
         ]
+        if any(
+            package == "./services/..."
+            or package.startswith("./services/privacy-journal")
+            for package in packages
+        ):
+            from witness_store import start_witness_store
+
+            env["MP_TEST_WITNESS_STORE"] = str(
+                start_witness_store(stack, state / "witness")
+            )
         print(
             "Running integration tests with isolated PostgreSQL, mTLS NATS, TLS Redis and privacy journal.",
             flush=True,
@@ -481,10 +491,9 @@ def main() -> int:
     )
     options = parser.parse_args()
     for package in options.package or []:
-        if (
-            not package.startswith(("./contracts", "./pkg/platform", "./services/"))
-            or ".." in package.split("/")
-        ):
+        if not package.startswith(
+            ("./contracts", "./pkg/platform", "./services/")
+        ) or ".." in package.split("/"):
             parser.error("--package must select a package inside this repository")
     try:
         return run(

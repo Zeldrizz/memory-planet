@@ -14,7 +14,7 @@ paths:
       - S5
       - SUPPORT
       summary: Устойчиво записать ограничение доступа
-      description: Ответ 200 означает, что оба региона подтвердили fsync одной записи и каталога. При таймауте исход сверяется повтором того же PUT. Другой digest для занятого ID даёт 409.
+      description: Ответ 200 означает, что оба региона подтвердили fsync одной записи и каталога, а независимая история S3 условно зафиксировала ту же квитанцию. При таймауте исход сверяется повтором того же PUT. Другой digest для занятого ID даёт 409.
       security:
       - Workload: []
       x-idempotency: Один event_id и digest дают прежнюю квитанцию. Изменение содержимого с тем же ID вызывает
@@ -168,6 +168,13 @@ paths:
         Повтор получения первой страницы допускается в пределах общего срока операции.
         Продолжение обхода всегда относится к тому же неизменяемому снимку.
       parameters:
+      - name: X-Journal-Manifest-Request
+        in: header
+        required: false
+        description: UUID одной подготовки первой страницы. Повторы после Retry-After используют прежний UUID; новый обход получает новый. Если заголовок отсутствует, сервер создает UUID и возвращает его в одноименном заголовке ответа.
+        schema:
+          type: string
+          format: uuid
       - name: cursor
         in: query
         schema:
@@ -187,6 +194,12 @@ paths:
       responses:
         '200':
           description: Операция завершена успешно.
+          headers:
+            X-Journal-Manifest-Request:
+              description: UUID подготовки первой страницы; сохраняется при повторе.
+              schema:
+                type: string
+                format: uuid
           content:
             application/json:
               schema:
@@ -230,6 +243,11 @@ paths:
         '503':
           description: Снимок еще не готов или зависимый сервис недоступен.
           headers:
+            X-Journal-Manifest-Request:
+              description: UUID подготовки; повтор первой страницы передает его в запросе.
+              schema:
+                type: string
+                format: uuid
             Retry-After:
               description: Пауза перед повтором первой страницы, если снимок готовится.
               schema:

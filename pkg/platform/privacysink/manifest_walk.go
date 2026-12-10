@@ -9,8 +9,11 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/google/uuid"
 	wire "memoryplanet/contracts/privacy"
 )
+
+type manifestRequestKey struct{}
 
 var ErrManifestPending = errors.New("privacy manifest publication pending")
 
@@ -23,6 +26,7 @@ func (c Client) WalkManifest(ctx context.Context, visit func([]wire.Receipt) err
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
+	ctx = context.WithValue(ctx, manifestRequestKey{}, uuid.NewString())
 	var verifier wire.ManifestVerifier
 	cursor := ""
 	for {
