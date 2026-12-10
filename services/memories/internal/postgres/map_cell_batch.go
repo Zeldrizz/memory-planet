@@ -41,10 +41,10 @@ WITH visible AS MATERIALIZED (
 )
 SELECT c.cx, c.cy, c.n, c.id, c.owner_id, c.title,
     c.sx, c.sy, c.west, c.south, c.east, c.north,
-    cover.created_at, cover.memory_id, cover.asset_id, cover.variant_id
+    cover.created_at, cover.memory_id, cover.owner_id, cover.asset_id, cover.variant_id
 FROM cells c
 LEFT JOIN LATERAL (
-    SELECT m.created_at, m.id::text AS memory_id, chosen.asset_id, chosen.variant_id
+    SELECT m.created_at, m.id::text AS memory_id, chosen.owner_id, chosen.asset_id, chosen.variant_id
     FROM visible m
     CROSS JOIN LATERAL (`+memoryCoverSelection+`) chosen
     WHERE $25::boolean AND (SELECT count(*) FROM cells) <= 500
@@ -62,13 +62,13 @@ ORDER BY c.cx, c.cy`, args...)
 	for rows.Next() {
 		c := mapCell{size: size}
 		var stamp *time.Time
-		var id, asset, variant *string
+		var id, owner, asset, variant *string
 		if err = rows.Scan(&c.column, &c.row, &c.count, &c.id, &c.owner, &c.title, &c.sumX, &c.sumY,
-			&c.bounds.West, &c.bounds.South, &c.bounds.East, &c.bounds.North, &stamp, &id, &asset, &variant); err != nil {
+			&c.bounds.West, &c.bounds.South, &c.bounds.East, &c.bounds.North, &stamp, &id, &owner, &asset, &variant); err != nil {
 			return nil, err
 		}
-		if stamp != nil && id != nil && asset != nil && variant != nil {
-			c.coverAt, c.coverID, c.cover = *stamp, *id, &memory.MapPreview{AssetID: *asset, VariantID: *variant}
+		if stamp != nil && id != nil && owner != nil && asset != nil && variant != nil {
+			c.coverAt, c.coverID, c.cover = *stamp, *id, &memory.MapPreview{OwnerID: *owner, AssetID: *asset, VariantID: *variant}
 		}
 		cells = append(cells, c)
 	}

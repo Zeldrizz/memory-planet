@@ -88,7 +88,7 @@ func (s *Store) coverBatch(ctx context.Context, actor string, owners []string, f
 	position security.Cursor, count int) ([]coverRow, error) {
 	cell := filter.ClusterCell
 	args := append(filterArgs(actor, filter), position.Cutoff, position.CreatedAt, position.ID, count, owners, cell.Size, cell.Column, cell.Row)
-	rows, err := s.Pool.Query(ctx, `SELECT m.created_at,m.id::text,cover.asset_id,cover.variant_id
+	rows, err := s.Pool.Query(ctx, `SELECT m.created_at,m.id::text,cover.owner_id,cover.asset_id,cover.variant_id
  FROM app.memories m CROSS JOIN LATERAL (`+memoryCoverSelection+`) cover
  WHERE (`+filterSQL+`) AND m.owner_id=ANY($23::uuid[])
   AND m.created_at<=$19::timestamptz AND (m.created_at,m.id)<($20::timestamptz,$21::uuid)
@@ -102,7 +102,7 @@ func (s *Store) coverBatch(ctx context.Context, actor string, owners []string, f
 	result := []coverRow{}
 	for rows.Next() {
 		var row coverRow
-		if err = rows.Scan(&row.CreatedAt, &row.ID, &row.Preview.AssetID, &row.Preview.VariantID); err != nil {
+		if err = rows.Scan(&row.CreatedAt, &row.ID, &row.Preview.OwnerID, &row.Preview.AssetID, &row.Preview.VariantID); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

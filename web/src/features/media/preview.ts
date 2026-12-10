@@ -1,34 +1,15 @@
-import type { MediaAsset } from '../../api/client';
+import type { MapPreview } from '../../api/client';
+import { ownedPath } from '../../api/owner';
 
-export interface Preview {
-  asset_id: string;
-  variant_id: string;
-}
+export type Preview = MapPreview;
 
 export function previewURL(preview: Preview): string {
-  return (
+  return ownedPath(
     '/api/v1/media/' +
-    encodeURIComponent(preview.asset_id) +
-    '/variants/' +
-    encodeURIComponent(preview.variant_id) +
-    '/content'
+      encodeURIComponent(preview.asset_id) +
+      '/variants/' +
+      encodeURIComponent(preview.variant_id) +
+      '/content',
+    preview.owner_id,
   );
-}
-
-export function memoryCover(assets: MediaAsset[]): Preview | undefined {
-  for (const kind of ['IMAGE', 'VIDEO']) {
-    for (const asset of assets) {
-      if (asset.state !== 'READY' || asset.kind !== kind) {
-        continue;
-      }
-      const roles = kind === 'IMAGE' ? ['THUMBNAIL', 'DISPLAY'] : ['POSTER'];
-      for (const role of roles) {
-        const variant = asset.variants.find((item) => item.role === role);
-        if (variant) {
-          return { asset_id: asset.id, variant_id: variant.id };
-        }
-      }
-    }
-  }
-  return undefined;
 }

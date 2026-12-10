@@ -28,7 +28,7 @@ function summary(id: string, title: string): MemorySummary {
     location: null,
     created_at: '2026-01-02T03:04:05Z',
     capture_time: { local: '2026-01-02T03:04:05', precision: 'DAY' },
-    cover: { asset_id: 'asset', variant_id: 'thumbnail' },
+    cover: { owner_id: 'storage-owner', asset_id: 'asset', variant_id: 'thumbnail' },
   };
 }
 
@@ -39,7 +39,9 @@ it('renders the author, capture date and cover directly from a summary', async (
   await screen.findByText('У реки');
   expect(screen.getByText(/Мария/)).toBeTruthy();
   const image = document.querySelector('img')!;
-  expect(image.getAttribute('src')).toBe('/api/v1/media/asset/variants/thumbnail/content');
+  expect(image.getAttribute('src')).toBe(
+    '/api/v1/media/asset/variants/thumbnail/content?owner_id=storage-owner',
+  );
   fireEvent.click(screen.getByText('У реки'));
   expect(select).toHaveBeenCalledWith('one');
 });

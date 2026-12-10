@@ -1,40 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { memoryCover, previewURL } from './preview';
-import type { MediaAsset } from '../../api/client';
+import { previewURL } from './preview';
 
-const asset = (id: string, kind: string, roles: string[], state = 'READY') =>
-  ({
-    id,
-    kind,
-    state,
-    variants: roles.map((role) => ({ id: id + '-' + role, role })),
-  }) as MediaAsset;
-describe('memory covers', () => {
-  it('prefers the first photo to an earlier video, and uses its thumbnail', () => {
-    const media = [
-      asset('video', 'VIDEO', ['POSTER']),
-      asset('photo', 'IMAGE', ['DISPLAY', 'THUMBNAIL']),
-      asset('later', 'IMAGE', ['THUMBNAIL']),
-    ];
-    expect(memoryCover(media)).toEqual({ asset_id: 'photo', variant_id: 'photo-THUMBNAIL' });
-  });
-  it('uses a poster for video-only memories and skips unfinished or unavailable previews', () => {
-    expect(
-      memoryCover([
-        asset('pending', 'IMAGE', ['THUMBNAIL'], 'PROCESSING'),
-        asset('video', 'VIDEO', ['POSTER']),
-      ]),
-    ).toEqual({ asset_id: 'video', variant_id: 'video-POSTER' });
-    expect(
-      memoryCover([asset('audio', 'AUDIO', ['AUDIO']), asset('video', 'VIDEO', ['PLAYBACK'])]),
-    ).toBeUndefined();
-  });
-  it('keeps preview content on the authenticated API path', () => {
-    expect(previewURL({ asset_id: 'photo', variant_id: 'small' })).toBe(
-      '/api/v1/media/photo/variants/small/content',
+const owner = '00000000-0000-4000-8000-000000000001';
+
+describe('authenticated cover URLs', () => {
+  it('routes by the storage owner supplied with the cover', () => {
+    expect(previewURL({ owner_id: owner, asset_id: 'photo', variant_id: 'small' })).toBe(
+      '/api/v1/media/photo/variants/small/content?owner_id=' + owner,
     );
-    expect(previewURL({ asset_id: '../photo', variant_id: 'small?x' })).toContain(
-      '..%2Fphoto/variants/small%3Fx/content',
+    const otherOwner = '00000000-0000-4000-8000-000000000002';
+    expect(previewURL({ owner_id: otherOwner, asset_id: 'photo', variant_id: 'small' })).toBe(
+      '/api/v1/media/photo/variants/small/content?owner_id=' + otherOwner,
     );
+  });
+
+  it('encodes resource identifiers without changing the owner query', () => {
+    expect(previewURL({ owner_id: owner, asset_id: '../photo', variant_id: 'small?x' })).toBe(
+      '/api/v1/media/..%2Fphoto/variants/small%3Fx/content?owner_id=' + owner,
+    );
+  });
+
+  it('rejects a missing owner rather than requesting the current account shard', () => {
+    expect(() => previewURL({ owner_id: '', asset_id: 'photo', variant_id: 'small' })).toThrow();
   });
 });

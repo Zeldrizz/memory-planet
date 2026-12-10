@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"memoryplanet/platform/fault"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"memoryplanet/memories/internal/library"
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/memories/internal/postgres"
+	"memoryplanet/platform/fault"
 )
 
 func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
@@ -88,6 +88,7 @@ func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
 		t.Fatalf("unexpected cluster: %+v", items)
 	}
 	for _, cover := range items[0].Previews {
+		assertPreviewOwner(t, cover, owner)
 		if !allowed[cover.AssetID] {
 			t.Fatal("private, draft or foreign cover leaked", cover)
 		}
@@ -127,6 +128,7 @@ func TestClusterCoversRespectAudienceFiltersAndLifecycle(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, cover := range covers {
+		assertPreviewOwner(t, cover, owner)
 		if !allowed[cover.AssetID] || seen[cover.AssetID] {
 			t.Fatal("cover leaked or duplicated", cover)
 		}

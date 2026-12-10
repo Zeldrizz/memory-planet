@@ -60,6 +60,7 @@ class FakeMap {
   }
 }
 const previews = Array.from({ length: 6 }, (_, i) => ({
+  owner_id: 'storage-owner-' + i,
   asset_id: 'asset-' + i,
   variant_id: 'thumb-' + i,
 }));
@@ -130,6 +131,7 @@ test.each([1, 2, 6, 10, 25, 70])(
   'cycles all %i covers and wraps without dropping frames or reloading images',
   (count) => {
     const all = Array.from({ length: count }, (_, i) => ({
+      owner_id: 'storage-owner-' + i,
       asset_id: 'asset-' + i,
       variant_id: 'thumb-' + i,
     }));
@@ -341,6 +343,7 @@ test('expanding a group hides only its parent and preserves its carousel for col
 
 test('pages through every cover while retaining only two bounded pages', async () => {
   const all = Array.from({ length: 35 }, (_, i) => ({
+    owner_id: 'storage-owner-' + i,
     asset_id: 'paged-' + i,
     variant_id: 'thumb-' + i,
   }));
@@ -414,7 +417,7 @@ test('cancels stale cover pages on token, scope, viewport and visibility changes
   const signal = vi.mocked(api).mock.calls[0][1]!.signal!;
   layer.update([{ ...cluster, cluster_token: 'new-token', previews: [previews[0]] }], false);
   expect(signal.aborted).toBe(true);
-  finishOld({ items: [{ asset_id: 'stale', variant_id: 'stale' }] });
+  finishOld({ items: [{ owner_id: 'stale-owner', asset_id: 'stale', variant_id: 'stale' }] });
   await vi.advanceTimersByTimeAsync(previewInterval);
   expect(images().some((image) => image.src.includes('/stale/'))).toBe(false);
   const latest = vi.mocked(api).mock.calls.at(-1)![1]!.signal!;
@@ -453,6 +456,7 @@ test('bounds page requests and backs off dependency failures', async () => {
 
 test('recovers from a broken initial cover and an entirely broken later page', async () => {
   const all = Array.from({ length: 34 }, (_, i) => ({
+    owner_id: 'storage-owner-' + i,
     asset_id: 'recover-' + i,
     variant_id: 'thumb-' + i,
   }));
@@ -515,4 +519,13 @@ test('an authorization failure clears cached page images and restores the ordina
     { source: 'mp-memories', id: mapItemKey(cluster) },
     { 'preview-visible': false },
   );
+});
+
+test('changing only a cover owner changes the image request instead of reusing its previous route', () => {
+  const cover = { owner_id: 'first-owner', asset_id: 'same-asset', variant_id: 'same-variant' };
+  layer.update([{ ...cluster, previews: [cover] }], false);
+  expect(images()[0].src).toContain('owner_id=first-owner');
+  layer.update([{ ...cluster, previews: [{ ...cover, owner_id: 'second-owner' }] }], false);
+  vi.advanceTimersByTime(previewInterval);
+  expect(images()[0].src).toContain('owner_id=second-owner');
 });

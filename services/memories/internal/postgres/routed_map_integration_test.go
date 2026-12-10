@@ -26,7 +26,11 @@ func TestRoutedMapReads(t *testing.T) {
 	bounds := memory.Bounds{West: 69, South: 41, East: 70, North: 42}
 	keys := memoryReadKeys()
 	assets := map[string]string{}
-	newestID, newestAsset := "", ""
+	assetOwners := map[string]string{}
+	// The newest cover must not accidentally share the aggregate's smallest
+	// owner or the reader. Both physical-primary responses participate.
+	coverOwner := max(f.a, f.b)
+	newestAsset := ""
 	for index, owner := range []string{f.a, f.b} {
 		db := f.admins[index]
 		if _, err := db.Exec(ctx, `UPDATE app.memories SET approved_location=ST_SetSRID(ST_Point($2,41.31),4326) WHERE owner_id=$1`, owner, 69.25+float64(index)/10000); err != nil {
@@ -41,8 +45,12 @@ func TestRoutedMapReads(t *testing.T) {
 				t.Fatal(err)
 			}
 			assets[asset] = id
-			if n == 22 && id > newestID {
-				newestID, newestAsset = id, asset
+			assetOwners[asset] = owner
+			if n == 22 && owner == coverOwner {
+				newestAsset = asset
+				if _, err := db.Exec(ctx, `UPDATE app.memories SET created_at='2026-01-02T12:00:00Z' WHERE id=$1`, id); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -64,6 +72,7 @@ func TestRoutedMapReads(t *testing.T) {
 			t.Fatal("incorrect weighted aggregate", items[0])
 		}
 		token = items[0].Token
+		assertPreviewOwner(t, items[0].Previews[0], coverOwner)
 	})
 	t.Run("expansion_and_covers_visit_all_members_without_duplicates", func(t *testing.T) {
 		ids, seenAssets := map[string]bool{}, map[string]bool{}
@@ -77,6 +86,10 @@ func TestRoutedMapReads(t *testing.T) {
 				if ids[item.ID] || item.OwnerID != f.a && item.OwnerID != f.b {
 					t.Fatal("duplicate or foreign expansion", item)
 				}
+				if item.Cover == nil {
+					t.Fatal("expanded memory lost its cover", item.ID)
+				}
+				assertPreviewOwner(t, *item.Cover, assetOwners[item.Cover.AssetID])
 				ids[item.ID] = true
 			}
 			cursor = page.NextCursor
@@ -97,6 +110,7 @@ func TestRoutedMapReads(t *testing.T) {
 				if assets[item.AssetID] == "" || seenAssets[item.AssetID] {
 					t.Fatal("unscoped or duplicate cover", item)
 				}
+				assertPreviewOwner(t, item, assetOwners[item.AssetID])
 				seenAssets[item.AssetID] = true
 			}
 			if cursor == "" && page.NextCursor != "" {
@@ -113,6 +127,19 @@ func TestRoutedMapReads(t *testing.T) {
 			t.Fatal("partial covers", len(seenAssets))
 		}
 	})
+	t.Run("list_covers_keep_their_storage_owner", func(t *testing.T) {
+		page, err := f.reads.ListMemories(ctx, f.fresh(), owners, filter, 100, "", keys)
+		if err != nil || len(page.Items) != 46 {
+			t.Fatal("mixed-owner library incomplete", len(page.Items), err)
+		}
+		for _, item := range page.Items {
+			if item.Cover == nil {
+				t.Fatal("library cover missing", item.ID)
+			}
+			assertPreviewOwner(t, *item.Cover, assetOwners[item.Cover.AssetID])
+		}
+	})
+
 	t.Run("cluster_token_binds_actor_owners_and_catalogue", func(t *testing.T) {
 		if _, err := f.reads.ExpandCluster(ctx, f.fresh(), []string{f.a}, token, "", 7, keys); fault.Code(err) != "invalid_cursor" {
 			t.Fatal("owner selection changed", err)
@@ -236,6 +263,7 @@ func TestRoutedMapReads(t *testing.T) {
 			if item.Type != "pin" || item.Count != 1 || item.ID == "" || item.OwnerID != f.a && item.OwnerID != f.b || item.Preview == nil {
 				t.Fatal("pin owner or cover missing", item)
 			}
+			assertPreviewOwner(t, *item.Preview, item.OwnerID)
 		}
 	})
 
@@ -300,6 +328,10 @@ func TestMapReadsWithUnrelatedPausedPrimary(t *testing.T) {
 	if err != nil || len(covers.Items) != 7 {
 		t.Fatal("healthy covers depended on A", len(covers.Items), err)
 	}
+	assertPreviewOwner(t, items[0].Previews[0], owner)
+	for _, item := range covers.Items {
+		assertPreviewOwner(t, item, owner)
+	}
 	t.Logf("Healthy B map, expansion and covers with A physically paused: %s", time.Since(started))
 
 	a := readOwner(t, router.Catalog(), "shard-a")
@@ -310,5 +342,21 @@ func TestMapReadsWithUnrelatedPausedPrimary(t *testing.T) {
 	items, err = reads.MapMemories(required, snapshot, []string{owner, a}, memory.Filter{Owner: "all"}, memory.Bounds{West: -180, South: -90, East: 180, North: 90}, 7, keys)
 	if fault.Code(err) != "dependency_unavailable" || len(items) != 0 {
 		t.Fatal("required unavailable primary returned map subset", items, err)
+	}
+}
+
+// Check the public wire shape as well as the SQL value. A projection that
+// forgets owner_id cannot route an otherwise valid thumbnail in the browser.
+func assertPreviewOwner(t *testing.T, preview memory.MapPreview, expected string) {
+	t.Helper()
+	raw, err := json.Marshal(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		OwnerID string `json:"owner_id"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil || expected == "" || wire.OwnerID != expected {
+		t.Fatalf("cover routing owner: got %q want %q error=%v", wire.OwnerID, expected, err)
 	}
 }

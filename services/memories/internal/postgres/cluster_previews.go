@@ -41,7 +41,7 @@ func (s *Store) ClusterPreviews(ctx context.Context, actor, token, cursor string
 	cell := filter.ClusterCell
 	args := append(filterArgs(actor, filter), cutoff, after, position.ID, limit+1, cell.Size, cell.Column, cell.Row)
 	rows, err := s.Pool.Query(ctx, `
-        SELECT statement_timestamp(), m.created_at, m.id, cover.asset_id, cover.variant_id
+        SELECT statement_timestamp(), m.created_at, m.id, cover.owner_id, cover.asset_id, cover.variant_id
         FROM app.memories m
         CROSS JOIN LATERAL (`+memoryCoverSelection+`) cover
         WHERE (`+filterSQL+`)
@@ -63,7 +63,7 @@ func (s *Store) ClusterPreviews(ctx context.Context, actor, token, cursor string
 		var databaseTime, created time.Time
 		var id string
 		var item memory.MapPreview
-		if err = rows.Scan(&databaseTime, &created, &id, &item.AssetID, &item.VariantID); err != nil {
+		if err = rows.Scan(&databaseTime, &created, &id, &item.OwnerID, &item.AssetID, &item.VariantID); err != nil {
 			return page, err
 		}
 		if len(page.Items) == limit {
