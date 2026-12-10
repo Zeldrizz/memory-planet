@@ -177,7 +177,9 @@ func TestActivationRequiresAllPhysicalPrimaries(t *testing.T) {
 			t.Fatal("lost ACK could not be recovered", database.shard.Key(), err)
 		}
 		checkActivatedRoute(t, database, sourceEpoch, targetEpoch)
-		if fresh, err := confirm(database); err != nil || fresh != enabled {
+		confirmed := enabled
+		confirmed.DatabaseName = database.target.TargetDatabase
+		if fresh, err := confirm(database); err != nil || fresh != confirmed {
 			t.Fatal("confirmation differs from actual activation", database.shard.Key(), err)
 		}
 	}

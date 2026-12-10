@@ -36,9 +36,14 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "private configuration for all physical primaries")
 	confirmOnly := flags.Bool("confirm-only", false, "inspect every primary against already saved ENABLED receipts without altering database state")
+	catalogues := flags.String("catalogue-config", "", "private source catalogues and passwords for the recovered SQL endpoints")
+	catalogueOutput := flags.String("catalogue-output", "", "new private Kubernetes Secret list for confirmed primaries")
 	timeout := flags.Duration("timeout", 30*time.Minute, "total deadline for database activation")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *config == "" || *timeout <= 0 {
 		return errors.New("private activation configuration and positive timeout required")
+	}
+	if (*catalogues == "") != (*catalogueOutput == "") || *catalogues != "" && !*confirmOnly {
+		return errors.New("catalogue generation requires --confirm-only, --catalogue-config and --catalogue-output")
 	}
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
@@ -73,6 +78,19 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 		fresh, err := runPrimaryCommands(ctx, cfg, plan, keys, activationStep{"confirm", "ENABLED"}, saved)
 		if err != nil {
 			return err
+		}
+		if *catalogues != "" {
+			var inputs recoveryset.RuntimeCatalogueConfig
+			if err := recoveryset.DecodePrivate(*catalogues, &inputs); err != nil {
+				return err
+			}
+			bundle, err := verified.RuntimeCatalogues(plan, fresh, inputs)
+			if err != nil {
+				return err
+			}
+			if err := recoveryset.Publish(*catalogueOutput, bundle); err != nil {
+				return err
+			}
 		}
 		return json.NewEncoder(output).Encode(map[string]any{
 			"restore_id": plan.Stamp.RestoreID, "confirmed_primaries": len(fresh), "application_opened": false,

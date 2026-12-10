@@ -35,10 +35,9 @@ func (v Verified) PrimaryTarget(key, restoreID, sourceDatabase string) (PrimaryT
 			continue
 		}
 		owner := primary.Shard.Service
-		suffix := strings.ReplaceAll(restoreID, "-", "")
 		target := recovery.RestoreTarget{
 			ID: restoreID, Epoch: m.TargetEpoch, DatabaseID: primary.Shard.DatabaseID,
-			Owner: owner, SourceDatabase: sourceDatabase, TargetDatabase: "mp_" + owner + "_r_" + suffix,
+			Owner: owner, SourceDatabase: sourceDatabase, TargetDatabase: restoredDatabaseName(owner, restoreID),
 			Snapshot: recovery.Fence{SetID: m.ID, Epoch: m.BarrierEpoch},
 		}
 		if !target.Valid() || !strings.HasPrefix(sourceDatabase, "mp_"+owner) {
@@ -49,10 +48,18 @@ func (v Verified) PrimaryTarget(key, restoreID, sourceDatabase string) (PrimaryT
 			target: target, shard: primary.Shard, sourceEpoch: m.SourceEpoch,
 			systemID: primary.SystemID, replayLSN: primary.TargetLSN,
 			proof: v.digest + "/" + restoreID,
-			host:  "pg-" + primary.Shard.ID + "-rw." + namespace + ".svc.cluster.local",
+			host:  restoredDatabaseHost(primary.Shard.ID, namespace, "rw"),
 		}, nil
 	}
 	return PrimaryTarget{}, errors.New("primary is absent from the signed cut")
+}
+
+func restoredDatabaseName(owner, restoreID string) string {
+	return "mp_" + owner + "_r_" + strings.ReplaceAll(restoreID, "-", "")
+}
+
+func restoredDatabaseHost(shard, namespace, serviceSuffix string) string {
+	return "pg-" + shard + "-" + serviceSuffix + "." + namespace + ".svc.cluster.local"
 }
 
 func (p PrimaryTarget) Target() recovery.RestoreTarget { return p.target }
