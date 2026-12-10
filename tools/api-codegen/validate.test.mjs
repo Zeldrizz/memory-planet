@@ -55,7 +55,7 @@ test('cluster cover pages reject full summaries and more than one initial map co
   assert.throws(()=>validate([{...cover,body_excerpt:'Not a cover field'}]),/additional properties/)
   assert.throws(()=>validate(Array.from({length:101},()=>cover)),/100/)
   const map=(previews)=>validateResponse('GET','/api/v1/map/memories',200,'application/json',{
-    items:[{type:'cluster',lon:1,lat:2,count:2,bounds:{west:1,south:2,east:1,north:2},previews}],
+    items:[{type:'cluster',lon:1,lat:2,count:2,bounds:{west:1,south:2,east:1,north:2},cluster_token:'signed-cell',previews}],
     viewport_id:'test',clustering_version:'grid-v1',truncated:false,
   })
   assert.doesNotThrow(()=>map([cover]))
@@ -71,4 +71,26 @@ test('administrative audit uses immutable UUIDs and opaque continuation', () => 
   assert.throws(() => validate({ items: [{ ...item, id: 1 }] }), /string/)
   assert.throws(() => validate({ items: [item], next_cursor: 1 }), /string/)
   assert.throws(() => validate({ items: [{ ...item, LocalID: 1 }] }), /additional properties/)
+})
+
+test('map points require an owner-qualified reference and clusters require their expansion token', () => {
+  const point = {
+    type: 'pin', id: '00000000-0000-4000-8000-000000000001',
+    owner_id: '00000000-0000-4000-8000-000000000002',
+    lon: 69.25, lat: 41.31, count: 1,
+    bounds: { west: 69.25, east: 69.25, south: 41.31, north: 41.31 },
+  }
+  const validate = item => validateResponse('GET', '/api/v1/map/memories', 200, 'application/json', {
+    items: [item], viewport_id: 'map', clustering_version: 'grid-v1', truncated: false,
+  })
+  assert.doesNotThrow(() => validate(point))
+  const { owner_id, ...withoutOwner } = point
+  assert.throws(() => validate(withoutOwner), /owner_id/)
+  const cluster = {
+    type: 'cluster', lon: point.lon, lat: point.lat, count: 2,
+    bounds: point.bounds, cluster_token: 'signed-expansion-scope',
+  }
+  assert.doesNotThrow(() => validate(cluster))
+  const { cluster_token, ...withoutToken } = cluster
+  assert.throws(() => validate(withoutToken), /cluster_token/)
 })

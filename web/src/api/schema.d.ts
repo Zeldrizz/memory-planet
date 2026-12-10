@@ -2127,6 +2127,8 @@ export interface components {
             type: "pin" | "cluster";
             /** Format: uuid */
             id?: string;
+            /** Format: uuid */
+            owner_id?: string;
             title?: string;
             lon: number;
             lat: number;
@@ -2134,9 +2136,9 @@ export interface components {
             bounds: components["schemas"]["Bounds"];
             cluster_token?: string;
             preview?: components["schemas"]["MapPreview"];
-            /** @description One initial authorized cover. Further covers are read from the paged cluster preview endpoint. */
+            /** @description Одна необязательная обложка ячейки. Остальные записи доступны при раскрытии кластера. */
             previews?: components["schemas"]["MapPreview"][];
-        };
+        } & (unknown & unknown);
         MapPage: {
             viewport_id: string;
             items: components["schemas"]["MapItem"][];

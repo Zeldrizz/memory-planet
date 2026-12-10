@@ -11680,6 +11680,37 @@
       },
       "MapItem": {
         "type": "object",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "pin"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "id",
+                "owner_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "cluster"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "cluster_token"
+              ]
+            }
+          }
+        ],
         "properties": {
           "type": {
             "type": "string",
@@ -11689,6 +11720,10 @@
             ]
           },
           "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner_id": {
             "type": "string",
             "format": "uuid"
           },
@@ -11720,11 +11755,11 @@
           },
           "previews": {
             "type": "array",
+            "maxItems": 1,
             "items": {
               "$ref": "#/components/schemas/MapPreview"
             },
-            "description": "One initial authorized cover. Further covers are read from the paged cluster preview endpoint.",
-            "maxItems": 1
+            "description": "Одна необязательная обложка ячейки. Остальные записи доступны при раскрытии кластера."
           }
         },
         "required": [
