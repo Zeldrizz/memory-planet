@@ -45,6 +45,35 @@ const eligibleMailJob = `(j.kind<>'MAIL' OR EXISTS(SELECT 1 FROM app.users u WHE
  AND u.generation=j.aggregate_generation AND u.state IN('ACTIVE','PENDING_VERIFICATION')
  AND u.blocked_at IS NULL AND u.provisioned_at IS NOT NULL))`
 
+// Provisioning and registration finish on different primaries. A provisioned
+// owner alone does not mean that its email is usable for login yet. Confirm
+// the authoritative login directory after closing the owner's SQL transaction.
+func (s *RoutedRepository) mailLoginReady(ctx context.Context, owner string) (bool, error) {
+	var email string
+	if err := s.owned(ctx, owner, func(ctx context.Context, store *Store) error {
+		return store.Pool.QueryRow(ctx, `SELECT email_normalized FROM app.users WHERE id=$1`, owner).Scan(&email)
+	}); err != nil {
+		return false, err
+	}
+	actual, err := s.resolve(ctx, "email", email)
+	if fault.Code(err) == "resource_not_found" {
+		return false, nil
+	}
+	return actual == owner && err == nil, err
+}
+
+// Deferring a not-yet-visible registration must not consume a delivery
+// attempt or keep an older job ahead of ready mail in the same bucket window.
+func (s *RoutedRepository) deferMail(ctx context.Context, owner, id string) error {
+	return s.owned(ctx, owner, func(ctx context.Context, store *Store) error {
+		_, err := store.Pool.Exec(ctx, `UPDATE app.jobs
+ SET available_at=clock_timestamp()+interval '1 second'
+ WHERE id=$1 AND owner_id=$2 AND kind='MAIL' AND attempt_count<max_attempts
+ AND (state IN('PENDING','RETRY_WAIT') OR (state='RUNNING' AND lease_until<now()))`, id, owner)
+		return err
+	})
+}
+
 func (s *RoutedRepository) Claim(ctx context.Context, kinds []string, role string) (*jobs.Job, error) {
 	ctx, cancelClaim := context.WithTimeout(ctx, 2*time.Second)
 	defer cancelClaim()
@@ -56,18 +85,19 @@ func (s *RoutedRepository) Claim(ctx context.Context, kinds []string, role strin
 		return nil, fault.New("invalid_request")
 	}
 	window := s.queueWindows[(s.jobCursors[slot].Add(1)-1)%uint64(len(s.queueWindows))]
-	var id, owner string
+	var id, owner, kind string
+	var exhausted bool
 	lead, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	err = s.router.WithShard(lead, window.ShardID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT head.id::text,head.owner_id::text
+		return tx.QueryRow(ctx, `SELECT head.id::text,head.owner_id::text,head.kind,head.exhausted
    FROM runtime.current_buckets('identity',$1,$2,$3,$4) AS active
    CROSS JOIN LATERAL (
-    SELECT j.id,j.owner_id,j.available_at FROM app.jobs j
+    SELECT j.id,j.owner_id,j.kind,j.available_at,j.attempt_count>=j.max_attempts AS exhausted FROM app.jobs j
     WHERE j.owner_bucket=active.bucket AND j.kind=ANY($5::text[]) AND
      ((j.state IN('PENDING','RETRY_WAIT') AND j.attempt_count<j.max_attempts AND j.available_at<=now() AND `+eligibleMailJob+`)
-      OR (j.state='RUNNING' AND j.lease_until<now()))
+      OR (j.state='RUNNING' AND j.lease_until<now() AND j.available_at<=now()))
     ORDER BY j.available_at,j.id LIMIT 1
-   ) AS head ORDER BY head.available_at,head.id LIMIT 1`, window.ShardID, s.router.Catalog().Epoch(), window.Buckets, window.Generations, kinds).Scan(&id, &owner)
+   ) AS head ORDER BY head.available_at,head.id LIMIT 1`, window.ShardID, s.router.Catalog().Epoch(), window.Buckets, window.Generations, kinds).Scan(&id, &owner, &kind, &exhausted)
 	})
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -75,6 +105,20 @@ func (s *RoutedRepository) Claim(ctx context.Context, kinds []string, role strin
 	}
 	if err != nil {
 		return nil, routingError(err)
+	}
+	if kind == "MAIL" && !exhausted {
+		// Leave part of the existing claim deadline for postponement if the
+		// login primary is unavailable. A failed directory must not monopolize
+		// this window's oldest candidate or consume a delivery attempt.
+		read, stop := context.WithTimeout(ctx, time.Second)
+		ready, err := s.mailLoginReady(read, owner)
+		stop()
+		if err != nil {
+			return nil, errors.Join(err, s.deferMail(ctx, owner, id))
+		}
+		if !ready {
+			return nil, s.deferMail(ctx, owner, id)
+		}
 	}
 	var out *jobs.Job
 	err = s.owned(ctx, owner, func(ctx context.Context, store *Store) error {
@@ -102,7 +146,7 @@ func (s *RoutedRepository) Claim(ctx context.Context, kinds []string, role strin
 			err = tx.QueryRow(ctx, `WITH candidate AS (
     SELECT j.id FROM app.jobs j WHERE j.id=$1 AND j.owner_id=$2 AND j.kind=ANY($3::text[])
      AND j.attempt_count<j.max_attempts AND `+eligibleMailJob+` AND
-     ((j.state IN('PENDING','RETRY_WAIT') AND j.available_at<=now()) OR (j.state='RUNNING' AND j.lease_until<now()))
+     ((j.state IN('PENDING','RETRY_WAIT') AND j.available_at<=now()) OR (j.state='RUNNING' AND j.lease_until<now() AND j.available_at<=now()))
      FOR UPDATE SKIP LOCKED
    ) UPDATE app.jobs j SET state='RUNNING',attempt_count=attempt_count+1,lease_token=$4,
      lease_until=clock_timestamp()+interval '90 seconds',heartbeat_at=clock_timestamp(),updated_at=now()
