@@ -282,8 +282,9 @@ func (s *Store) PatchMemory(
 			return memory.Mutation{}, e
 		}
 		out := memory.Mutation{ID: id, Status: 200}
-		// Conservative restrictive replay: a restored backup may hide more than the
-		// live edit, but it must never re-expose an old location or an old audience.
+		// This intent commits with the edit. Recovery preserves a backup that
+		// already contains it; an older backup must hide the previous location
+		// or audience rather than re-expose them.
 		if patch.CategoryID.Set || patch.Location.Set || patch.CollectionIDs.Set {
 			out.OperationID, e = privacyIntent(
 				ctx,
