@@ -19,7 +19,7 @@ def emit(stage: str, **fields):
     print(json.dumps({"stage": stage, **fields}), flush=True)
 
 
-def register(origin, smtp):
+def register_account(origin, smtp):
     browser = Browser(origin)
     handle = "journey_" + secrets.token_hex(5)
     email = handle + "@example.test"
@@ -45,7 +45,15 @@ def register(origin, smtp):
     )
     browser.login(email, password)
     emit("actual_registration_verification_login")
-    return browser
+    return browser, {
+        "email": email,
+        "password": password,
+        "user_id": browser.user["id"],
+    }
+
+
+def register(origin, smtp):
+    return register_account(origin, smtp)[0]
 
 
 def png_bytes() -> bytes:
