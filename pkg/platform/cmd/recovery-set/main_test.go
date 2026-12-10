@@ -72,10 +72,10 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 		return recoveryset.Object{Key: relative, SHA256: hex.EncodeToString(digest[:]), Bytes: uint64(len(content))}
 	}
 	for _, owner := range []string{"archives", "discovery", "identity", "media", "memories"} {
-		shard := recoveryset.Shard{Service: owner, ID: "shard-00", DatabaseID: uuid.NewString()}
+		shard := recoveryset.Shard{Service: owner, ID: owner + "-00", DatabaseID: uuid.NewString()}
 		topology.Shards = append(topology.Shards, shard)
 		server := "pg-" + owner + "-00"
-		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: shard, SystemID: "1234", ServerName: server, DestinationPrefix: "postgres/" + server, BackupID: "20260102T100000", BackupInfo: object("postgres/" + owner + "/shard-00/backup.info"), BackupStoppedAt: cut.Add(-time.Hour), RestorePoint: "mp_set_" + strings.ReplaceAll(manifest.ID, "-", ""), TargetLSN: "0/3000000", Timeline: 1, WALThroughLSN: "0/4000000", WALThroughAt: cut.Add(time.Minute)})
+		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: shard, SystemID: "1234", ServerName: server, DestinationPrefix: "postgres/" + server, BackupID: "20260102T100000", BackupInfo: object("postgres/" + owner + "/" + shard.ID + "/backup.info"), BackupStoppedAt: cut.Add(-time.Hour), RestorePoint: "mp_set_" + strings.ReplaceAll(manifest.ID, "-", ""), TargetLSN: "0/3000000", Timeline: 1, WALThroughLSN: "0/4000000", WALThroughAt: cut.Add(time.Minute)})
 	}
 	replicaID := uuid.NewString()
 	media := manifest.Databases[3].Shard
@@ -116,6 +116,73 @@ func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `"physical_restore_verified":false`) || !strings.Contains(output.String(), `"metadata_verified":true`) {
 		t.Fatal("verification scope is wrong", output.String())
+	}
+	valuesPath := filepath.Join(directory, "restore-values.json")
+	cutConfig := func(path string) string {
+		return writeJSON("restore-config.json", struct {
+			recoveryset.VerifyInput
+			EvidenceDir string `json:"evidence_dir"`
+		}{recoveryset.VerifyInput{ManifestPath: path, TopologyPath: topologyPath,
+			PublicKey: publicPath, KeyID: "operator-v1", IncidentAt: cut.Add(5 * time.Minute)}, directory})
+	}
+	command := func(path string) error {
+		return run(t.Context(), []string{"postgres-values", "--config", cutConfig(path), "--output", valuesPath}, &output)
+	}
+	if err = command(signedPath); err == nil {
+		t.Fatal("legacy metadata permitted an isolated physical restore")
+	}
+
+	manifest.Version, manifest.BarrierEpoch = recoveryset.VerifiedPointVersion, 2
+	manifest.Objects.Inventory = recoveryset.Object{}
+	manifest.Objects.Sections = []recoveryset.MediaSection{{
+		Shard: media, File: object("objects/"+media.ID+"/inventory.jsonl", inventory.Bytes()),
+		Total: recoveryset.MediaTotals{Count: 1, Bytes: 1},
+	}}
+	for i := range manifest.Databases {
+		d := &manifest.Databases[i]
+		point := recoveryset.DatabasePoint{
+			Scope: recoveryset.CutScope{Shard: d.Shard, SourceEpoch: manifest.SourceEpoch,
+				SetID: manifest.ID, BarrierEpoch: manifest.BarrierEpoch},
+			FrozenAt: cut, MarkedAt: cut.Add(time.Second), SystemID: d.SystemID,
+			Name: d.RestorePoint, LSN: d.TargetLSN, Segment: "000000010000000000000003", Timeline: d.Timeline,
+		}
+		data, err := json.Marshal(point)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proof := object("postgres/"+d.Shard.Service+"/"+d.Shard.ID+"/point.json", data)
+		d.CutProof = &proof
+	}
+	current := filepath.Join(directory, "recorded-set.json")
+	currentManifest := writeJSON("current-manifest.json", manifest)
+	if err = run(t.Context(), append([]string{"seal", "--input", currentManifest, "--key", privatePath, "--output", current}, common...), &output); err != nil {
+		t.Fatal(err)
+	}
+	if err = command(current); err != nil {
+		t.Fatal(err)
+	}
+	var values recoveryset.PostgresValues
+	if err = recoveryset.DecodePrivate(valuesPath, &values); err != nil {
+		t.Fatal(err)
+	}
+	restore := values.PostgreSQL
+	if restore.Instances != 1 || restore.Backup.Enabled || restore.Synchronous ||
+		len(restore.Recovery.Clusters) != len(manifest.Databases) || restore.Recovery.Namespace() == "" {
+		t.Fatal("recovery values differ from closed source set")
+	}
+	entry := restore.Recovery.Clusters["pg-media-00"]
+	if entry.BackupID != manifest.Databases[3].BackupID || entry.TargetName != manifest.Databases[3].RestorePoint ||
+		entry.TargetTLI != manifest.Databases[3].Timeline || entry.DatabaseID != manifest.Databases[3].Shard.DatabaseID {
+		t.Fatal("recovery target was changed when generating Helm values")
+	}
+	if err = os.Remove(valuesPath); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(directory, manifest.Databases[3].CutProof.Key), []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = command(current); err == nil {
+		t.Fatal("recovery values were generated from a corrupted cut")
 	}
 	if err = os.WriteFile(signedPath, []byte(`{"manifest":{}}`), 0600); err != nil {
 		t.Fatal(err)
