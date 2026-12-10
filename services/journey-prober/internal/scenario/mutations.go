@@ -40,27 +40,10 @@ type Mutations struct {
 }
 
 func OpenMutations(path string, owner, reader *publicapi.Client, b Baseline, f MutationFixture) (*Mutations, error) {
-	if owner == nil || reader == nil || b.Validate() != nil || f.Version != 1 || f.Namespace != b.Namespace || f.OwnerID != b.OwnerID ||
-		owner.UserID() != f.OwnerID || reader.UserID() != f.ReaderID || owner.Origin() != reader.Origin() || f.ReaderID == f.OwnerID ||
-		f.TagID == b.TagID || f.PrivateCategoryID == f.AccessCategoryID || !b.Bounds.contains(f.AccessRecord.Point) {
+	if owner == nil || reader == nil || f.Validate(b) != nil || owner.UserID() != f.OwnerID || reader.UserID() != f.ReaderID || owner.Origin() != reader.Origin() {
 		return nil, ErrFixture
 	}
-	ids := []string{f.OwnerID, f.ReaderID, f.TagID, f.PrivateCategoryID, f.AccessCategoryID, f.GroupID, f.AccessRecord.ID}
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if !validID(id) || seen[id] {
-			return nil, ErrFixture
-		}
-		seen[id] = true
-	}
-	if f.AccessRecord.Title != "Access probe "+f.Namespace || f.AccessRecord.Body == "" {
-		return nil, ErrFixture
-	}
-	for _, record := range b.Records {
-		if record.ID == f.AccessRecord.ID {
-			return nil, ErrFixture
-		}
-	}
+
 	binding, _ := json.Marshal(struct {
 		Origin    string
 		Baseline  Baseline

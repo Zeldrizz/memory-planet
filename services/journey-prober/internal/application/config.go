@@ -25,24 +25,64 @@ type Config struct {
 	Listen        string                `json:"listen"`
 	CAFile        string                `json:"ca_file,omitempty"`
 }
-type Fixture struct {
-	Baseline  scenario.Baseline        `json:"baseline"`
-	Mutations scenario.MutationFixture `json:"mutations"`
-}
+
+type Fixture = scenario.Fixture
 
 func Load(configPath, fixturePath string) (Config, Fixture, error) {
+	c, err := LoadConfig(configPath)
+	if err != nil {
+		return c, Fixture{}, err
+	}
+	f, err := LoadFixture(fixturePath)
+	return c, f, err
+}
+
+func LoadConfig(path string) (Config, error) {
 	var c Config
-	var f Fixture
-	if readJSON(configPath, 64<<10, true, &c) != nil || readJSON(fixturePath, 256<<10, false, &f) != nil {
-		return c, f, ErrConfig
+	if readJSON(path, 64<<10, true, &c) != nil {
+		return c, ErrConfig
 	}
 	host, port, err := net.SplitHostPort(c.Listen)
 	number, e := strconv.ParseUint(port, 10, 16)
-	if c.Version != 1 || err != nil || e != nil || net.ParseIP(host) == nil || number == 0 && !net.ParseIP(host).IsLoopback() || len(c.ObjectOrigins) == 0 || f.Baseline.Validate() != nil {
-		return c, f, ErrConfig
+	if c.Version != 1 || err != nil || e != nil || net.ParseIP(host) == nil || number == 0 && !net.ParseIP(host).IsLoopback() || len(c.ObjectOrigins) == 0 {
+		return c, ErrConfig
 	}
-	return c, f, nil
+	return c, nil
 }
+
+func LoadFixture(path string) (Fixture, error) {
+	var f Fixture
+	if readJSON(path, 256<<10, false, &f) != nil || f.Validate() != nil {
+		return f, ErrConfig
+	}
+	return f, nil
+}
+
+func Clients(c Config) (*publicapi.Client, *publicapi.Client, error) {
+	roots, err := roots(c.CAFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	makeClient := func(credentials publicapi.Credentials) (*publicapi.Client, error) {
+		return publicapi.New(publicapi.Options{Origin: c.Origin, ObjectOrigins: c.ObjectOrigins, Roots: roots, Credentials: credentials})
+	}
+	owner, err := makeClient(c.Owner)
+	if err != nil {
+		return nil, nil, err
+	}
+	reader, err := makeClient(c.Reader)
+	if err != nil {
+		owner.Close()
+		return nil, nil, err
+	}
+	if owner.UserID() == reader.UserID() {
+		owner.Close()
+		reader.Close()
+		return nil, nil, ErrConfig
+	}
+	return owner, reader, nil
+}
+
 func readJSON(path string, limit int64, secret bool, destination any) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -66,6 +106,7 @@ func readJSON(path string, limit int64, secret bool, destination any) error {
 	}
 	return nil
 }
+
 func roots(path string) (*x509.CertPool, error) {
 	if path == "" {
 		return nil, nil

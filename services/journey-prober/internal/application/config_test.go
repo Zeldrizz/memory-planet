@@ -15,7 +15,10 @@ func testFixture() Fixture {
 	for i := 0; i < scenario.LibraryPageSize; i++ {
 		b.Records = append(b.Records, scenario.Record{ID: uuid.NewString(), Title: "saved", Body: "text", Point: scenario.Point{Lon: 69.21, Lat: 41.26}})
 	}
-	return Fixture{Baseline: b}
+	return Fixture{Baseline: b, Mutations: scenario.MutationFixture{
+		Version: 1, Namespace: b.Namespace, OwnerID: b.OwnerID, ReaderID: uuid.NewString(), TagID: uuid.NewString(), PrivateCategoryID: uuid.NewString(), AccessCategoryID: uuid.NewString(), GroupID: uuid.NewString(),
+		AccessRecord: scenario.Record{ID: uuid.NewString(), Title: "Access probe " + b.Namespace, Body: "saved", Point: b.Records[0].Point},
+	}}
 }
 func TestConfigFilesAreBoundedStrictAndPrivate(t *testing.T) {
 	dir := t.TempDir()

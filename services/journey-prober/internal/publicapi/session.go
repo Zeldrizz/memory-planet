@@ -61,3 +61,11 @@ func (c *Client) Authenticate(ctx context.Context) error {
 	c.mu.Unlock()
 	return nil
 }
+
+// CurrentUser exposes only the verified public identity, never credentials,
+// cookies or CSRF. Preparation uses the reader's actual current handle.
+func (c *Client) CurrentUser() User {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.session.User
+}

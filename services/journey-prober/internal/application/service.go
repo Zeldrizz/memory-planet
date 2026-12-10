@@ -13,30 +13,19 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	"memoryplanet/journey-prober/internal/publicapi"
 	"memoryplanet/journey-prober/internal/runner"
 	"memoryplanet/journey-prober/internal/scenario"
 	"memoryplanet/platform/journey"
 )
 
 func Serve(ctx context.Context, c Config, f Fixture, state string, log *slog.Logger) error {
-	roots, err := roots(c.CAFile)
-	if err != nil {
-		return err
-	}
-	client := func(credentials publicapi.Credentials) (*publicapi.Client, error) {
-		return publicapi.New(publicapi.Options{Origin: c.Origin, ObjectOrigins: c.ObjectOrigins, Roots: roots, Credentials: credentials})
-	}
-	owner, err := client(c.Owner)
+	owner, reader, err := Clients(c)
 	if err != nil {
 		return err
 	}
 	defer owner.Close()
-	reader, err := client(c.Reader)
-	if err != nil {
-		return err
-	}
 	defer reader.Close()
+
 	reads, err := scenario.NewReads(owner, f.Baseline)
 	if err != nil {
 		return err
