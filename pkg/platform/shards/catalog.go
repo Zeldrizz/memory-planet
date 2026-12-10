@@ -17,9 +17,20 @@ import (
 
 const BucketCount = 4096
 
+// ConnectionMode describes the trusted runtime endpoint, not data placement.
+// Direct connections require SCRAM channel binding. TransactionPool is explicit
+// because PgBouncer terminates TLS and does not implement SCRAM-SHA-256-PLUS.
+type ConnectionMode string
+
+const (
+	DirectConnection ConnectionMode = "direct"
+	TransactionPool  ConnectionMode = "transaction_pool"
+)
+
 type Endpoint struct {
-	ID      string `json:"id"`
-	DSNFile string `json:"dsn_file"`
+	ID             string         `json:"id"`
+	DSNFile        string         `json:"dsn_file"`
+	ConnectionMode ConnectionMode `json:"connection_mode,omitempty"`
 }
 
 type Placement struct {
@@ -116,6 +127,9 @@ func NewCatalog(spec Spec) (*Catalog, error) {
 	for _, e := range c.endpoints {
 		if !shardName.MatchString(e.ID) || !secretFilename.MatchString(e.DSNFile) || known[e.ID] || files[e.DSNFile] {
 			return nil, errors.New("invalid or duplicate shard endpoint")
+		}
+		if e.ConnectionMode != "" && e.ConnectionMode != DirectConnection && e.ConnectionMode != TransactionPool {
+			return nil, errors.New("unsupported shard runtime connection mode")
 		}
 		known[e.ID], files[e.DSNFile] = true, true
 	}

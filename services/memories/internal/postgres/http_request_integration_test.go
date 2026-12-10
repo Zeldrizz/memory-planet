@@ -237,7 +237,9 @@ func TestPublicHTTPWithUnrelatedPausedPrimary(t *testing.T) {
 	_, router := memoryReadRouterWithLimit(t, f, 1, 1)
 	owner := "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93"
 	directory := &commandDirectory{statuses: map[string]identity.AccountStatus{owner: {ID: owner, State: "ACTIVE", Generation: 1, Version: 1, AuthVersion: 1, Provisioned: true, Handle: "read_" + owner[:8], DisplayName: "Healthy HTTP owner", Avatar: "planet-sage"}}}
-	api := routedRequestHTTP(t, router, directory)
+	api := routedRequestHTTP(t, router, directory, func(server *transport.Server) {
+		server.Logger = slog.New(slog.NewJSONHandler(t.Output(), nil))
+	})
 	client := requestHTTPClient(t, "web-bff")
 	started := time.Now()
 	out := publicMemoryHTTP(t, client, api.URL, owner, "POST", "/api/v1/memories", createInput("Healthy B over HTTP"), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
