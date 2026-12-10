@@ -9,10 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/recovery"
+	"memoryplanet/platform/database"
 	"memoryplanet/platform/events"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/recoveryset"
 )
 
 // Activate reattests the independent journal immediately before each owner vote.
@@ -31,6 +33,18 @@ func Activate(
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
+	if in.Plan.Layout != nil {
+		if cfg.Activation == nil {
+			return out, errors.New("independent recovery set and fencing evidence required")
+		}
+		verified, err := recoveryset.OpenVerified(cfg.Activation.VerifyInput)
+		if err != nil {
+			return out, err
+		}
+		if err = verified.AuthorizeActivation(ctx, in.Plan, cfg.Activation.EvidenceDir); err != nil {
+			return out, err
+		}
+	}
 	tls, err := identitytls.Client(cfg.TLS, "privacy-journal")
 	if err != nil {
 		return out, err
@@ -52,7 +66,12 @@ func Activate(
 	if journal.Summary().Digest != in.Plan.Stamp.JournalDigest {
 		return out, errors.New("privacy journal changed after reconciliation")
 	}
-	conn, err := pgx.Connect(ctx, cfg.DSN)
+	var conn *pgx.Conn
+	if in.Plan.Layout == nil {
+		conn, err = pgx.Connect(ctx, cfg.DSN)
+	} else {
+		conn, err = database.OpenMigration(ctx, cfg.DSN, owner)
+	}
 	if err != nil {
 		return out, errors.New("restore database unavailable")
 	}
