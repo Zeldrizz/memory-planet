@@ -20,7 +20,10 @@ resource "helm_release" "regional_foundation" {
   values = concat(
     [file("${path.module}/../../deploy/charts/foundation/values-regional-${var.environment}.yaml")],
     var.enable_regional_sql_restore ? [yamlencode({
-      namespaces = { database-system = { security = "baseline", injection = false } }
+      namespaces = {
+        database-system       = { security = "baseline", injection = false }
+        memoryplanet-recovery = { security = "restricted", injection = false }
+      }
     })] : []
   )
 }

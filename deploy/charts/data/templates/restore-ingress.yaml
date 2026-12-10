@@ -21,4 +21,13 @@ spec:
       ports:
         - { protocol: TCP, port: 8000 }
         - { protocol: TCP, port: 5432 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: memoryplanet-recovery
+          podSelector:
+            matchLabels:
+              memoryplanet.io/role: recovery-operator
+      ports:
+        - { protocol: TCP, port: 5432 }
 {{- end }}

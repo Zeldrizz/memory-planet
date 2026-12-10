@@ -31,7 +31,7 @@ def command(*args: str, timeout: int = 60, expected: int = 0, env=None) -> str:
     return result.stdout.strip()
 
 
-def sql(statement: str) -> str:
+def sql(statement: str, *, database: str = "postgres") -> str:
     return command(
         "psql",
         "-X",
@@ -42,7 +42,7 @@ def sql(statement: str) -> str:
         "-U",
         "postgres",
         "-d",
-        "postgres",
+        database,
         "-v",
         "ON_ERROR_STOP=1",
         "-c",
@@ -264,16 +264,34 @@ def main() -> None:
             )
         barrier = sql(
             "SELECT phase || ':' || epoch || ':' || recovery_set_id "
-            "FROM runtime.recovery_barrier WHERE singleton;"
+            "FROM runtime.recovery_barrier WHERE singleton;",
+            database="mp_media",
         )
         if barrier != f"FROZEN:2:{cut['scope']['set_id']}":
             raise RuntimeError(
                 "restored database did not retain the selected SQL barrier"
             )
-        if sql("SELECT id FROM app.writer_probe ORDER BY id;") != "2":
+        if (
+            sql("SELECT id FROM app.writer_probe ORDER BY id;", database="mp_media")
+            != "2"
+        ):
             raise RuntimeError(
                 "restored application writes differ from the frozen source"
             )
+        test_prepare = (
+            "/database-cut.test",
+            "-test.run=^TestPrepareRestoredPrimaryAfterPITR$",
+            "-test.timeout=35s",
+        )
+        test_env = os.environ | {"MP_TEST_POSTGRES_BACKUP": "1"}
+        command(*test_prepare, timeout=40, env=test_env)
+        stop(RESTORED)
+        start(RESTORED, recovery=True)
+        command(
+            *test_prepare,
+            timeout=40,
+            env=test_env | {"MP_TEST_RESTORE_RESTARTED": "1"},
+        )
         stop(RESTORED)
         active = None
         command("pg_checksums", "--check", "-D", str(RESTORED))
@@ -295,6 +313,11 @@ def main() -> None:
                     "different_primary_and_open_mark_rejected": True,
                     "uncertain_ack_name_not_reused": True,
                     "archived_through_lsn": switched_lsn,
+                    "closed_primary_renamed": True,
+                    "exact_point_and_primary_checked_before_rename": True,
+                    "busy_rename_kept_original_grants": True,
+                    "runtime_denied_after_rename": True,
+                    "retry_after_restart_preserved_preparation": True,
                     "missing_wal_rejected": True,
                     "untrusted_s3_ca_rejected": True,
                     "data_checksums_valid": True,
