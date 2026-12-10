@@ -63,13 +63,15 @@ func (s *Store) ApplyAction(ctx context.Context, action wire.Action) (wire.Actio
 		} else if actual.AssetGeneration > action.Fence.AssetGeneration || actual.OwnerGeneration != action.Fence.OwnerGeneration ||
 			actual.RecoveryEpoch != action.Fence.RecoveryEpoch || actual.MemoryGeneration > action.Fence.MemoryGeneration {
 			receipt.State = "OBSOLETE"
+		} else if state == "PURGED" {
+			// Repeated logical cleanup after restore/trash is already satisfied.
+			// A removed physical row cannot advance to each later logical fence.
+			receipt.State = "COMPLETE"
 		} else if actual.AssetGeneration < action.Fence.AssetGeneration {
 			// A later logical action can arrive before its physical predecessor.
 			// Do not persist a terminal obsolete receipt for work that still must
 			// execute once that predecessor has advanced the same asset lineage.
 			return fault.New("dependency_unavailable")
-		} else if state == "PURGED" {
-			receipt.State = "COMPLETE"
 		} else {
 			if action.ManifestID != "" && (manifest == nil || *manifest != action.ManifestID) {
 				return fault.New("state_conflict")
