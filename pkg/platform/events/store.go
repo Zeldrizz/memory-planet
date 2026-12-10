@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -93,6 +94,8 @@ func (s *RoutedInbox) Quarantine(ctx context.Context, event wire.Envelope, attem
 
 func (s *RoutedInbox) ownerTransaction(owner string) transaction {
 	return func(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+		ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
 		return s.router.WithOwner(ctx, owner, func(ctx context.Context, tx pgx.Tx, _ shards.Route) error {
 			return fn(ctx, tx)
 		})
