@@ -55,6 +55,7 @@ func TestActivationRequiresAllPhysicalPrimaries(t *testing.T) {
 	p.Layout = &wire.ActivationLayout{SourceEpoch: sourceEpoch, ManifestSHA256: strings.Repeat("a", 64),
 		Primaries: make(map[string]wire.ActivationShard, len(primaries))}
 	p.Storage.ReplicaID = uuid.NewString()
+	p.Layout.MediaControl = wire.MediaControlLayout{Shard: "media-00", MapVersion: 1}
 	p.Layout.Successor = wire.ReplicationTarget{ID: uuid.NewString(), Epoch: stamp.Epoch,
 		SourceBucket: p.Storage.TargetBucket, Bucket: "independent-new-backup"}
 	p.Accounts, p.Projection, p.Economy, p.Archives, p.Attachments =

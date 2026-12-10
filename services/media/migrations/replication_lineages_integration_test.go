@@ -22,7 +22,7 @@ func TestUpgradeKeepsPreviousReplicationReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := slices.DeleteFunc(steps, func(step migration.Migration) bool {
-		return step.Name == "900016_replication_lineages.sql"
+		return step.Name == "900016_replication_lineages.sql" || step.Name == "900017_restore_media_control.sql"
 	})
 	if err = migration.Apply(ctx, db.MigrationDSN, "media", previous, policyBeforeReplicaLineages()); err != nil {
 		t.Fatal(err)
