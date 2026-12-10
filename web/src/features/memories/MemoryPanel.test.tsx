@@ -9,7 +9,23 @@ vi.mock('../../api/client', () => ({
   api: vi.fn(),
   errorMessage: () => 'Ошибка запроса',
 }));
-vi.mock('../media/MediaGallery', () => ({ MediaGallery: () => null }));
+vi.mock('../media/MediaGallery', () => ({
+  MediaGallery: ({
+    memory,
+    onChanged,
+    onUploaded,
+  }: {
+    memory: Memory;
+    onChanged: () => void | Promise<void>;
+    onUploaded?: () => void | Promise<void>;
+  }) => (
+    <>
+      <span aria-label="Gallery revision">{memory.version}</span>
+      <button onClick={() => void (onUploaded ?? onChanged)()}>Complete upload</button>
+      <button onClick={() => void onChanged()}>Complete media edit</button>
+    </>
+  ),
+}));
 vi.mock('./AudiencePreview', () => ({
   AudiencePreview: () => null,
   ProposedAudience: () => null,
@@ -429,4 +445,18 @@ describe('shared memory storage routing', () => {
       );
     }
   });
+});
+
+it('refreshes the card after uploading without a second library invalidation', async () => {
+  const saved = vi.fn();
+  const view = openPanel(vi.fn(), { onSaved: saved });
+  await view.findByRole('button', { name: 'Редактировать' });
+  stored = { ...stored, version: 3 };
+  fireEvent.click(view.getByRole('button', { name: 'Complete upload' }));
+  await waitFor(() => expect(view.getByLabelText('Gallery revision').textContent).toBe('3'));
+  expect(saved).not.toHaveBeenCalled();
+  stored = { ...stored, version: 4 };
+  fireEvent.click(view.getByRole('button', { name: 'Complete media edit' }));
+  await waitFor(() => expect(view.getByLabelText('Gallery revision').textContent).toBe('4'));
+  expect(saved).toHaveBeenCalledOnce();
 });
