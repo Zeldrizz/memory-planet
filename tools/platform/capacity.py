@@ -169,7 +169,16 @@ def inventory(objects: list[dict]) -> list[Workload]:
         namespace = obj["metadata"].get("namespace", "")
         name = obj["metadata"]["name"]
         key = f"{namespace}/{name}"
-        if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job"):
+        if kind == "CronJob":
+            if spec.get("concurrencyPolicy") != "Forbid":
+                raise ValueError("CronJob needs Forbid for bounded concurrency")
+            spec = spec["jobTemplate"]["spec"]
+            if (
+                spec.get("parallelism", 1) != 1
+                or spec.get("podReplacementPolicy") != "Failed"
+            ):
+                raise ValueError("CronJob must replace one Pod only after termination")
+        if kind in ("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"):
             template = spec["template"]
             pod = template["spec"]
             pool, zone = selectors(pod)
@@ -177,7 +186,7 @@ def inventory(objects: list[dict]) -> list[Workload]:
             count = hpa.get(
                 "maxReplicas", spec.get("replicas", spec.get("parallelism", 1))
             )
-            if kind == "Job" and spec.get("completions", 1) != 1:
+            if kind in ("Job", "CronJob") and spec.get("completions", 1) != 1:
                 raise ValueError(
                     "multi-completion Job needs explicit concurrency accounting"
                 )
@@ -208,7 +217,9 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     count,
                     pool=pool,
                     zone=zone,
-                    minimum=hpa.get("minReplicas", spec.get("replicas", 1)),
+                    minimum=0
+                    if kind == "CronJob"
+                    else hpa.get("minReplicas", spec.get("replicas", 1)),
                     surge=replicas(spec, count) if kind == "Deployment" else 0,
                     stateful=kind == "StatefulSet",
                     anti_zone=anti_zone(pod),
@@ -281,7 +292,6 @@ def inventory(objects: list[dict]) -> list[Workload]:
             )
         elif kind in (
             "Pod",
-            "CronJob",
             "ReplicaSet",
             "ReplicationController",
             "DaemonSetList",

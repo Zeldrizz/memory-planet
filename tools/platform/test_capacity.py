@@ -147,6 +147,39 @@ class InventoryTest(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 inventory([document])
 
+    def test_cronjob_has_one_bounded_peak_worker(self):
+        job = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "checkpoint", "namespace": "memoryplanet-app"},
+            "spec": {
+                "concurrencyPolicy": "Forbid",
+                "jobTemplate": {
+                    "spec": {
+                        "parallelism": 1,
+                        "completions": 1,
+                        "podReplacementPolicy": "Failed",
+                        "template": {"spec": pod("2", "4Gi")},
+                    }
+                },
+            },
+        }
+        (worker,) = inventory([job])
+        self.assertEqual(
+            (worker.kind, worker.count, worker.minimum, worker.surge),
+            ("CronJob", 1, 0, 0),
+        )
+        self.assertEqual(worker.resource, Resources(2000, 4096))
+        job["spec"]["concurrencyPolicy"] = "Allow"
+        with self.assertRaisesRegex(ValueError, "Forbid"):
+            inventory([job])
+        job["spec"]["concurrencyPolicy"] = "Forbid"
+        job["spec"]["jobTemplate"]["spec"]["podReplacementPolicy"] = (
+            "TerminatingOrFailed"
+        )
+        with self.assertRaisesRegex(ValueError, "termination"):
+            inventory([job])
+
     def test_unknown_controller_cannot_silently_disappear(self):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             inventory(
