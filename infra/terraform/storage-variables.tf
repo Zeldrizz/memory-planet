@@ -49,3 +49,22 @@ variable "fence_source_storage" {
   type        = bool
   default     = false
 }
+
+variable "map_origin_users" {
+  description = "Отдельные ID Selectel для загрузки открытых карт и чтения со стороны CDN. Без этого объекта бакет карты не создаётся."
+  type = object({
+    publisher = string
+    cdn       = string
+  })
+  default = null
+
+  validation {
+    condition = var.map_origin_users == null ? true : (
+      length(toset(values(var.map_origin_users))) == 2 &&
+      alltrue([for identity in values(var.map_origin_users) :
+        can(regex("^[0-9a-f]{32}$", identity)) && identity != "00000000000000000000000000000000"
+      ])
+    )
+    error_message = "Укажите два разных ненулевых ID служебных пользователей Selectel."
+  }
+}

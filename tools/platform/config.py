@@ -120,6 +120,17 @@ class Inputs:
         for key, raw in self.resources.items():
             if not key.startswith("helm_release.") or "repository" not in raw:
                 continue
+            count = raw.get("count")
+            if count is not None:
+                toggle = re.fullmatch(
+                    r"\$\{var\.([a-z0-9_]+)\s*\?\s*1\s*:\s*0\}", count
+                )
+                if toggle is None or type(self.values.get(toggle[1])) is not bool:
+                    raise ValueError(
+                        f"unsupported count for official Helm release: {key}"
+                    )
+                if not self.values[toggle[1]]:
+                    continue
             attributes = {
                 k: self.resolve(raw[k])
                 for k in ("name", "repository", "chart", "version", "namespace")

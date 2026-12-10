@@ -66,6 +66,30 @@ resource "helm_release" "gateway" {
         with self.assertRaisesRegex(ValueError, "unknown Helm cluster binding"):
             Inputs(self.root, "dev").releases()
 
+    def test_disabled_official_release_is_not_in_the_capacity_model(self):
+        with (self.root / "variables.tf").open("a") as output:
+            output.write('variable "recovery" { type=bool default=false }\n')
+        with (self.root / "main.tf").open("a") as output:
+            output.write("""
+resource "helm_release" "recovery_operator" {
+  count = var.recovery ? 1 : 0
+  name = "recovery-operator"
+  repository = "https://example.test/charts"
+  chart = "operator"
+  version = "1.2.3"
+  namespace = "database-system"
+}
+""")
+        self.assertEqual(
+            [r.name for r in Inputs(self.root, "dev").releases()], ["gateway"]
+        )
+        with (self.root / "envs/dev.tfvars").open("a") as output:
+            output.write("recovery = true\n")
+        self.assertEqual(
+            [r.name for r in Inputs(self.root, "dev").releases()],
+            ["gateway", "recovery-operator"],
+        )
+
     def test_unknown_variable_is_not_silently_discarded(self):
         with (self.root / "envs/dev.tfvars").open("a") as output:
             output.write('typo = "unexpected"\n')

@@ -124,13 +124,26 @@ def local_release_inputs(output: str, module: Path) -> list[dict]:
 
 
 def check(root: Path, work: Path, command) -> tuple[list[dict], list[dict]]:
+    cache = (
+        Path(
+            os.environ.get("TF_PLUGIN_CACHE_DIR")
+            or work.parent / "terraform-plugin-cache"
+        )
+        .expanduser()
+        .resolve()
+    )
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     results = []
     releases = []
     for relative in ("infra/terraform", "infra/platform"):
         module = root / relative
         data = work / relative / "provider-data"
         data.mkdir(parents=True)
-        environment = os.environ | {"TF_DATA_DIR": str(data), "TF_IN_AUTOMATION": "1"}
+        environment = os.environ | {
+            "TF_DATA_DIR": str(data),
+            "TF_IN_AUTOMATION": "1",
+            "TF_PLUGIN_CACHE_DIR": str(cache),
+        }
         command("terraform", "fmt", "-check", "-recursive", str(module))
         command(
             "terraform",
