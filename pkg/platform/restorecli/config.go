@@ -52,7 +52,7 @@ func load(path, owner string) (Config, error) {
 		return c, recovery.ErrFence
 	}
 	address, err := url.Parse(c.DSN)
-	if err != nil || address.Scheme != "postgres" || address.User == nil ||
+	if err != nil || (address.Scheme != "postgres" && address.Scheme != "postgresql") || address.User == nil ||
 		address.User.Username() != "mp_"+owner+"_migration" ||
 		address.Path != "/"+c.Target.TargetDatabase {
 		return c, errors.New("restore owner connection mismatch")
