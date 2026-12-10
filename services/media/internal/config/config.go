@@ -19,6 +19,7 @@ type Keys struct {
 	Journal securetoken.Keyring `json:"journal"`
 }
 type Config struct {
+	Replication                                  *Replication
 	ShardCatalogFile                             string
 	ShardOptions                                 shards.Options
 	NATSURL                                      string
@@ -79,6 +80,10 @@ func Load() (Config, error) {
 		return cfg, err
 	}
 
+	cfg.Replication, err = LoadReplication(os.Getenv("MP_REPLICATION_CONFIG_FILE"), cfg.Storage, cfg.Epoch)
+	if err != nil {
+		return cfg, err
+	}
 	raw, err := os.ReadFile(os.Getenv("MP_KEYS_FILE"))
 	if err != nil || json.Unmarshal(raw, &cfg.Keys) != nil {
 		return cfg, errors.New("media encryption keys unavailable")

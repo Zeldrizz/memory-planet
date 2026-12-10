@@ -13,12 +13,13 @@ import (
 )
 
 type Repositories struct {
-	Router    *shards.Router
-	Owner     *postgres.RoutedRepository
-	Jobs      *postgres.RoutedJobs
-	Repairs   *postgres.RoutedRepairs
-	Inventory *postgres.RoutedInventory
-	Outbox    *events.RoutedOutbox
+	Router      *shards.Router
+	Owner       *postgres.RoutedRepository
+	Jobs        *postgres.RoutedJobs
+	Repairs     *postgres.RoutedRepairs
+	Replication *postgres.RoutedReplication
+	Inventory   *postgres.RoutedInventory
+	Outbox      *events.RoutedOutbox
 }
 
 func OpenRepositories(ctx context.Context, cfg config.Config) (*Repositories, error) {
@@ -56,6 +57,9 @@ func OpenRepositories(ctx context.Context, cfg config.Config) (*Repositories, er
 		return nil, err
 	}
 	if r.Inventory, err = postgres.NewRoutedInventory(router); err != nil {
+		return nil, err
+	}
+	if r.Replication, err = postgres.NewRoutedReplication(router); err != nil {
 		return nil, err
 	}
 	if r.Outbox, err = events.NewRoutedOutbox(router); err != nil {

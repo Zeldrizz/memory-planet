@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"memoryplanet/media/internal/config"
 	"memoryplanet/media/internal/postgres"
 	"memoryplanet/media/migrations"
 	"memoryplanet/platform/shards"
@@ -31,7 +32,7 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 		if len(args) != 2 {
 			return true, errors.New("initialize-shard requires a shard ID; initialize-archive-capacity requires total bytes")
 		}
-	case "initialize-quota-policy", "initialize-quota-coordinator", "initialize-runtime":
+	case "initialize-quota-policy", "initialize-quota-coordinator", "initialize-runtime", "initialize-replication":
 		if len(args) != 1 {
 			return true, errors.New("Media initializer takes no arguments")
 		}
@@ -59,6 +60,13 @@ func shardCommand(ctx context.Context, args []string) (bool, error) {
 	}
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	if args[0] == "initialize-replication" {
+		target, err := config.LoadReplicationTarget(os.Getenv("MP_REPLICATION_TARGET_FILE"))
+		if err != nil {
+			return true, err
+		}
+		return true, postgres.InitializeReplication(deadline, catalog, directory, target)
+	}
 	if args[0] == "initialize-shard" {
 		return true, shards.Initialize(deadline, os.Getenv("MP_DATABASE_URL"), catalog, args[1])
 	}

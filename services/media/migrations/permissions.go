@@ -39,6 +39,8 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.import_file_writes",
 		"app.import_item_budgets",
 		"app.inventory_cursors",
+		"app.object_replication_jobs",
+		"app.object_replication_progress",
 		"app.job_attempts",
 		"app.jobs",
 		"app.physical_assets",
@@ -66,6 +68,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.rejected_messages",
 	},
 	ReadOnly: []string{
+		"app.object_replication_target",
 		"app.archive_global_capacity",
 		"app.quota_policy_genesis",
 		"app.quota_coordinator_genesis",
@@ -123,6 +126,9 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.advance_usage_from_quota()",
 	},
 	DeniedFunctions: []string{
+		"app.queue_object_replication()",
+		"app.guard_replication_job()",
+		"app.guard_replication_progress()",
 		"app.guard_media_runtime_genesis()",
 		"app.guard_quota_policy_genesis()",
 		"app.guard_quota_workflow()",

@@ -18,6 +18,8 @@ import (
 	"memoryplanet/media/internal/economy"
 	"memoryplanet/media/internal/processing"
 	"memoryplanet/media/internal/quota"
+	"memoryplanet/media/internal/replication"
+	"memoryplanet/media/internal/s3store"
 	"memoryplanet/media/internal/storage"
 	"memoryplanet/platform/diagnostics"
 	"memoryplanet/platform/events"
@@ -98,6 +100,12 @@ func Control(ctx context.Context, cfg config.Config, repositories *app.Repositor
 	reconciliation := storage.Reconciler{Repository: repositories.Inventory, Blobs: blobs, Safety: safety}
 
 	group, work := errgroup.WithContext(ctx)
+	if cfg.Replication != nil {
+		copier := s3store.NewReplicationCopier(cfg.Storage, cfg.Replication.Storage)
+		defer copier.Close()
+		replica := replication.Worker{Repository: repositories.Replication, Copier: copier, Target: cfg.Replication.Target, Logger: logger, CopyTimeout: cfg.Replication.Timeout}
+		group.Go(func() error { return replica.Run(work) })
+	}
 	group.Go(func() error { return runner.Run(work) })
 	group.Go(func() error { return coordinator.Run(work, logger) })
 	group.Go(func() error { return publish(work, relay, logger) })
