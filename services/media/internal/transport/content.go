@@ -56,9 +56,14 @@ func (s Server) deliverContent(
 		}
 	}
 	start, end, status := int64(0), content.Bytes-1, 200
-	rng := r.Header.Get("Range")
-	if value := r.Header.Get("If-Range"); value != "" && value != tag {
-		rng = ""
+	// Byte ranges apply to GET. HEAD describes the complete representation
+	// after the same fresh authorization and conditional checks.
+	rng := ""
+	if r.Method == http.MethodGet {
+		rng = r.Header.Get("Range")
+		if value := r.Header.Get("If-Range"); value != "" && value != tag {
+			rng = ""
+		}
 	}
 	if rng != "" && !strings.Contains(rng, ",") {
 		start, end, e = parseRange(rng, content.Bytes)

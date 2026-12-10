@@ -138,6 +138,7 @@ def exercise_shared(origin, smtp, check, *, observe=None):
     # Originals retain author metadata and are owner-only. Invitees view the
     # actual sanitized display variant rather than acquiring raw originals.
     editor.request("GET", original, expected=(404,))
+    editor.request("HEAD", original, expected=(404,))
     display = next(
         variant for variant in asset["variants"] if variant["role"] == "DISPLAY"
     )
@@ -192,8 +193,13 @@ def exercise_shared(origin, smtp, check, *, observe=None):
     etag = editor.request("GET", content).headers["etag"]
     versioned(owner, "PATCH", album_path, {"members": []}, expected=(202,))
     editor.request("GET", path, expected=(404,))
-    for headers in ({}, {"If-None-Match": etag}, {"Range": "bytes=0-15"}):
-        editor.request("GET", content, headers=headers, expected=(404,))
+    for method in ("GET", "HEAD"):
+        for headers in ({}, {"If-None-Match": etag}, {"Range": "bytes=0-15"}):
+            denied = editor.request(method, content, headers=headers, expected=(404,))
+            if "etag" in denied.headers or "content-range" in denied.headers:
+                raise RuntimeError("revoked attachment leaked representation metadata")
+            if method == "HEAD" and denied.body:
+                raise RuntimeError("revoked attachment HEAD returned a body")
     if (
         owner.request("GET", original).body != payload
         or owner.request("GET", content).body != displayed
@@ -214,6 +220,7 @@ def exercise_shared(origin, smtp, check, *, observe=None):
             raise RuntimeError("repeated schema preparation lost the owner's files")
         editor.request("GET", path, expected=(404,))
         editor.request("GET", content, expected=(404,))
+        editor.request("HEAD", content, expected=(404,))
 
     emit(
         "actual_shared_album_checked",
@@ -222,5 +229,6 @@ def exercise_shared(origin, smtp, check, *, observe=None):
         owner_charged=True,
         viewer_write_denied=True,
         revoked_file_status=404,
+        revoked_head_status=404,
     )
     return verify_after_schema_upgrade

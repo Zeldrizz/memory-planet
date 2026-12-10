@@ -199,12 +199,41 @@ def check_private_content(browser, owner: str, asset: dict, expected_original: b
         headers={"Range": "bytes=" + str(len(expected_original) + 1) + "-"},
         expected=(416,),
     )
+    for value in (
+        "bytes=0-15",
+        "bytes=" + str(len(expected_original) + 1) + "-",
+        "invalid",
+    ):
+        metadata = browser.request("HEAD", path, headers={"Range": value})
+        if (
+            metadata.body
+            or metadata.headers.get("content-range")
+            or int(metadata.headers.get("content-length", "-1"))
+            != len(expected_original)
+        ):
+            raise RuntimeError(
+                "actual HEAD did not describe the complete authorized file"
+            )
+    browser.request(
+        "HEAD",
+        path,
+        headers={"If-None-Match": etag, "Range": "invalid"},
+        expected=(304,),
+    )
     outsider = Browser(browser.origin)
+    outsider.request(
+        "HEAD",
+        path,
+        headers={"If-None-Match": etag, "Range": "bytes=0-15"},
+        expected=(401,),
+    )
     outsider.request("GET", path, headers={"If-None-Match": etag}, expected=(401,))
     emit(
         "actual_private_content_checked",
         statuses=[200, 206, 304, 416],
         unauthenticated_status=401,
+        head_ignores_range=True,
+        head_checks_fresh_access=True,
     )
     return path, etag
 
@@ -242,6 +271,15 @@ def archive_round_trip(browser, current, payload, check):
             or source.read(entries[0]) != payload
         ):
             raise RuntimeError("actual archive lost a memory or original attachment")
+    metadata = browser.request(
+        "HEAD", export_path + "/content", headers={"Range": "bytes=0-0"}
+    )
+    if (
+        metadata.body
+        or metadata.headers.get("content-range")
+        or int(metadata.headers.get("content-length", "-1")) != len(archive)
+    ):
+        raise RuntimeError("archive HEAD did not preserve full representation metadata")
     emit(
         "actual_export_downloaded_and_verified",
         memories=1,

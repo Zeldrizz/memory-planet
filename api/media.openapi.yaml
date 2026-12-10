@@ -34,8 +34,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -79,8 +79,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -95,8 +95,8 @@ paths:
     post:
       operationId: postUploadsIdPartUrls
       summary: Получить ссылки для загрузки частей
-      description: Клиент указывает контрольную сумму и точный размер части. Media выдаёт ссылку только на
-        PUT сроком на 5 минут. Подписанная ссылка не разрешает GET.
+      description: Клиент указывает контрольную сумму и точный размер части. Media выдаёт ссылку только
+        на PUT сроком на 5 минут. Подписанная ссылка не разрешает GET.
       security:
       - Workload: []
         Delegation: []
@@ -134,8 +134,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -195,8 +195,8 @@ paths:
       - $ref: '#/components/parameters/Idempotency'
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -213,8 +213,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -230,8 +230,8 @@ paths:
       x-scenarios:
       - S4
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/uploads/{id}/renew:
     post:
       operationId: postUploadsIdRenew
@@ -274,8 +274,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -285,8 +285,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/uploads/{id}/cancel:
     post:
       operationId: postUploadsIdCancel
@@ -312,8 +312,8 @@ paths:
       - $ref: '#/components/parameters/Idempotency'
       responses:
         '202':
-          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
-            состояния.
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение
+            конечного состояния.
           headers:
             X-Request-ID:
               schema:
@@ -330,8 +330,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/json:
               schema:
@@ -341,15 +341,15 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/media/{id}/original:
     get:
       operationId: getMediaIdOriginal
       summary: Скачать оригинал файла
-      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу,
-        а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления
-        в объектное хранилище. Поддерживается один диапазон байтов.
+      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только
+        владельцу, а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты
+        без перенаправления в объектное хранилище. Поддерживается один диапазон байтов.
       security:
       - Workload: []
         Delegation: []
@@ -357,7 +357,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -409,8 +410,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/octet-stream:
               schema:
@@ -479,7 +480,7 @@ paths:
               description: Полный размер доступного файла в байтах.
               schema:
                 type: string
-                pattern: '^bytes \*/[0-9]+$'
+                pattern: ^bytes \*/[0-9]+$
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
@@ -497,7 +498,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -541,8 +543,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         '304':
           description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
           headers:
@@ -577,9 +579,9 @@ paths:
     get:
       operationId: getMediaIdVariantsVariantIdContent
       summary: Скачать подготовленный вариант файла
-      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу,
-        а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления
-        в объектное хранилище. Поддерживается один диапазон байтов.
+      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только
+        владельцу, а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты
+        без перенаправления в объектное хранилище. Поддерживается один диапазон байтов.
       security:
       - Workload: []
         Delegation: []
@@ -587,7 +589,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -645,8 +648,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
           content:
             application/octet-stream:
               schema:
@@ -715,7 +718,7 @@ paths:
               description: Полный размер доступного файла в байтах.
               schema:
                 type: string
-                pattern: '^bytes \*/[0-9]+$'
+                pattern: ^bytes \*/[0-9]+$
         default:
           $ref: '#/components/responses/Problem'
       x-scenarios:
@@ -733,7 +736,8 @@ paths:
       - name: owner_id
         in: query
         required: true
-        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса
+          на выбранном шарде и права читателя.
         schema:
           type: string
           format: uuid
@@ -783,8 +787,8 @@ paths:
               schema:
                 type: string
                 format: uri-reference
-              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
-                опрашивать.
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние
+                можно опрашивать.
         '304':
           description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
           headers:
@@ -840,7 +844,8 @@ paths:
     put:
       operationId: putAdminStoragePolicy
       summary: Изменить общую политику хранилища
-      description: Администратор меняет общий лимит. Индивидуальные настройки сохраняются, пока apply_to_all выключен. Уменьшение лимита сохраняет загруженные файлы.
+      description: Администратор меняет общий лимит. Индивидуальные настройки сохраняются, пока apply_to_all
+        выключен. Уменьшение лимита сохраняет загруженные файлы.
       security:
       - Workload: []
         Delegation: []
@@ -878,13 +883,14 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/public/api/v1/admin/users/{id}/quota:
     put:
       operationId: putAdminUserQuota
       summary: Изменить лимит пользователя
-      description: Администратор задаёт индивидуальный лимит или возвращает аккаунт к общему. Уже загруженные файлы сохраняются.
+      description: Администратор задаёт индивидуальный лимит или возвращает аккаунт к общему. Уже загруженные
+        файлы сохраняются.
       security:
       - Workload: []
         Delegation: []
@@ -928,8 +934,8 @@ paths:
       x-scenarios:
       - SUPPORT
       x-idempotency: actor-operation-key-body-hash-24h
-      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
-        условия запроса сохраняются.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело
+        и условия запроса сохраняются.
   /internal/v1/prepared-uploads/{id}:
     post:
       operationId: prepareUpload
@@ -1172,29 +1178,26 @@ paths:
     post:
       operationId: applyAdmittedQuotaCommand
       summary: Принять команду изменения квоты
-      description: >-
-        BFF или Identity по mTLS передаёт ссылку на принятую команду.
-        Media запрашивает описание команды у Identity с actor и сверяет автора,
-        ID и хеш. Значения новой квоты из тела этого запроса не принимаются.
-        ACCEPTED подтверждает сохранение команды в устойчивой очереди Media:
-        дальнейшее выполнение не зависит от повторного запроса отправителя.
-        COMPLETE содержит окончательную квитанцию, сохранённую на шарде автора
-        вместе с заданием её доставки в Identity. Повтор возвращает состояние
-        той же команды; смена автора, хеша или параметров не допускается.
+      description: 'BFF или Identity по mTLS передаёт ссылку на принятую команду. Media запрашивает описание
+        команды у Identity с actor и сверяет автора, ID и хеш. Значения новой квоты из тела этого запроса
+        не принимаются. ACCEPTED подтверждает сохранение команды в устойчивой очереди Media: дальнейшее
+        выполнение не зависит от повторного запроса отправителя. COMPLETE содержит окончательную квитанцию,
+        сохранённую на шарде автора вместе с заданием её доставки в Identity. Повтор возвращает состояние
+        той же команды; смена автора, хеша или параметров не допускается.'
       security:
       - Workload: []
-      x-scenarios: [SUPPORT]
+      x-scenarios:
+      - SUPPORT
       x-idempotency: command-id-binding-hash
-      x-retry-policy: >-
-        После 503, 504 или обрыва допустим повтор той же ссылки в пределах дедлайна.
-        Конфликт хеша или автора не повторяется автоматически. Сохранённый отказ
-        возвращается как тот же результат, а не применяется заново.
+      x-retry-policy: После 503, 504 или обрыва допустим повтор той же ссылки в пределах дедлайна. Конфликт
+        хеша или автора не повторяется автоматически. Сохранённый отказ возвращается как тот же результат,
+        а не применяется заново.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: 'identity.openapi.yaml#/components/schemas/AdminCommandReference'
+              $ref: identity.openapi.yaml#/components/schemas/AdminCommandReference
       responses:
         '200':
           description: Окончательная квитанция сохранена на шарде автора.
@@ -1218,7 +1221,8 @@ paths:
       security:
       - Workload: []
         Delegation: []
-      x-scenarios: [SUPPORT]
+      x-scenarios:
+      - SUPPORT
       x-idempotency: safe-read
       x-retry-policy: Одна попытка в пределах дедлайна административного запроса.
       requestBody:
@@ -1228,17 +1232,21 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [owner_ids]
+              required:
+              - owner_ids
               properties:
                 owner_ids:
                   type: array
                   minItems: 1
                   maxItems: 50
                   uniqueItems: true
-                  items: {type: string, format: uuid}
+                  items:
+                    type: string
+                    format: uuid
       responses:
         '200':
-          description: По одной строке на владельца. Отсутствие собственной квоты означает применение общего лимита.
+          description: По одной строке на владельца. Отсутствие собственной квоты означает применение
+            общего лимита.
           content:
             application/json:
               schema:
@@ -1247,14 +1255,31 @@ paths:
                 items:
                   type: object
                   additionalProperties: false
-                  required: [owner_id, limit_bytes, committed_bytes, reserved_bytes, uses_default, quota_version]
+                  required:
+                  - owner_id
+                  - limit_bytes
+                  - committed_bytes
+                  - reserved_bytes
+                  - uses_default
+                  - quota_version
                   properties:
-                    owner_id: {type: string, format: uuid}
-                    limit_bytes: {type: integer, minimum: 0}
-                    committed_bytes: {type: integer, minimum: 0}
-                    reserved_bytes: {type: integer, minimum: 0}
-                    uses_default: {type: boolean}
-                    quota_version: {type: integer, minimum: 1}
+                    owner_id:
+                      type: string
+                      format: uuid
+                    limit_bytes:
+                      type: integer
+                      minimum: 0
+                    committed_bytes:
+                      type: integer
+                      minimum: 0
+                    reserved_bytes:
+                      type: integer
+                      minimum: 0
+                    uses_default:
+                      type: boolean
+                    quota_version:
+                      type: integer
+                      minimum: 1
         '400':
           $ref: '#/components/responses/Problem'
         '401':
@@ -1271,24 +1296,28 @@ paths:
     get:
       operationId: readQuotaAudit
       summary: Прочитать страницу журнала изменений квот
-      description: Доступ есть у BFF по mTLS с токеном администратора на чтение журнала квот. Media проверяет получателя и полномочия по токену.
+      description: Доступ есть у BFF по mTLS с токеном администратора на чтение журнала квот. Media проверяет
+        получателя и полномочия по токену.
       security:
       - Workload: []
         Delegation: []
-      x-scenarios: [SUPPORT]
+      x-scenarios:
+      - SUPPORT
       x-idempotency: safe-read
       x-retry-policy: Одна попытка в пределах дедлайна административного запроса.
       parameters:
       - name: cursor
         in: query
-        schema: {type: integer, minimum: 1}
+        schema:
+          type: integer
+          minimum: 1
       responses:
         '200':
           description: До 50 событий с ID меньше курсора, в порядке убывания ID.
           content:
             application/json:
               schema:
-                $ref: 'identity.openapi.yaml#/components/schemas/AdminAudit'
+                $ref: identity.openapi.yaml#/components/schemas/AdminAudit
         '400':
           $ref: '#/components/responses/Problem'
         '401':
@@ -1305,14 +1334,17 @@ paths:
     put:
       operationId: writeImportFileContent
       summary: Сохранить файл импортируемого воспоминания
-      description: Archives передаёт владельца рабочего процесса и принятую загрузку. До записи файла Media получает у Memories подтверждение именно для этого владельца. После записи заново сверяет подготовку и состояние импорта.
+      description: Archives передаёт владельца рабочего процесса и принятую загрузку. До записи файла
+        Media получает у Memories подтверждение именно для этого владельца. После записи заново сверяет
+        подготовку и состояние импорта.
       security:
       - Workload: []
       x-caller: archives
       x-scenarios:
       - SUPPORT
       x-idempotency: owner-workflow-upload-attempt
-      x-retry-policy: Неизвестный исход и 503 допускают повтор с тем же файлом и ID загрузки в пределах срока импорта. Хеш и привязка файла сохраняются.
+      x-retry-policy: Неизвестный исход и 503 допускают повтор с тем же файлом и ID загрузки в пределах
+        срока импорта. Хеш и привязка файла сохраняются.
       parameters:
       - name: id
         in: path
@@ -1625,40 +1657,59 @@ paths:
     put:
       operationId: writeExportArchiveContent
       summary: Сохранить готовый экспортируемый архив
-      description: Archives передаёт владельца, workflow, поколение и выделенный объект. Media получает подтверждение Archives для этой пары до первой записи. Повтор с неизвестным исходом сверяет сохранённый объект по размеру и SHA-256 и не начинает повторный PUT в S3. Перед публикацией проверяется актуальное состояние workflow.
+      description: Archives передаёт владельца, workflow, поколение и выделенный объект. Media получает
+        подтверждение Archives для этой пары до первой записи. Повтор с неизвестным исходом сверяет сохранённый
+        объект по размеру и SHA-256 и не начинает повторный PUT в S3. Перед публикацией проверяется актуальное
+        состояние workflow.
       security:
       - Workload: []
       x-caller: archives
-      x-scenarios: [SUPPORT]
+      x-scenarios:
+      - SUPPORT
       x-idempotency: owner-workflow-generation-output
-      x-retry-policy: После обрыва или 503 допускается повтор с тем же владельцем, workflow, поколением, ID объекта и байтами. Неизвестный результат внешней записи не даёт разрешения записать объект заново.
+      x-retry-policy: После обрыва или 503 допускается повтор с тем же владельцем, workflow, поколением,
+        ID объекта и байтами. Неизвестный результат внешней записи не даёт разрешения записать объект
+        заново.
       parameters:
       - name: id
         in: path
         required: true
-        schema: {type: string, format: uuid}
+        schema:
+          type: string
+          format: uuid
       - name: output_id
         in: path
         required: true
-        schema: {type: string, format: uuid}
+        schema:
+          type: string
+          format: uuid
       - name: owner_id
         in: query
         required: true
         description: Ровно один непустой канонический UUID владельца.
-        schema: {type: string, format: uuid}
+        schema:
+          type: string
+          format: uuid
       - name: generation
         in: query
         required: true
-        schema: {type: integer, minimum: 1}
+        schema:
+          type: integer
+          minimum: 1
       - name: Content-Length
         in: header
         required: true
-        schema: {type: integer, minimum: 1, maximum: 34359738368}
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 34359738368
       requestBody:
         required: true
         content:
           application/zip:
-            schema: {type: string, format: binary}
+            schema:
+              type: string
+              format: binary
       responses:
         '200':
           description: Архив проверен и доступен для последующего скачивания с проверкой доступа.
@@ -1667,17 +1718,31 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [id, bytes, sha256, ready]
+                required:
+                - id
+                - bytes
+                - sha256
+                - ready
                 properties:
-                  id: {type: string, format: uuid}
-                  bytes: {type: integer, minimum: 1, maximum: 34359738368}
-                  sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
-                  ready: {type: boolean, const: true}
+                  id:
+                    type: string
+                    format: uuid
+                  bytes:
+                    type: integer
+                    minimum: 1
+                    maximum: 34359738368
+                  sha256:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                  ready:
+                    type: boolean
+                    const: true
         '403':
           description: Роль из сертификата не имеет доступа к этому маршруту.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         default:
           $ref: '#/components/responses/Problem'
 components:
@@ -1688,8 +1753,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Токен подписан Identity и содержит получателя audience, разрешённые действия scope и проверяемый
-        session_id.
+      description: Токен подписан Identity и содержит получателя audience, разрешённые действия scope
+        и проверяемый session_id.
   parameters:
     CSRF:
       name: X-CSRF-Token
@@ -1707,15 +1772,17 @@ components:
         minLength: 1
         maxLength: 128
       description: Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match.
-        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
-        хранится и после обычного срока 24 часа.
+        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат
+        команды хранится и после обычного срока 24 часа.
   schemas:
     ReadyDescriptor:
       type: object
       properties:
         source_quality:
           type: string
-          enum: [ORIGINAL, OPTIMIZED]
+          enum:
+          - ORIGINAL
+          - OPTIMIZED
         retryable:
           type: boolean
         manifest_id:
@@ -1797,6 +1864,9 @@ components:
         pending_cleanup_bytes:
           type: integer
           minimum: 0
+        temporary_archive_bytes:
+          type: integer
+          minimum: 0
       required:
       - limit_bytes
       - committed_bytes
@@ -1805,9 +1875,10 @@ components:
       - original_bytes
       - derivative_bytes
       - pending_cleanup_bytes
+      - temporary_archive_bytes
       additionalProperties: false
-      description: Корзина и ожидающие очистки файлы входят в уже занятый объём и могут пересекаться. Их объёмы
-        не прибавляются к committed повторно.
+      description: Корзина и ожидающие очистки файлы входят в уже занятый объем и могут пересекаться.
+        Их объемы не прибавляются к committed повторно. Временные архивы учитываются отдельно.
     UploadInput:
       type: object
       properties:
@@ -1882,6 +1953,7 @@ components:
           type: string
           enum:
           - MEDIA
+          - IMPORT
         asset_id:
           type: string
         memory_id:
@@ -1913,6 +1985,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Part'
+        import_id:
+          type: string
+          format: uuid
       required:
       - upload_id
       - purpose
@@ -2055,7 +2130,7 @@ components:
       type: object
       properties:
         session:
-          $ref: 'identity.openapi.yaml#/components/schemas/SessionCheck'
+          $ref: identity.openapi.yaml#/components/schemas/SessionCheck
         fence:
           $ref: '#/components/schemas/AttachmentFence'
         input:
@@ -2080,21 +2155,41 @@ components:
     QuotaSubmission:
       type: object
       additionalProperties: false
-      required: [command_id, actor_id, binding_hash, state]
+      required:
+      - command_id
+      - actor_id
+      - binding_hash
+      - state
       properties:
-        command_id: {type: string, format: uuid}
-        actor_id: {type: string, format: uuid}
-        binding_hash: {type: string, contentEncoding: base64, minLength: 44, maxLength: 44}
-        state: {enum: [ACCEPTED, COMPLETE]}
+        command_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        binding_hash:
+          type: string
+          contentEncoding: base64
+          minLength: 44
+          maxLength: 44
+        state:
+          enum:
+          - ACCEPTED
+          - COMPLETE
         receipt:
-          $ref: 'identity.openapi.yaml#/components/schemas/AdminReceipt'
+          $ref: identity.openapi.yaml#/components/schemas/AdminReceipt
       oneOf:
       - properties:
-          state: {const: ACCEPTED}
-        not: {required: [receipt]}
+          state:
+            const: ACCEPTED
+        not:
+          required:
+          - receipt
       - properties:
-          state: {const: COMPLETE}
-        required: [receipt]
+          state:
+            const: COMPLETE
+        required:
+        - receipt
       description: Принятие команды и окончательный результат различаются явно.
     PreparedReceipt:
       type: object
@@ -2115,7 +2210,7 @@ components:
       type: object
       properties:
         session:
-          $ref: 'identity.openapi.yaml#/components/schemas/SessionCheck'
+          $ref: identity.openapi.yaml#/components/schemas/SessionCheck
         asset_ids:
           type: array
           maxItems: 10
@@ -2163,7 +2258,8 @@ components:
       $ref: ./memories.openapi.yaml#/components/schemas/EconomyApproval
   responses:
     HeadError:
-      description: Статус и заголовки ошибки соответствуют GET того же ресурса. Ответ HEAD всегда без тела.
+      description: Статус и заголовки ошибки соответствуют GET того же ресурса. Ответ HEAD всегда без
+        тела.
       headers:
         X-Request-ID:
           schema:
@@ -2173,12 +2269,13 @@ components:
           schema:
             type: string
     Problem:
-      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса,
-        401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает
-        отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410,
-        для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка
-        проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус
-        500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса.
+      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат
+        запроса, 401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус
+        404 скрывает отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего
+        ресурса — 410, для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип
+        содержимого. Ошибка проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение
+        частоты — 429. Статус 500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 —
+        истечение срока запроса.
       headers:
         X-Request-ID:
           schema:
