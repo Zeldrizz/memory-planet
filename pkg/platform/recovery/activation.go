@@ -138,6 +138,7 @@ FROM app.runtime_control WHERE singleton`, target.Epoch).Scan(&ready); e != nil 
 				if e = verifyActivationRoutes(ctx, tx, primary, target.Epoch, lock); e != nil {
 					return e
 				}
+				out.DatabaseName = target.TargetDatabase
 			}
 			out.Stage = "ENABLED"
 			return nil

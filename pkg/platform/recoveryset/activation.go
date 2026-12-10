@@ -16,6 +16,24 @@ type ActivationEvidence struct {
 // inventory in the signed set. It also checks the retained fence attestations.
 // Their physical collection and cloud control-plane verification precede signing.
 func (v Verified) AuthorizeActivation(ctx context.Context, p wire.ActivationPlan, directory string) error {
+	if err := v.checkActivationScope(p); err != nil {
+		return err
+	}
+	m := v.manifest
+	root, err := openEvidenceRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, object := range []Object{m.Fence.Infrastructure, m.Fence.WitnessCut} {
+		if err = verifyObject(ctx, root, object, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v Verified) checkActivationScope(p wire.ActivationPlan) error {
 	m, layout := v.manifest, p.Layout
 	if m.Version != VerifiedPointVersion || layout == nil || v.digest == "" ||
 		layout.ManifestSHA256 != v.digest || layout.SourceEpoch != m.SourceEpoch ||
@@ -33,16 +51,6 @@ func (v Verified) AuthorizeActivation(ctx context.Context, p wire.ActivationPlan
 		if !ok || primary.Owner != expected.Service || primary.Shard != expected.ID ||
 			primary.SourceDatabaseID != expected.DatabaseID {
 			return errors.New("activation inventory differs from the signed physical primaries")
-		}
-	}
-	root, err := openEvidenceRoot(directory)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, object := range []Object{m.Fence.Infrastructure, m.Fence.WitnessCut} {
-		if err = verifyObject(ctx, root, object, nil); err != nil {
-			return err
 		}
 	}
 	return nil

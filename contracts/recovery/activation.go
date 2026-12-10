@@ -72,7 +72,11 @@ type ActivationReceipt struct {
 	Shard      string `json:"shard,omitempty"`
 	PlanSHA256 string `json:"plan_sha256"`
 	DatabaseID string `json:"database_id"`
-	Stage      string `json:"stage"`
+	// DatabaseName is reported by a fresh read-only confirmation. It is not
+	// part of the persisted prepare, release or enable agreement.
+	DatabaseName string `json:"database_name,omitempty"`
+	DatabaseHost string `json:"database_host,omitempty"`
+	Stage        string `json:"stage"`
 }
 
 type ActivationCommand struct {

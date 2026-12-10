@@ -59,7 +59,12 @@ func Activate(
 		return out, err
 	}
 	if in.Action == "confirm" {
-		return recovery.ActivateRestore(ctx, conn, cfg.Target, in, nil)
+		receipt, err := recovery.ActivateRestore(ctx, conn, cfg.Target, in, nil)
+		if err != nil {
+			return out, err
+		}
+		receipt.DatabaseHost = conn.Config().Host
+		return receipt, nil
 	}
 	tls, err := identitytls.Client(cfg.TLS, "privacy-journal")
 	if err != nil {
