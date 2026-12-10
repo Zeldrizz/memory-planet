@@ -1190,11 +1190,20 @@ def run(
             dependencies.epoch,
             cities,
         )
-        application_cli(
-            artifacts.binaries["media"],
-            "configure-cors",
-            env=configs["media"],
-            timeout=20,
+        cors = environment | {
+            key: value
+            for key, value in configs["media"].items()
+            if key.startswith("MP_S3_") or key == "MP_PUBLIC_ORIGIN"
+        }
+        for _ in range(2):
+            application_cli(
+                artifacts.binaries["media"], "configure-cors", env=cors, timeout=20
+            )
+        emit(
+            "actual_cors_preparation",
+            repeated=True,
+            database_credentials=False,
+            runtime_keys=False,
         )
         if poolers:
             configure_runtime_poolers(stack, state, dependencies, configs)

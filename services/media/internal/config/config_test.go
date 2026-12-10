@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -61,5 +62,33 @@ func TestRuntimeRequiresCatalogueWithoutDefaultDatabase(t *testing.T) {
 	cfg, err := Load()
 	if err != nil || cfg.ShardOptions.MaxConnsPerShard != 1 {
 		t.Fatal("single-connection proof configuration rejected", err)
+	}
+}
+
+func TestBucketPreparationDoesNotNeedRuntimeOrDatabaseCapabilities(t *testing.T) {
+	runtimeEnvironment(t)
+	t.Setenv("MP_SHARD_CATALOG_FILE", "")
+	t.Setenv("MP_KEYS_FILE", "/unavailable-runtime-keys.json")
+	t.Setenv("MP_RECOVERY_EPOCH", "")
+	t.Setenv("MP_TLS_CERT_FILE", "")
+	storage, err := LoadObjectStorage()
+	if err != nil || storage.S3Bucket != "media" {
+		t.Fatal(storage.S3Bucket, err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("runtime accepted missing capabilities")
+	}
+	for _, endpoint := range []string{"http://s3.example.test", "https://access:private-password@s3.example.test", "https://s3.example.test/path", "https://s3.example.test?key=private-password"} {
+		t.Run(endpoint, func(t *testing.T) {
+			t.Setenv("MP_S3_ENDPOINT", endpoint)
+			if _, err := LoadObjectStorage(); err == nil || strings.Contains(err.Error(), "private-password") {
+				t.Fatal("unsafe endpoint or credential disclosure", err)
+			}
+		})
+	}
+	t.Setenv("MP_S3_ENDPOINT", "http://127.0.0.1:12345")
+	t.Setenv("MP_S3_PUBLIC_ENDPOINT", "http://localhost:12345")
+	if _, err := LoadObjectStorage(); err != nil {
+		t.Fatal("loopback fixture rejected", err)
 	}
 }

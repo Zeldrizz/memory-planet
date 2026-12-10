@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"strconv"
 
@@ -38,14 +37,7 @@ func Load() (Config, error) {
 		NATSURL:          os.Getenv("MP_NATS_URL"),
 		JournalURL:       os.Getenv("MP_JOURNAL_URL"),
 		ArchivesURL:      os.Getenv("MP_ARCHIVES_URL"),
-		Storage: s3store.Config{
-			S3Region:         os.Getenv("MP_S3_REGION"),
-			S3Endpoint:       os.Getenv("MP_S3_ENDPOINT"),
-			S3PublicEndpoint: os.Getenv("MP_S3_PUBLIC_ENDPOINT"),
-			S3Bucket:         os.Getenv("MP_S3_BUCKET"),
-			S3AccessKey:      os.Getenv("MP_S3_ACCESS_KEY"),
-			S3SecretKey:      os.Getenv("MP_S3_SECRET_KEY"),
-		},
+
 		Listen:       os.Getenv("MP_LISTEN"),
 		DSN:          os.Getenv("MP_DATABASE_URL"),
 		Epoch:        os.Getenv("MP_RECOVERY_EPOCH"),
@@ -82,17 +74,11 @@ func Load() (Config, error) {
 		}
 	}
 
-	for _, endpoint := range []string{cfg.Storage.S3Endpoint, cfg.Storage.S3PublicEndpoint} {
-		parsed, err := url.Parse(endpoint)
-		if err != nil || parsed.Host == "" || parsed.User != nil ||
-			(parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return cfg, errors.New("media object storage endpoint invalid")
-		}
+	cfg.Storage, err = LoadObjectStorage()
+	if err != nil {
+		return cfg, err
 	}
-	if cfg.Storage.S3AccessKey == "" || cfg.Storage.S3SecretKey == "" || cfg.Storage.S3Bucket == "" ||
-		cfg.Storage.S3Region == "" {
-		return cfg, errors.New("media object storage configuration incomplete")
-	}
+
 	raw, err := os.ReadFile(os.Getenv("MP_KEYS_FILE"))
 	if err != nil || json.Unmarshal(raw, &cfg.Keys) != nil {
 		return cfg, errors.New("media encryption keys unavailable")
