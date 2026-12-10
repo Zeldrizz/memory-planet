@@ -130,7 +130,7 @@ func (s *Attested) publish(job *attestation) {
 	defer s.workers.Done()
 	// Work outlives a short regional HTTP request, but not shutdown or this
 	// bounded operation. No acknowledgement waits for a full history scan.
-	ctx, cancel := context.WithTimeout(s.lifetime, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(s.lifetime, 30*time.Minute)
 	defer cancel()
 	for {
 		job.page, job.err = s.data.Page(ctx, "", job.limit)

@@ -191,7 +191,7 @@ func (l *Ledger) ClosedCut(ctx context.Context) (Cut, error) {
 		if head.validate(l.config, partition) != nil || head.Phase != "CLOSED" || head.Epoch != current.Epoch || head.Site != current.Site {
 			return Cut{}, ErrCorrupt
 		}
-		actual, _, err := l.readHead(ctx, partition)
+		actual, err := l.readCurrentHead(ctx, partition)
 		if err != nil || actual != head {
 			return Cut{}, ErrCorrupt
 		}

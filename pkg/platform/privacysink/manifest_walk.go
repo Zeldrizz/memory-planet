@@ -23,7 +23,7 @@ var ErrManifestPending = errors.New("privacy manifest publication pending")
 func (c Client) WalkManifest(ctx context.Context, visit func([]wire.Receipt) error) (wire.ManifestSummary, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 	}
 	ctx = context.WithValue(ctx, manifestRequestKey{}, uuid.NewString())

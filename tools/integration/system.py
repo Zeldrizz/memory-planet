@@ -1137,6 +1137,33 @@ def verify_journal_process_recovery(
     )
 
 
+def verify_independent_checkpoint(artifacts, configs, receipts):
+    environment = configs["privacy-journal"]
+    response = application_cli(
+        artifacts.binaries["privacy-journal"],
+        "witness-checkpoint",
+        "--config",
+        environment["MP_JOURNAL_WITNESS_FILE"],
+        env=environment,
+        timeout=60,
+    )
+    checkpoint = json.loads(response)
+    reference = checkpoint["reference"]
+    if len(reference) != 64 or any(
+        char not in "0123456789abcdef" for char in reference
+    ):
+        raise RuntimeError("actual checkpoint command returned an invalid reference")
+    count = checkpoint["summary"]["count"]
+    if count < len(receipts):
+        raise RuntimeError("independent checkpoint omitted a durable receipt")
+    emit(
+        "actual_independent_checkpoint_published",
+        durable_receipts=len(receipts),
+        checkpoint_receipts=count,
+        local_s3_fixture_only=True,
+    )
+
+
 def run(
     postgres_image: str,
     codec_image: str,
@@ -1217,6 +1244,7 @@ def run(
             )
             processes.check()
             raw, receipts = verify_journal_copies(state, dependencies)
+            verify_independent_checkpoint(artifacts, configs, receipts)
             continuation = verify_journal_pages(
                 state, artifacts, addresses, processes, receipts
             )

@@ -19,6 +19,7 @@ type catalogue struct {
 	Phase        string `json:"phase"`
 	ClosedDigest string `json:"closed_digest,omitempty"`
 	NextSite     string `json:"next_site,omitempty"`
+	Checkpoint   string `json:"checkpoint,omitempty"`
 }
 
 type Head struct {
@@ -66,6 +67,9 @@ func decodeCanonical(raw []byte, value any) error {
 
 func (c catalogue) validate(config Config) error {
 	if c.Version != 1 || c.LedgerID != config.LedgerID || c.Partitions != config.Partitions || c.Epoch == 0 || !siteName.MatchString(c.Site) {
+		return ErrCorrupt
+	}
+	if c.Checkpoint != "" && !validHash(c.Checkpoint) {
 		return ErrCorrupt
 	}
 	switch c.Phase {
