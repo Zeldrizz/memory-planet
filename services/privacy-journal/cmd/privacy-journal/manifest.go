@@ -31,7 +31,7 @@ func offlineManifest(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil || !marker.Mode().IsRegular() {
 		return errors.New("existing journal marker required")
 	}
-	store, err := journal.Open(*directory)
+	store, err := journal.OpenContext(ctx, *directory)
 	if err != nil {
 		return err
 	}

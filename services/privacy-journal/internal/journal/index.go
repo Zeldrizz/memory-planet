@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -114,7 +115,7 @@ func (s *Store) recordReceipt(receipt Receipt, layout byte) error {
 	return s.index.Update(func(tx *bolt.Tx) error { return insertIndex(tx, receipt, layout) })
 }
 
-func (s *Store) verifyIndex(storeID string) error {
+func (s *Store) verifyIndex(ctx context.Context, storeID string) error {
 	return s.index.View(func(tx *bolt.Tx) error {
 		metadata := tx.Bucket(metadataBucket)
 		receipts := tx.Bucket(receiptBucket)
@@ -126,6 +127,9 @@ func (s *Store) verifyIndex(storeID string) error {
 		var count uint64
 		cursor := receipts.Cursor()
 		for key, value := cursor.First(); key != nil; key, value = cursor.Next() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			record, err := decodeRecord(key, value)
 			if err != nil {
 				return err
@@ -147,6 +151,9 @@ func (s *Store) verifyIndex(storeID string) error {
 		var expected uint64
 		order := sequence.Cursor()
 		for key, id := order.First(); key != nil; key, id = order.Next() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			expected++
 			if len(key) != 8 || binary.BigEndian.Uint64(key) != expected || len(id) != 16 {
 				return ErrCorrupt
@@ -163,8 +170,11 @@ func (s *Store) verifyIndex(storeID string) error {
 	})
 }
 
-func (s *Store) loadIndex() error {
-	marker, err := loadIndexMarker(s.dir)
+func (s *Store) loadIndex(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	marker, err := loadIndexMarker(ctx, s.dir)
 	if err != nil {
 		return err
 	}
@@ -174,7 +184,7 @@ func (s *Store) loadIndex() error {
 		if marker.State == "READY" {
 			return fmt.Errorf("required journal index missing")
 		}
-		if err = s.buildIndex(marker); err != nil {
+		if err = s.buildIndex(ctx, marker); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -186,7 +196,7 @@ func (s *Store) loadIndex() error {
 	if err != nil {
 		return errors.New("journal index unavailable")
 	}
-	if err = s.verifyIndex(marker.StoreID); err != nil {
+	if err = s.verifyIndex(ctx, marker.StoreID); err != nil {
 		s.index.Close()
 		s.index = nil
 		return err

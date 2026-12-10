@@ -2,6 +2,7 @@ package journal
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -89,7 +90,7 @@ func TestInterruptedIndexBootstrapRecoversWithoutTruncation(t *testing.T) {
 			directory := privateJournalDirectory(t)
 			event := fixture()
 			_, receipt := writeLegacyJournal(t, directory, event)
-			marker, err := loadIndexMarker(directory)
+			marker, err := loadIndexMarker(context.Background(), directory)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +98,7 @@ func TestInterruptedIndexBootstrapRecoversWithoutTruncation(t *testing.T) {
 				t.Fatal("bootstrap lacks a durable preparation marker")
 			}
 			if published {
-				if err = (&Store{dir: directory}).buildIndex(marker); err != nil {
+				if err = (&Store{dir: directory}).buildIndex(context.Background(), marker); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -119,7 +120,7 @@ func TestInterruptedIndexBootstrapRecoversWithoutTruncation(t *testing.T) {
 			if err != nil || manifest.Count != 1 {
 				t.Fatal("bootstrap published an incomplete or duplicate index", err)
 			}
-			ready, err := loadIndexMarker(directory)
+			ready, err := loadIndexMarker(context.Background(), directory)
 			if err != nil || ready.State != "READY" || ready.StoreID != marker.StoreID {
 				t.Fatal("bootstrap authority changed", err)
 			}
@@ -151,7 +152,7 @@ func TestIndexCannotBeReboundOrReconstructedAfterAcknowledgement(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "wrong-store-id":
-				marker, err := loadIndexMarker(directory)
+				marker, err := loadIndexMarker(context.Background(), directory)
 				if err != nil {
 					t.Fatal(err)
 				}

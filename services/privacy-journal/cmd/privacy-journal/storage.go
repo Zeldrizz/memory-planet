@@ -19,7 +19,7 @@ type journalRuntime struct {
 	close   func() error
 }
 
-func openJournal(logger *slog.Logger, files identitytls.Files) (journalRuntime, error) {
+func openJournal(ctx context.Context, logger *slog.Logger, files identitytls.Files) (journalRuntime, error) {
 	mode := os.Getenv("MP_JOURNAL_MODE")
 	directory := os.Getenv("MP_JOURNAL_DIR")
 	replicas := os.Getenv("MP_JOURNAL_REPLICAS_FILE")
@@ -56,8 +56,11 @@ func openJournal(logger *slog.Logger, files identitytls.Files) (journalRuntime, 
 		if directory == "" || replicas != "" || witnessFile != "" {
 			return journalRuntime{}, errors.New("local journal requires only MP_JOURNAL_DIR")
 		}
-		store, err := journal.Open(directory)
+		store, err := journal.OpenContext(ctx, directory)
 		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				return journalRuntime{}, ctx.Err()
+			}
 			return journalRuntime{}, errors.New("journal storage initialization failed")
 		}
 		handler := store.Handler(logger)
