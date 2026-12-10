@@ -69,6 +69,7 @@ type Database struct {
 }
 
 type Objects struct {
+	ReplicaID     string    `json:"replica_id"`
 	SourceBucket  string    `json:"source_bucket"`
 	ReplicaBucket string    `json:"replica_bucket"`
 	Inventory     Object    `json:"inventory"`
@@ -239,7 +240,7 @@ func (m Manifest) Validate(t Topology, incident time.Time) error {
 			return ErrManifest
 		}
 	}
-	if !validBucket(m.Objects.SourceBucket) || !validBucket(m.Objects.ReplicaBucket) ||
+	if !validUUID(m.Objects.ReplicaID) || !validBucket(m.Objects.SourceBucket) || !validBucket(m.Objects.ReplicaBucket) ||
 		m.Objects.SourceBucket == m.Objects.ReplicaBucket || m.Objects.ReplicaBucket == m.BackupBucket || m.Objects.SourceBucket == m.BackupBucket ||
 		!m.Objects.Inventory.valid(prefix+"objects/") || !m.evidenceTime(m.Objects.VerifiedAt) ||
 		(m.Objects.Count == 0) != (m.Objects.TotalBytes == 0) {

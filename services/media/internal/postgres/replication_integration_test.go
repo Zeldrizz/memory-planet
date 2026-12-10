@@ -26,8 +26,11 @@ import (
 	"memoryplanet/media/internal/replication"
 	"memoryplanet/media/internal/s3store"
 	"memoryplanet/media/migrations"
+	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/recoveryset"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
+	"time"
 )
 
 func TestRoutedMediaReplication(t *testing.T) {
@@ -237,6 +240,51 @@ func TestRoutedMediaReplication(t *testing.T) {
 	stale.SHA256 = strings.Repeat("f", 64)
 	if _, err = copier.Copy(ctx, stale); !errors.Is(err, replication.ErrIntegrity) {
 		t.Fatal("wrong destination bytes were overwritten or accepted", err)
+	}
+	setID := uuid.NewString()
+	var inventory bytes.Buffer
+	if err = postgres.ExportReplicationInventory(ctx, migrationCatalog, folder, "shard-a", setID, &inventory); err == nil {
+		t.Fatal("open primary exported a recovery inventory")
+	}
+	for _, db := range admins {
+		if _, err = recovery.Change(ctx, db, recovery.Fence{SetID: setID, Epoch: 1}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = postgres.ExportReplicationInventory(ctx, migrationCatalog, folder, "shard-a", setID, &inventory); err == nil {
+		t.Fatal("required object without a receipt was accepted")
+	}
+	for _, db := range admins {
+		if _, err = recovery.Change(ctx, db, recovery.Fence{SetID: setID, Epoch: 1}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = admins[0].Exec(ctx, `UPDATE app.object_replication_jobs SET due_at=clock_timestamp()-interval '1 second' WHERE blob_id=$1`, retired); err != nil {
+		t.Fatal(err)
+	}
+	finalJob := claim(retired)
+	if err = queue.Finish(ctx, *finalJob, retiredReceipt); err != nil {
+		t.Fatal(err)
+	}
+	inventory.Reset()
+	setID = uuid.NewString()
+	manifest := recoveryset.Manifest{ID: setID, SourceEpoch: fixture.Epoch, Objects: recoveryset.Objects{ReplicaID: target.ID, SourceBucket: target.SourceBucket, ReplicaBucket: target.Bucket, TotalBytes: uint64(receipt.Bytes + copied.Bytes + retiredReceipt.Bytes), Count: 3, VerifiedAt: time.Now()}}
+	for index, node := range fixture.Nodes {
+		status, err := recovery.Change(ctx, admins[index], recovery.Fence{SetID: setID, Epoch: 2}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: recoveryset.Shard{Service: "media", ID: node.ID, DatabaseID: status.DatabaseID}})
+		if err = postgres.ExportReplicationInventory(ctx, migrationCatalog, folder, node.ID, setID, &inventory); err != nil {
+			t.Fatal("export closed Media primary", err)
+		}
+	}
+	if err = manifest.VerifyMediaInventory(ctx, bytes.NewReader(inventory.Bytes())); err != nil {
+		t.Fatal("restoration manifest rejected actual SQL receipts", err)
+	}
+	manifest.Objects.Count--
+	if err = manifest.VerifyMediaInventory(ctx, bytes.NewReader(inventory.Bytes())); err == nil {
+		t.Fatal("partial count accepted")
 	}
 	t.Log("Actual two-primary owner queue, seed+future trigger, S3 TLS single/multipart, read-back SHA/version, lease replacement and unchanged retries passed")
 }

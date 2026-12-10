@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"io"
 	"os"
 )
@@ -57,14 +58,18 @@ func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, err
 		if err = ctx.Err(); err != nil {
 			return 0, err
 		}
-		if err = verifyObject(ctx, root, value); err != nil {
+		var verify func(io.Reader) error
+		if value == m.Objects.Inventory {
+			verify = func(input io.Reader) error { return m.VerifyMediaInventory(ctx, input) }
+		}
+		if err = verifyObject(ctx, root, value, verify); err != nil {
 			return 0, err
 		}
 	}
 	return len(values), nil
 }
 
-func verifyObject(ctx context.Context, root *os.Root, object Object) error {
+func verifyObject(ctx context.Context, root *os.Root, object Object, verify func(io.Reader) error) error {
 	info, err := root.Lstat(object.Key)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() < 0 || uint64(info.Size()) != object.Bytes {
 		return errors.New("recovery evidence missing or size differs")
@@ -79,29 +84,42 @@ func verifyObject(ctx context.Context, root *os.Root, object Object) error {
 		return ErrManifest
 	}
 	digest := sha256.New()
-	buffer := make([]byte, 64<<10)
-	var count uint64
-	for {
-		if err = ctx.Err(); err != nil {
+	source := io.LimitReader(file, info.Size()+1)
+	counter := &evidenceHash{Hash: digest}
+	if verify != nil {
+		if err := verify(io.TeeReader(source, counter)); err != nil {
 			return err
 		}
-		n, readErr := file.Read(buffer)
-		if n > 0 {
-			count += uint64(n)
-			if count > object.Bytes {
-				return ErrManifest
-			}
-			_, _ = digest.Write(buffer[:n])
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return readErr
+	} else {
+		if _, err := io.CopyBuffer(counter, contextReader{ctx, source}, make([]byte, 64<<10)); err != nil {
+			return err
 		}
 	}
-	if count != object.Bytes || hex.EncodeToString(digest.Sum(nil)) != object.SHA256 {
+	if counter.bytes != object.Bytes || hex.EncodeToString(digest.Sum(nil)) != object.SHA256 {
 		return errors.New("recovery evidence checksum differs")
 	}
 	return nil
+}
+
+type evidenceHash struct {
+	hash.Hash
+	bytes uint64
+}
+
+func (h *evidenceHash) Write(data []byte) (int, error) {
+	n, err := h.Hash.Write(data)
+	h.bytes += uint64(n)
+	return n, err
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
 }
