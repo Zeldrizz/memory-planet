@@ -200,6 +200,7 @@ def start(
     (directory / "admin-password").write_text(password)
     (directory / "admin-password").chmod(0o644)
     name = f"mp-sql-shards-{token}-{index}"
+    stack.callback(cleanup, name, token)
     command(
         "docker",
         "run",
@@ -236,7 +237,6 @@ def start(
         "-c",
         START.format(max_connections=max_connections),
     )
-    stack.callback(cleanup, name, token)
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
         status = owned(name, token)
