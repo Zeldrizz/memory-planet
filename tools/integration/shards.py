@@ -171,9 +171,12 @@ def sql(container: str, source: str) -> None:
     )
 
 
-def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> dict:
+def start(stack: ExitStack, state: Path, image: str, token: str, index: int, *, cohorts: bool = True) -> dict:
     directory = state / f"input-{index}"
     directory.mkdir(mode=0o755)
+    # The caller may use umask 077. Only this read-only mounted leaf must be
+    # traversable by the capability-restricted container; its parent stays 0700.
+    directory.chmod(0o755)
     for filename in ("cert.pem", "key.pem", "ca.pem"):
         shutil.copyfile(state / "pki/postgres" / filename, directory / filename)
         (directory / filename).chmod(0o644)
@@ -277,9 +280,7 @@ def start(stack: ExitStack, state: Path, image: str, token: str, index: int) -> 
             },
         },
     )
-    sql(
-        name,
-        r"""
+    cohort_schema = r"""
 \connect postgres
 CREATE DATABASE mp_archives_runtime OWNER mp_archives_owner;
 REVOKE ALL ON DATABASE mp_archives_runtime FROM PUBLIC;
@@ -786,8 +787,18 @@ CREATE SCHEMA app AUTHORIZATION mp_discovery_owner;
 CREATE SCHEMA runtime AUTHORIZATION mp_discovery_owner;
 GRANT USAGE ON SCHEMA app,runtime TO mp_discovery_runtime;
 CREATE EXTENSION postgis;
-""",
-    )
+"""
+    if cohorts:
+        sql(name, cohort_schema)
+    else:
+        # Whole-application checks use only the five service databases. Empty
+        # feature cohorts would consume most of the fixed PostgreSQL tmpfs.
+        sql(name, r"""
+\connect mp_memories
+CREATE EXTENSION postgis;
+\connect mp_discovery
+CREATE EXTENSION postgis;
+""")
     port = published_port(name, 5432)
     query = urlencode(
         {
