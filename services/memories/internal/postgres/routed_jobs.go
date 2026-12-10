@@ -32,20 +32,13 @@ func NewRoutedJobs(router *shards.Router) (*RoutedJobs, error) {
 	return &RoutedJobs{reads: reads, scanner: scanner}, nil
 }
 
-func backgroundAggregate(kind string) string {
-	switch kind {
-	case "PRIVACY_JOURNAL":
-		return "privacy_intent"
-	case "UPLOAD_SAGA":
-		return "upload_saga"
-	case "ATTACHMENT_ACTION":
-		return "attachment_action"
-	case "ECONOMY_COMMAND":
-		return "economy_command"
-	default:
-		return ""
-	}
+var backgroundAggregates = map[string]string{
+	"PRIVACY_JOURNAL": "privacy_intent", "UPLOAD_SAGA": "upload_saga",
+	"ATTACHMENT_ACTION": "attachment_action", "ECONOMY_COMMAND": "economy_command",
+	"ASSET_REFRESH": "asset",
 }
+
+func backgroundAggregate(kind string) string { return backgroundAggregates[kind] }
 
 func validOwnedJob(job jobs.Job) bool {
 	return canonicalID(job.ID) && canonicalID(job.OwnerID) && canonicalID(job.AggregateID) && canonicalID(job.LeaseToken) &&
@@ -57,7 +50,7 @@ func validOwnedJob(job jobs.Job) bool {
 // A failed primary is attempted at most once in this call; healthy primaries
 // can still yield work. A partially unavailable empty round is an error.
 func (r *RoutedJobs) Claim(ctx context.Context, kinds []string, role string) (*jobs.Job, error) {
-	if len(kinds) == 0 || len(kinds) > 4 || role == "" || len(role) > 128 || strings.ContainsAny(role, "\x00\r\n") {
+	if len(kinds) == 0 || len(kinds) > len(backgroundAggregates) || role == "" || len(role) > 128 || strings.ContainsAny(role, "\x00\r\n") {
 		return nil, fault.New("invalid_request")
 	}
 	kinds = slices.Clone(kinds)

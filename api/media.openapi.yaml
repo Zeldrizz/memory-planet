@@ -1713,6 +1713,11 @@ components:
     ReadyDescriptor:
       type: object
       properties:
+        source_quality:
+          type: string
+          enum: [ORIGINAL, OPTIMIZED]
+        retryable:
+          type: boolean
         manifest_id:
           type: string
           format: uuid
@@ -1733,6 +1738,8 @@ components:
           items:
             $ref: memories.openapi.yaml#/components/schemas/ContentVariant
       required:
+      - source_quality
+      - retryable
       - manifest_id
       - display_name
       - kind

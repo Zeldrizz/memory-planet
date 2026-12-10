@@ -1153,6 +1153,7 @@ def run(
     *,
     browser=False,
     poolers=False,
+    defer_callbacks=False,
 ):
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
@@ -1205,6 +1206,11 @@ def run(
             database_credentials=False,
             runtime_keys=False,
         )
+        if defer_callbacks:
+            from system_events import defer_result_callbacks
+
+            defer_result_callbacks(dependencies)
+            emit("isolated_result_callbacks_deferred", production_changes=False)
         if poolers:
             configure_runtime_poolers(stack, state, dependencies, configs)
         processes = Processes(state)
@@ -1233,6 +1239,19 @@ def run(
             verify_preserved = exercise_shared(
                 origin, dependencies.smtp, processes.check, observe=observer
             )
+            from system_events import verify_ready_delivery
+
+            emit(
+                "actual_file_ready_delivery",
+                **verify_ready_delivery(
+                    dependencies, processes.check, callbacks_deferred=defer_callbacks
+                ),
+            )
+            if defer_callbacks:
+                from system_events import release_result_callbacks
+
+                release_result_callbacks(dependencies)
+                emit("isolated_result_callbacks_resumed", production_changes=False)
             for owner in sorted(SQL_SERVICES):
                 application_cli(
                     artifacts.binaries[owner],
@@ -1299,6 +1318,11 @@ def main():
         action="store_true",
         help="Route every runtime SQL endpoint through actual verified-TLS PgBouncer; migrations stay direct",
     )
+    parser.add_argument(
+        "--defer-result-callbacks",
+        action="store_true",
+        help="Defer ASSET_RESULT jobs in fresh fixture databases to require real file_ready consumption",
+    )
     args = parser.parse_args()
     try:
         run(
@@ -1307,6 +1331,7 @@ def main():
             args.cities_archive,
             browser=args.browser,
             poolers=args.poolers,
+            defer_callbacks=args.defer_result_callbacks,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)

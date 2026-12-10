@@ -8,6 +8,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"golang.org/x/sync/errgroup"
 	"memoryplanet/memories/internal/app"
+	"memoryplanet/memories/internal/assetrefresh"
 	"memoryplanet/memories/internal/attachment"
 	"memoryplanet/memories/internal/config"
 	"memoryplanet/memories/internal/economy"
@@ -38,7 +39,9 @@ func Run(ctx context.Context, cfg config.Config, repo *app.Repositories, clients
 	// All short control jobs share one claim stream. Separate scanners per kind
 	// compete for the same shards and can delay the journal prerequisite of a
 	// cleanup action. Concurrency follows the configured connection budget.
+	refresh := assetrefresh.Service{Repository: repo.Jobs, Identity: clients.Identity, Media: assetrefresh.HTTPMedia{RPC: clients.Media.RPC}}
 	runner := jobs.Runner{Repo: repo.Jobs, Role: "memories-background", Concurrency: min(3, int(cfg.ShardOptions.MaxConnsPerShard)), Logger: logger, Handlers: map[string]jobs.Handler{
+		assetrefresh.Kind: refresh.Run,
 		"PRIVACY_JOURNAL": func(ctx context.Context, job jobs.Job) error {
 			raw, err := repo.Jobs.JournalEnvelope(ctx, job)
 			if err != nil {
@@ -76,6 +79,7 @@ func Run(ctx context.Context, cfg config.Config, repo *app.Repositories, clients
 	group.Go(func() error { return runner.Run(work) })
 	group.Go(func() error { return repo.Requests.Run(work, logger) })
 	group.Go(func() error { return runOutbox(work, relay, logger) })
+	group.Go(func() error { return consumeMediaReady(work, stream, repo, cfg.Epoch, logger) })
 	return group.Wait()
 }
 

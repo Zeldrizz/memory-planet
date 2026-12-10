@@ -9,6 +9,7 @@ import (
 	"memoryplanet/media/internal/config"
 	"memoryplanet/media/internal/deletion"
 	"memoryplanet/media/internal/economy"
+	"memoryplanet/media/internal/processing"
 	"memoryplanet/media/internal/provisioning"
 	"memoryplanet/media/internal/quota"
 	"memoryplanet/media/internal/transport"
@@ -35,7 +36,8 @@ func (r *Repositories) Server(cfg config.Config, clients *Clients, blobs Blobs, 
 	archiveService := r.ArchiveService(cfg, clients, blobs)
 	actions := attachment.Service{Authority: attachment.HTTPAuthority{RPC: clients.Memories.RPC}, Repository: r.Owner, Epoch: cfg.Epoch}
 	return transport.Server{
-		Audit: r.Owner,
+		ReadyAssets: processing.ReadyService{Repository: r.Owner, Identity: clients.Identity, Epoch: cfg.Epoch},
+		Audit:       r.Owner,
 		ImportFiles: archiveio.FileService{
 			Imports:    archiveio.ImportService{Storage: archiveService, Repository: r.Owner},
 			Memories:   clients.Memories,
