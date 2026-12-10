@@ -111,5 +111,11 @@ func Initialize(ctx context.Context, dsn string, catalog *Catalog, shardID strin
 			return err
 		}
 	}
+	// Bulk placement has no planner statistics on a fresh primary. Waiting
+	// for autovacuum can make a cached queue plan compare every route with
+	// every bucket in its window before the first user request arrives.
+	if _, err = tx.Exec(ctx, `ANALYZE runtime.shard_identity, runtime.bucket_routes`); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }

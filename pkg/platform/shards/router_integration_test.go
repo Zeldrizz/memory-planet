@@ -143,6 +143,17 @@ func TestSQLShardRouting(t *testing.T) {
 	fixture := testkit.SQLShards(t, "routing_core")
 	catalog, spec := fixtureCatalog(t, fixture)
 	admins := prepareCore(t, fixture, catalog)
+	t.Run("bootstrap prepares placement planner statistics", func(t *testing.T) {
+		for i, admin := range admins {
+			var routes, identities int
+			err := admin.QueryRow(t.Context(), `SELECT
+                (SELECT reltuples::integer FROM pg_class WHERE oid='runtime.bucket_routes'::regclass),
+                (SELECT reltuples::integer FROM pg_class WHERE oid='runtime.shard_identity'::regclass)`).Scan(&routes, &identities)
+			if err != nil || routes != 2048 || identities != 1 {
+				t.Fatalf("primary %d starts without placement statistics: routes=%d identities=%d error=%v", i, routes, identities, err)
+			}
+		}
+	})
 	router := openRouter(t, fixture, catalog, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
