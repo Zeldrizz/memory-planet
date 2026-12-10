@@ -16,7 +16,13 @@ type ActivationLayout struct {
 	ManifestSHA256 string                     `json:"manifest_sha256"`
 	SourceEpoch    string                     `json:"source_epoch"`
 	Successor      ReplicationTarget          `json:"successor_replica"`
+	MediaControl   MediaControlLayout         `json:"media_control"`
 	Primaries      map[string]ActivationShard `json:"primaries"`
+}
+
+type MediaControlLayout struct {
+	Shard      string `json:"shard"`
+	MapVersion int64  `json:"map_version"`
 }
 
 type ActivationShard struct {
@@ -96,6 +102,9 @@ func (l ActivationLayout) validate(stamp Stamp, events BrokerPlan) error {
 		len(l.ManifestSHA256) != 64 || strings.Trim(l.ManifestSHA256, "0123456789abcdef") != "" ||
 		!events.Sharded || len(events.Checkpoints) != len(l.Primaries) {
 		return errors.New("incomplete activation layout")
+	}
+	if _, found := l.Primaries["media/"+l.MediaControl.Shard]; !found || l.MediaControl.MapVersion < 1 {
+		return errors.New("Media control placement is missing")
 	}
 	routes := make(map[string]*[ActivationBuckets]bool, 5)
 	totals := make(map[string]int, 5)

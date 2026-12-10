@@ -22,7 +22,9 @@ func policyBeforeRuntimeActivation() migration.RuntimePolicy {
 
 func policyBeforeReplicaLineages() migration.RuntimePolicy {
 	out := runtimePolicy
-	out.Denied = slices.DeleteFunc(slices.Clone(out.Denied), func(v string) bool { return v == "app.object_replication_lineages" })
-	out.DeniedFunctions = slices.DeleteFunc(slices.Clone(out.DeniedFunctions), func(v string) bool { return v == "app.keep_replication_history()" })
+	out.Denied = slices.DeleteFunc(slices.Clone(out.Denied), func(v string) bool { return v == "app.object_replication_lineages" || v == "app.restore_media_control" })
+	out.DeniedFunctions = slices.DeleteFunc(slices.Clone(out.DeniedFunctions), func(v string) bool {
+		return v == "app.keep_replication_history()" || strings.HasPrefix(v, "app.media_control_rebind_allowed(")
+	})
 	return out
 }

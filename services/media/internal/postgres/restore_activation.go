@@ -71,7 +71,10 @@ func VerifyRecoveryActivation(ctx context.Context, tx pgx.Tx, p wire.ActivationP
 		return err
 	}
 	if p.Layout != nil {
-		return RebindRestoreReplication(ctx, tx, p)
+		if err = RebindRestoreReplication(ctx, tx, p); err != nil {
+			return err
+		}
+		return RebindRestoreControl(ctx, tx, p)
 	}
 	return nil
 }
