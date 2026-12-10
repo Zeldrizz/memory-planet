@@ -124,7 +124,7 @@ func TestReplicatedAppendRetryAndRestart(t *testing.T) {
 	if _, _, err := coordinator.Read(t.Context(), event.ID); err == nil {
 		t.Fatal("partial append was exposed as a complete event")
 	}
-	if _, err := coordinator.Manifest(t.Context()); err == nil {
+	if _, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage); err == nil {
 		t.Fatal("partial replica was hidden by a shorter manifest")
 	}
 	if err := coordinator.Ready(t.Context()); err == nil {
@@ -144,7 +144,7 @@ func TestReplicatedAppendRetryAndRestart(t *testing.T) {
 	if err := coordinator.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	before, err := coordinator.Manifest(t.Context())
+	before, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage)
 	if err != nil || before.Count != 1 {
 		t.Fatal("complete manifest unavailable", err)
 	}
@@ -161,7 +161,7 @@ func TestReplicatedAppendRetryAndRestart(t *testing.T) {
 	if err != nil || after != receipt {
 		t.Fatal("restart changed the immutable receipt", err)
 	}
-	manifest, err := restarted.Manifest(t.Context())
+	manifest, err := restarted.Page(t.Context(), "", wire.MaxManifestPage)
 	if err != nil || manifest.Digest != before.Digest || manifest.Count != 1 {
 		t.Fatal("restart duplicated or lost the journal", err)
 	}
@@ -183,8 +183,8 @@ func TestMixedLegacyAndPrefixedReplicasKeepTheSameReceipt(t *testing.T) {
 	if err != nil || !bytes.Equal(data, raw) {
 		t.Fatal("mixed layouts changed encrypted bytes", err)
 	}
-	manifest, err := coordinator.Manifest(t.Context())
-	if err != nil || manifest.Count != 1 || manifest.Items[0] != expected {
+	manifest, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage)
+	if err != nil || manifest.Count != 1 || manifest.Items[0].Receipt != expected {
 		t.Fatal("mixed layouts produced inconsistent history", err)
 	}
 	if _, err = os.Stat(filepath.Join(legacyDirectory, event.ID+".json")); err != nil {
@@ -244,7 +244,7 @@ func TestReplicaLossAndCorruptionFailClosed(t *testing.T) {
 	if _, _, err := coordinator.Read(t.Context(), event.ID); err == nil {
 		t.Fatal("corrupt replica ignored")
 	}
-	if _, err := coordinator.Manifest(t.Context()); err == nil {
+	if _, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage); err == nil {
 		t.Fatal("corrupt replica omitted from the manifest")
 	}
 	if _, err := coordinator.Append(t.Context(), event); err == nil {
@@ -272,7 +272,7 @@ func TestIndependentlyValidButDivergentCopiesAreRejected(t *testing.T) {
 	if _, _, err := coordinator.Read(t.Context(), event.ID); !errors.Is(err, ErrCorrupt) {
 		t.Fatal("valid but disagreeing copies were combined", err)
 	}
-	if _, err := coordinator.Manifest(t.Context()); !errors.Is(err, ErrCorrupt) {
+	if _, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage); !errors.Is(err, ErrCorrupt) {
 		t.Fatal("valid but disagreeing histories were combined", err)
 	}
 	if _, err := coordinator.Append(t.Context(), event); !errors.Is(err, ErrConflict) {
@@ -357,7 +357,7 @@ func TestParallelRequestsAndCancellation(t *testing.T) {
 		})
 	}
 	group.Wait()
-	manifest, err := coordinator.Manifest(t.Context())
+	manifest, err := coordinator.Page(t.Context(), "", wire.MaxManifestPage)
 	if err != nil || manifest.Count != 1 {
 		t.Fatal("concurrent retries duplicated the event", err)
 	}

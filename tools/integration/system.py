@@ -869,6 +869,7 @@ def verify_journal_copies(state: Path, dependencies: Dependencies):
     """Match every observed DURABLE database receipt to both real volume files."""
     checked = 0
     sample = None
+    expected_receipts = {}
     for node in dependencies.nodes:
         shards.owned(node["container"], dependencies.token)
         for owner in ("identity", "memories", "media"):
@@ -910,6 +911,9 @@ def verify_journal_copies(state: Path, dependencies: Dependencies):
                         raise RuntimeError(
                             "DURABLE restriction lacks a matching physical journal copy"
                         )
+                previous = expected_receipts.setdefault(event_id, reference)
+                if previous != reference:
+                    raise RuntimeError("DURABLE replicas disagree about one receipt")
                 checked += 1
                 sample = raw
     if checked == 0:
@@ -921,7 +925,105 @@ def verify_journal_copies(state: Path, dependencies: Dependencies):
         local_filesystem_copies=2,
         regional_failure_proof=False,
     )
-    return sample
+    return sample, expected_receipts
+
+
+def verify_journal_pages(state, artifacts, addresses, processes, expected, resume=None):
+    """Verify actual coordinator pages with the built Go stream verifier."""
+    operator = state / "pki" / "operator"
+    tls = ssl.create_default_context(cafile=str(operator / "ca.pem"))
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(str(operator / "cert.pem"), str(operator / "key.pem"))
+    origin = "https://" + addresses["privacy-journal"] + "/internal/v1/manifest"
+    deadline = time.monotonic() + 10
+
+    def read(cursor):
+        query = urllib.parse.urlencode(
+            {"limit": 1, **({"cursor": cursor} if cursor else {})}
+        )
+        while True:
+            processes.check()
+            try:
+                response = urllib.request.urlopen(
+                    origin + "?" + query, context=tls, timeout=2
+                )
+            except urllib.error.HTTPError as error:
+                response = error
+            with response:
+                if response.status == 200:
+                    body = response.read((512 << 10) + 1)
+                    if len(body) > 512 << 10:
+                        raise RuntimeError("journal page exceeded its wire bound")
+                    return body, json.loads(body)
+                pending = (
+                    response.status == 503
+                    and response.headers.get("Retry-After") == "1"
+                )
+            if cursor or not pending or time.monotonic() >= deadline:
+                raise RuntimeError("actual journal page unavailable")
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+
+    if resume is not None:
+        _, page = read(resume["cursor"])
+        if page != resume["page"]:
+            raise RuntimeError(
+                "replica restart changed the signed snapshot continuation"
+            )
+    verifier = subprocess.Popen(
+        [str(artifacts.binaries["privacy-journal"]), "manifest-verify"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    missing = dict(expected)
+    cursor = ""
+    pages = 0
+    items = 0
+    continuation = None
+    previous_cursor = None
+    try:
+        while True:
+            body, page = read(cursor)
+            verifier.stdin.write(body.strip() + b"\n")
+            verifier.stdin.flush()
+            pages += 1
+            for receipt in page["items"]:
+                expected_reference = missing.pop(receipt["id"], None)
+                if (
+                    expected_reference is not None
+                    and receipt["reference"] != expected_reference
+                ):
+                    raise RuntimeError(
+                        "HTTP manifest changed a DURABLE database receipt"
+                    )
+                items += 1
+            if previous_cursor is not None and continuation is None:
+                continuation = {"cursor": previous_cursor, "page": page}
+            previous_cursor = page["next_cursor"]
+            if previous_cursor is None:
+                break
+            cursor = previous_cursor
+        verifier.stdin.close()
+        verifier.stdin = None
+        output, _ = verifier.communicate(timeout=10)
+        if verifier.returncode or len(output) > 4096:
+            raise RuntimeError("actual Go manifest stream verification failed")
+        summary = json.loads(output)
+        if missing or summary["count"] != items or items == 0:
+            raise RuntimeError("HTTP manifest omitted an observed DURABLE receipt")
+    finally:
+        if verifier.poll() is None:
+            verifier.kill()
+        verifier.wait(timeout=10)
+    emit(
+        "actual_journal_pages_verified",
+        pages=pages,
+        receipts=items,
+        durable_receipts=len(expected),
+        signed_cursor_after_restart=resume is not None,
+        complete_go_stream_verification=True,
+    )
+    return continuation
 
 
 def verify_journal_process_recovery(
@@ -1063,11 +1165,19 @@ def run(
                 origin, dependencies.smtp, processes.check, observe=observer
             )
             processes.check()
-            raw = verify_journal_copies(state, dependencies)
+            raw, receipts = verify_journal_copies(state, dependencies)
+            continuation = verify_journal_pages(
+                state, artifacts, addresses, processes, receipts
+            )
+            if continuation is None:
+                raise RuntimeError("scenario did not exercise a multi-page journal cursor")
             verify_journal_process_recovery(
                 state, artifacts, configs, addresses, processes, raw
             )
-            verify_journal_copies(state, dependencies)
+            _, receipts = verify_journal_copies(state, dependencies)
+            verify_journal_pages(
+                state, artifacts, addresses, processes, receipts, continuation
+            )
         except BaseException:
             failure_diagnostics(state, dependencies)
             raise

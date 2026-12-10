@@ -16,7 +16,7 @@ func (s *Store) Ready(ctx context.Context) error {
 		return errors.New("journal writer busy")
 	}
 	defer s.mu.Unlock()
-	if s.lock == nil {
+	if s.closing || s.lock == nil {
 		return errors.New("journal writer closed")
 	}
 	var capacity syscall.Statfs_t

@@ -3,6 +3,7 @@ package recovery
 import (
 	"context"
 	"errors"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,61 +16,112 @@ import (
 // applied with its receipt in one local transaction; retries cannot reapply it.
 type ReplayEffect func(context.Context, pgx.Tx, privacysink.Verified, wire.Restriction) error
 
-func CheckReceipts(ctx context.Context, tx pgx.Tx, manifest wire.Manifest) error {
+func CheckReceipts(ctx context.Context, tx pgx.Tx, manifest wire.ReceiptManifest) error {
+	_, err := checkReceipts(ctx, tx, manifest)
+	return err
+}
+
+func checkReceipts(ctx context.Context, tx pgx.Tx, manifest wire.ReceiptManifest) (uint64, error) {
 	if err := manifest.Validate(); err != nil {
-		return err
+		return 0, err
 	}
-	receipts := map[string]string{}
-	for _, item := range manifest.Items {
-		receipts[item.ID] = item.Reference
+	if manifest.Summary().Count > math.MaxInt64 {
+		return 0, errors.New("journal count exceeds database representation")
 	}
-	rows, err := tx.Query(ctx, `SELECT event_id::text,envelope_digest FROM app.privacy_replays`)
+	count, err := checkReplayedReceipts(ctx, tx, manifest)
 	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id, reference string
-		if err = rows.Scan(&id, &reference); err != nil {
-			rows.Close()
-			return err
-		}
-		if receipts[id] != reference {
-			rows.Close()
-			return errors.New("journal lacks a replayed restriction")
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
+		return 0, err
 	}
 	var exists bool
-	if err = tx.QueryRow(ctx, `SELECT to_regclass('app.privacy_intents') IS NOT NULL`).
-		Scan(&exists); err != nil {
-		return err
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('app.privacy_intents') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, err
 	}
-	if !exists {
-		return nil
+	if exists {
+		if err := checkAcknowledgedReceipts(ctx, tx, manifest); err != nil {
+			return 0, err
+		}
 	}
-	rows, err = tx.Query(
-		ctx,
-		`SELECT id::text,journal_reference,envelope_hash FROM app.privacy_intents WHERE state='DURABLE'`,
-	)
-	if err != nil {
-		return err
+	return count, nil
+}
+
+// A restore may cover years of receipts. Keyset batches keep each statement
+// bounded and preserve the ordinary database timeout; no whole-table client
+// map or long unbounded result stream is required.
+func checkReplayedReceipts(ctx context.Context, tx pgx.Tx, manifest wire.ReceiptManifest) (uint64, error) {
+	after := "00000000-0000-0000-0000-000000000000"
+	var total uint64
+	for {
+		rows, err := tx.Query(ctx, `SELECT event_id::text,envelope_digest FROM app.privacy_replays
+   WHERE event_id>$1::uuid ORDER BY event_id LIMIT $2`, after, wire.MaxManifestPage)
+		if err != nil {
+			return 0, err
+		}
+		count := 0
+		for rows.Next() {
+			var id, reference string
+			if err := rows.Scan(&id, &reference); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			expected, err := manifest.Reference(id)
+			if err != nil || expected != reference {
+				rows.Close()
+				return 0, errors.New("journal lacks a replayed restriction")
+			}
+			after = id
+			count++
+			total++
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return 0, err
+		}
+		if count < wire.MaxManifestPage {
+			break
+		}
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var reference, hash *string
-		if err = rows.Scan(&id, &reference, &hash); err != nil {
+	return total, nil
+}
+
+func checkAcknowledgedReceipts(ctx context.Context, tx pgx.Tx, manifest wire.ReceiptManifest) error {
+	after := "00000000-0000-0000-0000-000000000000"
+	for {
+		// Read every state through the primary key. Filtering only DURABLE rows
+		// could scan an unbounded pending range without a separate partial index.
+		rows, err := tx.Query(ctx, `SELECT id::text,state,journal_reference,envelope_hash FROM app.privacy_intents
+   WHERE id>$1::uuid ORDER BY id LIMIT $2`, after, wire.MaxManifestPage)
+		if err != nil {
 			return err
 		}
-		if reference == nil || hash == nil || *reference != *hash || receipts[id] != *reference {
-			return errors.New("journal lacks an acknowledged restriction")
+		count := 0
+		for rows.Next() {
+			var id, state string
+			var reference, hash *string
+			if err := rows.Scan(&id, &state, &reference, &hash); err != nil {
+				rows.Close()
+				return err
+			}
+			if state == "DURABLE" {
+				expected, err := manifest.Reference(id)
+				if reference == nil || hash == nil || *reference != *hash || err != nil || expected != *reference {
+					rows.Close()
+					return errors.New("journal lacks an acknowledged restriction")
+				}
+			}
+			after = id
+			count++
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if count < wire.MaxManifestPage {
+			break
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 // StartReplay validates previously durable acknowledgements before any effects.
@@ -78,14 +130,14 @@ func StartReplay(
 	ctx context.Context,
 	db database.Beginner,
 	target RestoreTarget,
-	manifest wire.Manifest,
+	manifest wire.ReceiptManifest,
 ) error {
 	return InRestoreTx(ctx, db, target, func(tx pgx.Tx) error {
 		if err := CheckReceipts(ctx, tx, manifest); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE runtime.recovery_barrier SET replay_digest=$1,replay_count=$2,
-   replay_verified_at=NULL WHERE singleton`, manifest.Digest, manifest.Count)
+   replay_verified_at=NULL WHERE singleton`, manifest.Summary().Digest, int64(manifest.Summary().Count))
 		return err
 	})
 }
@@ -164,24 +216,21 @@ func FinishReplay(
 	ctx context.Context,
 	db database.Beginner,
 	target RestoreTarget,
-	manifest wire.Manifest,
+	manifest wire.ReceiptManifest,
 ) error {
 	return InRestoreTx(ctx, db, target, func(tx pgx.Tx) error {
-		if err := CheckReceipts(ctx, tx, manifest); err != nil {
+		count, err := checkReceipts(ctx, tx, manifest)
+		if err != nil {
 			return err
 		}
 		if err := NoPendingPrivacy(ctx, tx); err != nil {
 			return err
 		}
-		var count int64
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM app.privacy_replays`).Scan(&count); err != nil {
-			return err
-		}
-		if count != int64(manifest.Count) {
+		if count != manifest.Summary().Count {
 			return errors.New("privacy replay incomplete")
 		}
 		tag, err := tx.Exec(ctx, `UPDATE runtime.recovery_barrier SET replay_verified_at=clock_timestamp()
-   WHERE singleton AND replay_digest=$1 AND replay_count=$2`, manifest.Digest, manifest.Count)
+   WHERE singleton AND replay_digest=$1 AND replay_count=$2`, manifest.Summary().Digest, int64(manifest.Summary().Count))
 		if err != nil {
 			return err
 		}

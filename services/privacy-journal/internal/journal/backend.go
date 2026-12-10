@@ -11,7 +11,7 @@ import (
 type Backend interface {
 	Append(context.Context, Envelope) (Receipt, error)
 	Read(context.Context, string) ([]byte, Envelope, error)
-	Manifest(context.Context) (wire.Manifest, error)
+	Page(context.Context, string, int) (wire.ManifestPage, error)
 	Ready(context.Context) error
 }
 
@@ -39,11 +39,8 @@ func (l Local) Read(ctx context.Context, id string) ([]byte, Envelope, error) {
 	return l.Store.Read(id)
 }
 
-func (l Local) Manifest(ctx context.Context) (wire.Manifest, error) {
-	if err := ctx.Err(); err != nil {
-		return wire.Manifest{}, err
-	}
-	return l.Store.Manifest()
+func (l Local) Page(ctx context.Context, cursor string, limit int) (wire.ManifestPage, error) {
+	return l.Store.Page(ctx, cursor, limit)
 }
 
 func (l Local) Ready(ctx context.Context) error { return l.Store.Ready(ctx) }

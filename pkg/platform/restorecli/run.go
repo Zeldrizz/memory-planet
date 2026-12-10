@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,13 +18,8 @@ type Result struct {
 	RestoreID         string `json:"restore_id"`
 	Owner             string `json:"owner"`
 	JournalDigest     string `json:"journal_digest"`
-	JournalCount      int    `json:"journal_count"`
+	JournalCount      uint64 `json:"journal_count"`
 	ApplicationOpened bool   `json:"application_opened"`
-}
-
-type orderedReceipt struct {
-	Receipt  wire.Receipt
-	Priority int
 }
 
 // Run verifies all actions before applying effects. Only one decrypted envelope
@@ -77,17 +71,18 @@ func Run(
 	if err != nil {
 		return out, err
 	}
+	defer manifest.Close()
+	summary := manifest.Summary()
 	stage = "journal_verification"
-	receipts := make([]orderedReceipt, 0, len(manifest.Items))
-	for _, r := range manifest.Items {
-		event, err := client.ReadVerifiedByProducer(ctx, r, cfg.Keys)
+	err = manifest.Walk(ctx, false, func(receipt wire.Receipt) error {
+		event, err := client.ReadVerifiedByProducer(ctx, receipt, cfg.Keys)
 		if err != nil {
-			return out, err
+			return err
 		}
 		if _, err = event.Intent.Restriction(event.SchemaVersion); err != nil {
-			return out, err
+			return err
 		}
-		priority := 3
+		priority := byte(3)
 		switch event.Intent.Action {
 		case "ACCOUNT_DELETE":
 			priority = 0
@@ -96,22 +91,25 @@ func Run(
 		case "MEDIA_PURGE":
 			priority = 2
 		}
-		receipts = append(receipts, orderedReceipt{Receipt: r, Priority: priority})
+		return manifest.SetPriority(receipt.ID, priority)
+	})
+	if err != nil {
+		return out, err
 	}
-	sort.SliceStable(receipts, func(i, j int) bool { return receipts[i].Priority < receipts[j].Priority })
 	stage = "receipt_coverage"
 	if err = recovery.StartReplay(ctx, conn, cfg.Target, manifest); err != nil {
 		return out, err
 	}
 	stage = "owner_replay"
-	for _, r := range receipts {
-		event, err := client.ReadVerifiedByProducer(ctx, r.Receipt, cfg.Keys)
+	err = manifest.Walk(ctx, true, func(receipt wire.Receipt) error {
+		event, err := client.ReadVerifiedByProducer(ctx, receipt, cfg.Keys)
 		if err != nil {
-			return out, err
+			return err
 		}
-		if err = recovery.ReplayEvent(ctx, conn, cfg.Target, event, effect); err != nil {
-			return out, err
-		}
+		return recovery.ReplayEvent(ctx, conn, cfg.Target, event, effect)
+	})
+	if err != nil {
+		return out, err
 	}
 	stage = "owner_finalization"
 	if finish != nil {
@@ -125,11 +123,11 @@ func Run(
 		}
 	}
 	stage = "journal_attestation"
-	current, err := client.Manifest(ctx)
+	current, err := client.WalkManifest(ctx, nil)
 	if err != nil {
 		return out, err
 	}
-	if current.Digest != manifest.Digest || current.Count != manifest.Count {
+	if current.Digest != summary.Digest || current.Count != summary.Count {
 		return out, errors.New("journal changed during replay; retry on the same closed target")
 	}
 	if err = recovery.FinishReplay(ctx, conn, cfg.Target, manifest); err != nil {
@@ -138,7 +136,7 @@ func Run(
 	return Result{
 		RestoreID:     cfg.Target.ID,
 		Owner:         owner,
-		JournalDigest: manifest.Digest,
-		JournalCount:  manifest.Count,
+		JournalDigest: summary.Digest,
+		JournalCount:  summary.Count,
 	}, nil
 }

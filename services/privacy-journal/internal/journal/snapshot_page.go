@@ -82,7 +82,7 @@ func (s *Store) ManifestPage(ctx context.Context, cursor string, limit int) (wir
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.index == nil || s.lock == nil {
+	if s.closing || s.index == nil || s.lock == nil {
 		return page, errors.New("journal closed")
 	}
 	var storeID string

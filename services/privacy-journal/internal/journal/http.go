@@ -1,9 +1,12 @@
 package journal
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	wire "memoryplanet/contracts/privacy"
 	"memoryplanet/platform/identitytls"
@@ -33,37 +36,68 @@ func handler(logger *slog.Logger, backend Backend, replica bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	if replica {
-		mux.Handle("GET "+prefix+"/ready", identitytls.Permit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.Handle("GET "+prefix+"/ready", journalPermit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if backend.Ready(r.Context()) != nil {
-				http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+				journalProblem(w, r, http.StatusServiceUnavailable)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 		}), operators...))
 	}
-	mux.Handle("GET "+prefix+"/manifest", identitytls.Permit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		manifest, err := backend.Manifest(r.Context())
+	mux.Handle("GET "+prefix+"/manifest", journalPermit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		limit := 256
 		if err != nil {
+			journalProblem(w, r, http.StatusBadRequest)
+			return
+		}
+		for name, values := range query {
+			if (name != "cursor" && name != "limit") || len(values) != 1 {
+				journalProblem(w, r, http.StatusBadRequest)
+				return
+			}
+		}
+		if value, ok := query["limit"]; ok {
+			limit, err = strconv.Atoi(value[0])
+			if err != nil {
+				journalProblem(w, r, http.StatusBadRequest)
+				return
+			}
+		}
+		cursor := query.Get("cursor")
+		if limit < 1 || limit > wire.MaxManifestPage || len(cursor) > 1024 {
+			journalProblem(w, r, http.StatusBadRequest)
+			return
+		}
+		manifest, err := backend.Page(r.Context(), cursor, limit)
+		if err != nil {
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, ErrCursor) {
+				status = http.StatusBadRequest
+			}
+			if errors.Is(err, ErrSnapshotStale) || errors.Is(err, ErrSnapshotBusy) || errors.Is(err, context.DeadlineExceeded) {
+				w.Header().Set("Retry-After", "1")
+			}
 			logger.Error("journal manifest unavailable", "failure_class", "integrity_or_storage")
-			http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+			journalProblem(w, r, status)
 			return
 		}
 		_ = servicehttp.JSON(w, http.StatusOK, manifest)
 	}), operators...))
-	mux.Handle("PUT "+prefix+"/events/{id}", identitytls.Permit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("PUT "+prefix+"/events/{id}", journalPermit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var event wire.Envelope
 		peer, err := identitytls.Identity(r.TLS)
 		if err != nil {
-			http.Error(w, "unauthorized", http.StatusForbidden)
+			journalProblem(w, r, http.StatusForbidden)
 			return
 		}
 		if servicehttp.Decode(w, r, 2<<20, &event) != nil || event.Validate() != nil ||
 			event.SchemaVersion != 2 || event.ID != r.PathValue("id") {
-			http.Error(w, "invalid encrypted envelope", http.StatusBadRequest)
+			journalProblem(w, r, http.StatusBadRequest)
 			return
 		}
 		if !replica && event.Producer != peer {
-			http.Error(w, "producer mismatch", http.StatusForbidden)
+			journalProblem(w, r, http.StatusForbidden)
 			return
 		}
 		receipt, err := backend.Append(r.Context(), event)
@@ -73,7 +107,7 @@ func handler(logger *slog.Logger, backend Backend, replica bool) http.Handler {
 			if errors.Is(err, ErrConflict) {
 				status = http.StatusConflict
 			}
-			http.Error(w, "journal unavailable", status)
+			journalProblem(w, r, status)
 			return
 		}
 		// digest covers the exact encrypted envelope; reference remains stable
@@ -83,24 +117,24 @@ func handler(logger *slog.Logger, backend Backend, replica bool) http.Handler {
 			Digest string `json:"digest"`
 		}{receipt, receipt.Reference})
 	}), writers...))
-	mux.Handle("GET "+prefix+"/events/{id}", identitytls.Permit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET "+prefix+"/events/{id}", journalPermit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := identitytls.Identity(r.TLS)
 		if err != nil {
-			http.Error(w, "unauthorized", http.StatusForbidden)
+			journalProblem(w, r, http.StatusForbidden)
 			return
 		}
 		data, event, err := backend.Read(r.Context(), r.PathValue("id"))
 		if errors.Is(err, ErrNotFound) {
-			http.NotFound(w, r)
+			journalProblem(w, r, http.StatusNotFound)
 			return
 		}
 		if err != nil {
 			logger.Error("journal read unavailable", "failure_class", "integrity_or_storage")
-			http.Error(w, "journal unavailable", http.StatusServiceUnavailable)
+			journalProblem(w, r, http.StatusServiceUnavailable)
 			return
 		}
 		if !replica && peer != "operator" && (event.SchemaVersion != 2 || event.Producer != peer) {
-			http.NotFound(w, r)
+			journalProblem(w, r, http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
