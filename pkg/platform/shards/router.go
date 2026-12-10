@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"memoryplanet/platform/correlation"
 )
 
 var ErrBusy = errors.New("database shard admission is full")
@@ -89,7 +88,7 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		if err != nil {
 			return nil, err
 		}
-		configuration, err := connectionConfiguration(dsn, catalog.service, "runtime")
+		configuration, err := runtimeConnectionConfiguration(dsn, catalog.service, endpoint.ConnectionMode)
 		if err != nil {
 			return nil, err
 		}
@@ -97,8 +96,10 @@ func Open(ctx context.Context, catalog *Catalog, directory string, options Optio
 		connection.ConnectTimeout = options.ConnectTimeout
 		connection.RuntimeParams["application_name"] = "memoryplanet/" + catalog.service + "/" + endpoint.ID
 		connection.RuntimeParams["timezone"] = "UTC"
-		connection.RuntimeParams["statement_timeout"] = "5000"
-		connection.RuntimeParams["idle_in_transaction_session_timeout"] = "10000"
+		if endpoint.ConnectionMode != TransactionPool {
+			connection.RuntimeParams["statement_timeout"] = "5000"
+			connection.RuntimeParams["idle_in_transaction_session_timeout"] = "10000"
+		}
 		configuration.MaxConns = options.MaxConnsPerShard
 		configuration.MinConns = 0
 		configuration.MaxConnLifetime = 30 * time.Minute
@@ -303,7 +304,7 @@ func (r *Router) withRoute(ctx context.Context, route Route, fn func(context.Con
 		defer cancel()
 		_ = tx.Rollback(cleanup)
 	}()
-	if _, err = tx.Exec(ctx, `SELECT set_config('app.recovery_epoch',$1,true),set_config('app.correlation_id',$2,true)`, r.catalog.epoch, correlation.From(ctx)); err != nil {
+	if err = r.configureTransaction(ctx, tx); err != nil {
 		return err
 	}
 	if route.Bucket < 0 {

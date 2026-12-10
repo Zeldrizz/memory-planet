@@ -159,3 +159,32 @@ func TestShardBulkheadCannotConsumeOtherShardsAndCancellationReleasesSlots(t *te
 		t.Fatal("admission leaked capacity")
 	}
 }
+
+func TestCatalogueRequiresAnExplicitSupportedConnectionMode(t *testing.T) {
+	raw, err := json.Marshal(testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := Parse(strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"direct", "transaction_pool"} {
+		t.Run(mode, func(t *testing.T) {
+			input := strings.Replace(string(raw), `"dsn_file":"00.dsn"`, `"dsn_file":"00.dsn","connection_mode":"`+mode+`"`, 1)
+			catalog, err := Parse(strings.NewReader(input))
+			if err != nil {
+				t.Fatal("explicit connection mode rejected", err)
+			}
+			if catalog.ControlCommitment() != baseline.ControlCommitment() {
+				t.Fatal("connection transport changed data authority")
+			}
+		})
+	}
+	for _, mode := range []string{"transaction", "prefer", "plain", "TRANSACTION_POOL"} {
+		input := strings.Replace(string(raw), `"dsn_file":"00.dsn"`, `"dsn_file":"00.dsn","connection_mode":"`+mode+`"`, 1)
+		if _, err := Parse(strings.NewReader(input)); err == nil {
+			t.Fatal("unsupported connection mode accepted", mode)
+		}
+	}
+}

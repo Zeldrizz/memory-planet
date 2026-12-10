@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"memoryplanet/platform/correlation"
 )
 
 func (r *Router) insertGate(ctx context.Context, conn *pgx.Conn, p Participant, state string) error {
@@ -113,7 +112,7 @@ func (r *Router) openGate(ctx context.Context, conn *pgx.Conn, p Participant) er
 }
 
 func (r *Router) guardParticipant(ctx context.Context, tx pgx.Tx, p Participant) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.recovery_epoch',$1,true),set_config('app.correlation_id',$2,true)`, r.catalog.epoch, correlation.From(ctx)); err != nil {
+	if err := r.configureTransaction(ctx, tx); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `SELECT runtime.require_buckets($1,$2,$3,$4,$5)`, p.buckets, r.catalog.service, p.shard, p.generation, r.catalog.epoch)
