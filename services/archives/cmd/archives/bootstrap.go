@@ -6,11 +6,24 @@ import (
 	"os"
 	"time"
 
+	"memoryplanet/archives/migrations"
 	"memoryplanet/platform/shards"
 )
 
 func initializeShard(ctx context.Context, args []string) (bool, error) {
-	if len(args) == 0 || args[0] != "initialize-shard" {
+	if len(args) == 0 {
+		return false, nil
+	}
+	if args[0] == "initialize-shards" || args[0] == "migrate-shards" {
+		if len(args) != 1 {
+			return true, errors.New("shard preparation takes no arguments")
+		}
+		return true, shards.Prepare(ctx, shards.Preparation{
+			Service: "archives", CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
+			Epoch: os.Getenv("MP_RECOVERY_EPOCH"), InitializePlacement: args[0] == "initialize-shards",
+		}, migrations.Apply)
+	}
+	if args[0] != "initialize-shard" {
 		return false, nil
 	}
 	if len(args) != 2 {

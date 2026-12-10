@@ -530,7 +530,6 @@ def initialize_database(
     name: str,
     binary: Path,
     environment: dict,
-    nodes: list[dict],
     epoch: str,
 ) -> Path:
     runtime = catalogue(state, name, epoch)
@@ -548,19 +547,7 @@ def initialize_database(
             timeout=90,
         )
     else:
-        for i, node in enumerate(nodes):
-            prefix_dsn = f"node-{i}." + ("" if name == "discovery" else name + ".")
-            one = migrate_env | {
-                "MP_DATABASE_URL": (state / f"{prefix_dsn}migration.dsn").read_text()
-            }
-            application_cli(binary, "migrate", env=one, timeout=70)
-            application_cli(
-                binary,
-                "initialize-shard",
-                node["id"],
-                env=one,
-                timeout=70,
-            )
+        application_cli(binary, "initialize-shards", env=migrate_env, timeout=180)
         if name == "media":
             for command in (
                 ("initialize-archive-capacity", str(2 << 30)),
@@ -581,7 +568,7 @@ def application_configs(
     listeners: Listeners,
 ) -> dict:
     binaries, parser, web = artifacts.binaries, artifacts.parser, artifacts.web
-    epoch, nodes, nats = dependencies.epoch, dependencies.nodes, dependencies.nats
+    epoch, nats = dependencies.epoch, dependencies.nats
     objects, smtp = dependencies.objects, dependencies.smtp
     origin = "http://" + addresses["web-bff"]
     endpoints = {
@@ -611,7 +598,7 @@ def application_configs(
             )
             emit("initialize_service", service=name)
             runtime = initialize_database(
-                state, name, binaries[name], environment, nodes, epoch
+                state, name, binaries[name], environment, epoch
             )
             configs[name]["MP_SHARD_CATALOG_FILE"] = str(runtime)
         if name in ("identity", "memories", "media"):
@@ -1239,8 +1226,30 @@ def run(
                 from system_browser import exercise as observe_browser
 
                 observer = observe_browser
-            exercise_shared(
+            verify_preserved = exercise_shared(
                 origin, dependencies.smtp, processes.check, observe=observer
+            )
+            for owner in sorted(SQL_SERVICES):
+                application_cli(
+                    artifacts.binaries[owner],
+                    "migrate-shards",
+                    env=configs[owner]
+                    | {
+                        "MP_MIGRATION_SHARD_CATALOG_FILE": str(
+                            state / "catalogues" / owner / "migration.json"
+                        )
+                    },
+                    timeout=180,
+                )
+            verify_preserved()
+            emit(
+                "actual_repeated_schema_preparation",
+                services=5,
+                physical_databases=10,
+                saved_memory=True,
+                owner_quota=True,
+                private_files=True,
+                revoked_access=True,
             )
             processes.check()
             raw, receipts = verify_journal_copies(state, dependencies)
