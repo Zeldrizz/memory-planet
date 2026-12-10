@@ -48,6 +48,13 @@ func (p ActivationPlan) Digest() (string, error) {
 		p.Broker.ConsumerCreatedAt.IsZero() {
 		return "", errors.New("incomplete restore activation plan")
 	}
+	// Historical single-consumer receipts retain their original digest. A
+	// partially populated extension is never a valid current or legacy plan.
+	if !p.Broker.Consumers.IsZero() {
+		if err := p.Broker.ValidateCurrent(); err != nil {
+			return "", err
+		}
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return "", err

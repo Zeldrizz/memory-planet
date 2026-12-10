@@ -51,10 +51,12 @@ def published_port(container: str, port: int) -> str:
 
 
 def start_container(stack: ExitStack, name: str, *args: str) -> None:
-    command("docker", "run", "--rm", "-d", "--name", name, *args, capture_output=True)
+    # Register first: Docker may create/start a container before the client
+    # reports an error. A failed launch must still release fixture resources.
     stack.callback(
         subprocess.run, ["docker", "stop", "--timeout", "10", name], capture_output=True
     )
+    command("docker", "run", "--rm", "-d", "--name", name, *args, capture_output=True)
 
 
 def configure_database_tls(container: str, state: Path) -> None:
@@ -315,7 +317,7 @@ def bootstrap_database(container: str, manifest: dict) -> None:
         raise RuntimeError("failed to prepare isolated database roles and schemas")
 
 
-def broker_configuration(manifest: dict) -> dict:
+def broker_configuration(manifest: dict, *, max_file_bytes: int = 512 << 20) -> dict:
     epoch = manifest["recovery_epoch"]
     stream = "MP_DOMAIN_" + epoch.replace("-", "_")
     users = []
@@ -350,7 +352,7 @@ def broker_configuration(manifest: dict) -> dict:
         "jetstream": {
             "store_dir": "/data",
             "max_memory_store": 32 << 20,
-            "max_file_store": 512 << 20,
+            "max_file_store": max_file_bytes,
         },
         "tls": {
             "cert_file": "/run/workload/cert.pem",
@@ -519,7 +521,12 @@ def run(
                 )
             ),
         )
-        private_write(state / "nats.conf", json.dumps(broker_configuration(manifest)))
+        # Keep the normal 512 MiB stream and reserve room for isolated restore
+        # epochs. This changes only the disposable fixture, not stream policy.
+        private_write(
+            state / "nats.conf",
+            json.dumps(broker_configuration(manifest, max_file_bytes=640 << 20)),
+        )
         start_container(
             stack,
             broker,

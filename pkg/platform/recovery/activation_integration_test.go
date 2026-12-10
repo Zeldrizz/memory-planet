@@ -5,12 +5,14 @@ package recovery_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	event "memoryplanet/contracts/events"
 	wire "memoryplanet/contracts/recovery"
 	"memoryplanet/platform/migrations"
 	"memoryplanet/platform/recovery"
@@ -83,6 +85,15 @@ func TestActivationRequiresAllOwnersAndKeepsPartialReleaseDisconnected(t *testin
 		return recovery.ActivateRestore(ctx, conn, target, q, verify)
 	}
 	prepare := wire.ActivationCommand{Action: "prepare", Plan: p}
+	legacy := prepare
+	legacy.Plan.Broker.Consumers = wire.BrokerConsumerSet{}
+	if _, err := call(legacy); err == nil || checks != 0 {
+		t.Fatal("legacy broker proof reached activation verifier", err, checks)
+	}
+	if runtime, err := pgx.Connect(ctx, db.RuntimeDSN); err == nil {
+		runtime.Close(ctx)
+		t.Fatal("incomplete topology admitted runtime")
+	}
 	first, err := call(prepare)
 	if err != nil {
 		t.Fatal("prepare", err)
@@ -163,6 +174,37 @@ func TestActivationRequiresAllOwnersAndKeepsPartialReleaseDisconnected(t *testin
 	if _, err = call(changed); err == nil {
 		t.Fatal("changed enabled plan accepted")
 	}
+	// Reproduce a previously ENABLED database with a historical, single-
+	// consumer plan. Retrying it reads its retained receipt; it cannot start
+	// a new activation or rerun mutable domain verification.
+	legacyEnabled := enable
+	legacyEnabled.Plan.Broker.Consumers = wire.BrokerConsumerSet{}
+	legacyDigest, err := legacyEnabled.Plan.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyEnabled.Receipts = map[string]wire.ActivationReceipt{}
+	for owner, r := range enable.Receipts {
+		r.PlanSHA256 = legacyDigest
+		legacyEnabled.Receipts[owner] = r
+	}
+	legacyPrepared := first
+	legacyPrepared.PlanSHA256 = legacyDigest
+	if _, err := conn.Exec(ctx, `UPDATE runtime.restore_activation SET plan_sha256=$2,prepared=$3,enable_receipts=$4 WHERE restore_id=$1`, target.ID, legacyDigest, legacyPrepared, legacyEnabled.Receipts); err != nil {
+		t.Fatal(err)
+	}
+	beforeLegacy := checks
+	retained, err := call(legacyEnabled)
+	if err != nil || retained.Stage != "ENABLED" || retained.PlanSHA256 != legacyDigest || checks != beforeLegacy {
+		t.Fatal("finished historical activation was not idempotent", retained, err)
+	}
+	currentDigest, err := enable.Plan.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE runtime.restore_activation SET plan_sha256=$2,prepared=$3,enable_receipts=$4 WHERE restore_id=$1`, target.ID, currentDigest, first, enable.Receipts); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = conn.Exec(ctx, `UPDATE runtime.recovery_barrier SET phase='FROZEN'`); err != nil {
 		t.Fatal(err)
 	}
@@ -205,10 +247,21 @@ func activationPlan(t *testing.T, stamp wire.Stamp) wire.ActivationPlan {
 	out.Broker = wire.BrokerReceipt{
 		Stamp:             stamp,
 		CheckpointsSHA256: digest,
-		Stream:            "test",
-		Consumer:          "test",
+		Stream:            "MP_DOMAIN_" + strings.ReplaceAll(stamp.Epoch, "-", "_"),
+		Consumer:          event.DiscoveryConsumerName,
 		StreamCreatedAt:   time.Now().UTC(),
 		ConsumerCreatedAt: time.Now().UTC(),
+	}
+	for _, subscription := range event.ApplicationSubscriptions() {
+		c := wire.BrokerConsumer{Name: subscription.Name, Subject: subscription.Subject(stamp.Epoch), CreatedAt: out.Broker.ConsumerCreatedAt}
+		switch subscription.Owner {
+		case "discovery":
+			out.Broker.Consumers.Discovery = c
+		case "memories":
+			out.Broker.Consumers.Memories = c
+		case "media":
+			out.Broker.Consumers.Media = c
+		}
 	}
 	return out
 }

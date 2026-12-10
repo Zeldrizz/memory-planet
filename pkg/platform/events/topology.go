@@ -175,8 +175,8 @@ func compatibleConsumerPolicy(actual, expected jetstream.ConsumerConfig) bool {
 		actual.PriorityPolicy == jetstream.PriorityPolicyNone && actual.PinnedTTL == 0 && len(actual.PriorityGroups) == 0
 }
 
-const MemoriesMediaConsumerName = "memories-media-events-v1"
-const MediaLifecycleConsumerName = "media-lifecycle-v1"
+const MemoriesMediaConsumerName = wire.MemoriesMediaConsumerName
+const MediaLifecycleConsumerName = wire.MediaLifecycleConsumerName
 
 // ConfigureApplication prepares every deployed subscription with an operator
 // identity. It preserves existing events and delivery positions on every retry.
@@ -184,12 +184,8 @@ func ConfigureApplication(ctx context.Context, js jetstream.JetStream, epoch str
 	if _, err := ConfigureStream(ctx, js, epoch, policy); err != nil {
 		return err
 	}
-	for _, consumer := range []struct{ name, event string }{
-		{DiscoveryConsumerName, "memories.owner.changed.v1"},
-		{MemoriesMediaConsumerName, "media.asset.ready.v1"},
-		{MediaLifecycleConsumerName, "memories.attachment.bound.v1"},
-	} {
-		if _, err := ConfigureConsumer(ctx, js, epoch, consumer.name, []string{"mp." + epoch + "." + consumer.event}); err != nil {
+	for _, consumer := range wire.ApplicationSubscriptions() {
+		if _, err := ConfigureConsumer(ctx, js, epoch, consumer.Name, []string{consumer.Subject(epoch)}); err != nil {
 			return err
 		}
 	}
