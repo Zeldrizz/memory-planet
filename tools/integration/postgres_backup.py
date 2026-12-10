@@ -47,12 +47,16 @@ def run(directory: Path, image: str) -> dict:
     if platform.system() != "Linux":
         raise RuntimeError("this isolated loopback backup check requires Linux")
     local_docker_only()
-    subprocess.run(
-        ["docker", "image", "inspect", image],
+    inspected = subprocess.run(
+        ["docker", "image", "inspect", image, "--format", "{{.Id}}"],
         check=True,
         capture_output=True,
+        text=True,
         timeout=15,
     )
+    image_id = inspected.stdout.strip()
+    if not image_id.startswith("sha256:") or len(image_id) != 71:
+        raise RuntimeError("could not resolve the local PostgreSQL image")
     with ExitStack() as stack:
         manifest = start_witness_store(stack, directory / "s3", tls=True)
         credentials = json.loads(manifest.read_text())
@@ -68,6 +72,7 @@ def run(directory: Path, image: str) -> dict:
                     "docker",
                     "run",
                     "--rm",
+                    "--pull=never",
                     "-i",
                     "--name",
                     name,
@@ -88,7 +93,7 @@ def run(directory: Path, image: str) -> dict:
                     "--mount",
                     f"type=bind,src={ROOT / 'tools/integration/postgres_backup_case.py'},dst=/case.py,readonly",
                     "--entrypoint=python3",
-                    image,
+                    image_id,
                     "/case.py",
                 ],
                 input=json.dumps(credentials),
@@ -110,6 +115,7 @@ def run(directory: Path, image: str) -> dict:
         result = json.loads(completed.stdout)
         if result.get("result") != "pass":
             raise RuntimeError("backup check did not produce affirmative evidence")
+        result["image"] = {"reference": image, "id": image_id}
         private_write(directory / "result.json", json.dumps(result, indent=2) + "\n")
         return result
 
