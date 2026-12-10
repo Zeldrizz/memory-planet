@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"memoryplanet/discovery/internal/cacheadmin"
+	"memoryplanet/discovery/internal/catalogadmin"
 	"memoryplanet/discovery/internal/config"
+	"memoryplanet/discovery/internal/geodata"
 	"memoryplanet/discovery/internal/postgres"
 	"memoryplanet/discovery/internal/worker"
 	"memoryplanet/discovery/migrations"
@@ -64,25 +64,33 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 		return shards.Initialize(deadline, os.Getenv("MP_DATABASE_URL"), catalog, os.Args[2])
 	}
+	if len(os.Args) == 5 && os.Args[1] == "fetch-catalog" {
+		return geodata.Fetch(ctx, os.Args[2], os.Args[3], os.Args[4])
+	}
+	if len(os.Args) == 4 && os.Args[1] == "import-catalog-shards" {
+		result, err := catalogadmin.ImportShards(ctx, catalogadmin.Import{
+			CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
+			Epoch:         os.Getenv("MP_RECOVERY_EPOCH"), Archive: os.Args[2], SHA256: os.Args[3],
+		})
+		if err == nil {
+			logger.Info("city catalogue prepared", "primaries", result.Primaries, "cities", result.Cities)
+		}
+		return err
+	}
 	if len(os.Args) == 4 && os.Args[1] == "import-catalog" {
+		if err := geodata.VerifyArchive(ctx, os.Args[2], os.Args[3]); err != nil {
+			return err
+		}
 		deadline, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		conn, err := pgx.Connect(deadline, os.Getenv("MP_DATABASE_URL"))
-		if err != nil {
-			return errors.New("catalog operator connection failed")
-		}
-		defer conn.Close(context.Background())
-		if _, err := conn.Exec(deadline, "SET ROLE mp_discovery_owner"); err != nil {
-			return errors.New("catalog import requires Discovery migration credentials")
-		}
-		store := postgres.Store{Pool: conn, Epoch: os.Getenv("MP_RECOVERY_EPOCH")}
-		count, err := store.ImportCities(deadline, os.Args[2], os.Args[3], 100000)
+		count, err := catalogadmin.ImportPrimary(deadline, os.Getenv("MP_DATABASE_URL"), os.Getenv("MP_RECOVERY_EPOCH"), os.Args[2], os.Args[3])
 		if err != nil {
 			return errors.New("catalog import rejected; previous complete catalog retained")
 		}
 		logger.Info("city catalog imported", "cities", count)
 		return nil
 	}
+
 	c, err := config.Load()
 	if err != nil {
 		return err

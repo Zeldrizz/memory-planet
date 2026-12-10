@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -56,6 +57,19 @@ func TestCityCatalogMultilingualLookupAndFailedImportRollback(t *testing.T) {
 	count, err := s.ImportCities(ctx, path, hash, 1)
 	if err != nil || count != 1 {
 		t.Fatal(count, err)
+	}
+	var before, after time.Time
+	if err := s.Pool.QueryRow(ctx, "SELECT imported_at FROM geodata.catalog_version WHERE singleton").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ImportCities(ctx, path, hash, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT imported_at FROM geodata.catalog_version WHERE singleton").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if !before.Equal(after) {
+		t.Fatal("same catalogue was rewritten", before, after)
 	}
 	for _, q := range []string{"сеул", "СЕУЛ", "서울", "Seoul", "ＳＥＯＵＬ"} {
 		places, err := runtime.SearchCities(ctx, q)
