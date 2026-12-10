@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+"""Run the actual BFF and all owners against disposable local dependencies.
+
+This checks application contracts and physical object transfers on Linux. It is
+not a cloud failover, regional durability, browser-rendering or load-test proof.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import secrets
+import selectors
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path
+
+import shards
+from check import (
+    NATS_IMAGE,
+    broker_configuration,
+    free_port,
+    published_port,
+    start_redis,
+)
+from media_codec import copy_tools, native_launcher, stop_owned_group
+from object_store import start_object_store
+from pki import certificates, private_write
+from system_http import SMTPInbox
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVICES = (
+    "identity",
+    "memories",
+    "media",
+    "archives",
+    "discovery",
+    "web-bff",
+    "privacy-journal",
+)
+
+
+def emit(stage: str, **fields):
+    print(json.dumps({"stage": stage, **fields}), flush=True)
+
+
+def application_cli(binary: Path, *args, env: dict, timeout: int):
+    result = subprocess.run(
+        [str(binary), *map(str, args)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if result.returncode:
+        for line in (result.stdout + result.stderr).splitlines()[-6:]:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            cause = record.get("cause", {})
+            emit(
+                "command_diagnostic",
+                service=binary.name,
+                operation=args[0],
+                message=record.get("message"),
+                kind=cause.get("kind"),
+                type=cause.get("type"),
+                code=cause.get("code"),
+            )
+        raise RuntimeError(f"actual {binary.name} command failed: {args[0]}")
+    return result.stdout.strip()
+
+
+class Processes:
+    def __init__(self, state: Path):
+        self.state = state
+        self.children = []
+        self.closed = False
+
+    def start(
+        self, binary: Path, environment: dict, role: str | None = None, *, prefix=None
+    ):
+        args = [str(binary), *([role] if role else [])]
+        reader = writer = None
+        if prefix:
+            reader, writer = os.pipe()
+            args = [*prefix, "--info-fd", str(writer), "--", *args]
+        log = (self.state / f"{binary.name}-{role or 'api'}.log").open("wb")
+        try:
+            process = subprocess.Popen(
+                args,
+                cwd=ROOT,
+                env=environment,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                pass_fds=() if writer is None else (writer,),
+            )
+        except BaseException:
+            if reader is not None:
+                os.close(reader)
+            raise
+        finally:
+            log.close()
+            if writer is not None:
+                os.close(writer)
+        entry = {
+            "process": process,
+            "signal_pid": process.pid,
+            "name": binary.name + ":" + (role or "api"),
+            "log": self.state / f"{binary.name}-{role or 'api'}.log",
+        }
+        self.children.append(entry)
+        if reader is not None:
+            try:
+                data = b""
+                deadline = time.monotonic() + 5
+                with selectors.DefaultSelector() as selector:
+                    selector.register(reader, selectors.EVENT_READ)
+                    while True:
+                        if not selector.select(
+                            timeout=max(0, deadline - time.monotonic())
+                        ):
+                            raise RuntimeError(
+                                "codec supervisor did not report its worker"
+                            )
+                        chunk = os.read(reader, 4096 - len(data))
+                        if not chunk:
+                            raise RuntimeError(
+                                "codec supervisor closed its identity pipe"
+                            )
+                        data += chunk
+                        try:
+                            identity = json.loads(data)
+                            break
+                        except ValueError:
+                            if len(data) >= 4096:
+                                raise RuntimeError(
+                                    "codec supervisor identity exceeded its byte budget"
+                                ) from None
+                child = identity.get("child-pid", 0)
+                if not isinstance(child, int) or child <= 1 or child == process.pid:
+                    raise RuntimeError("invalid codec supervisor worker identity")
+                entry["signal_pid"] = child
+                entry["pidfd"] = os.pidfd_open(child)
+            except BaseException:
+                stop_owned_group(process)
+                raise
+            finally:
+                os.close(reader)
+        return process
+
+    def check(self):
+        for entry in self.children:
+            if entry["process"].poll() is not None:
+                for line in entry["log"].read_text(errors="replace").splitlines()[-6:]:
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if record.get("level") in ("ERROR", "WARN"):
+                        emit(
+                            "process_diagnostic",
+                            process=entry["name"],
+                            message=record.get("message"),
+                            cause=record.get("cause"),
+                        )
+                raise RuntimeError(f"actual process exited: {entry['name']}")
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        failures = []
+        for entry in reversed(self.children):
+            if entry["process"].poll() is None:
+                try:
+                    if "pidfd" in entry:
+                        signal.pidfd_send_signal(entry["pidfd"], signal.SIGTERM)
+                    else:
+                        os.kill(entry["signal_pid"], signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        deadline = time.monotonic() + 12
+        for entry in reversed(self.children):
+            process = entry["process"]
+            try:
+                process.wait(timeout=max(0.1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                stop_owned_group(process)
+                failures.append(entry["name"] + ":deadline")
+            finally:
+                if "pidfd" in entry:
+                    os.close(entry.pop("pidfd"))
+            if process.returncode not in (0, -signal.SIGTERM):
+                failures.append(entry["name"] + ":exit-" + str(process.returncode))
+        if failures:
+            raise RuntimeError("actual process shutdown failed: " + ", ".join(failures))
+
+
+def clean_environment() -> dict:
+    return {
+        key: value for key, value in os.environ.items() if not key.startswith("MP_")
+    } | {"GOMAXPROCS": "2"}
+
+
+def tls(state: Path, service: str) -> dict:
+    root = state / "pki" / service
+    return {
+        "MP_TLS_CERT_FILE": str(root / "cert.pem"),
+        "MP_TLS_KEY_FILE": str(root / "key.pem"),
+        "MP_TLS_CA_FILE": str(root / "ca.pem"),
+    }
+
+
+def keyring() -> dict:
+    return {
+        "current": "fixture",
+        "keys": {"fixture": base64.b64encode(secrets.token_bytes(32)).decode()},
+    }
+
+
+def catalogue(state: Path, service: str, epoch: str, *, migration=False) -> Path:
+    directory = state / "catalogues" / service
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    role = "migration" if migration else "runtime"
+    endpoints = []
+    for i, shard in enumerate(("shard-a", "shard-b")):
+        prefix = f"node-{i}." + ("" if service == "discovery" else service + ".")
+        name = f"{shard}-{role}.dsn"
+        private_write(directory / name, (state / f"{prefix}{role}.dsn").read_text())
+        endpoints.append({"id": shard, "dsn_file": name})
+    spec = {
+        "format": 1,
+        "map_version": 1,
+        "service": service,
+        "recovery_epoch": epoch,
+        "shards": endpoints,
+        "placements": [
+            {"first": 0, "last": 2047, "shard_id": "shard-a", "generation": 1},
+            {"first": 2048, "last": 4095, "shard_id": "shard-b", "generation": 1},
+        ],
+    }
+    if service == "media":
+        spec["control_shard"] = "shard-a"
+    path = directory / (role + ".json")
+    private_write(path, json.dumps(spec))
+    return path
+
+
+@dataclass(frozen=True)
+class Artifacts:
+    binaries: dict[str, Path]
+    parser: Path
+    codec_prefix: list[str]
+    web: Path
+
+
+@dataclass(frozen=True)
+class Dependencies:
+    token: str
+    epoch: str
+    nodes: list[dict]
+    nats: str
+    redis: dict
+    objects: dict
+    smtp: SMTPInbox
+
+
+class Listeners:
+    def __init__(self):
+        self.ports: set[int] = set()
+
+    def address(self) -> str:
+        for _ in range(100):
+            port = free_port()
+            if port not in self.ports:
+                self.ports.add(port)
+                return f"127.0.0.1:{port}"
+        raise RuntimeError("could not allocate distinct fixture listeners")
+
+
+def build_artifacts(
+    state: Path, stack: ExitStack, environment: dict, codec_image: str
+) -> Artifacts:
+    binaries = {}
+    for service in SERVICES:
+        binary = state / service
+        shards.command(
+            "go",
+            "build",
+            "-race",
+            "-o",
+            str(binary),
+            f"./services/{service}/cmd/{service}",
+            env=environment,
+            timeout=180,
+        )
+        binaries[service] = binary
+    parser = state / "archive-inspect"
+    shards.command(
+        "go",
+        "build",
+        "-o",
+        str(parser),
+        "./services/archives/cmd/archive-inspect",
+        env=environment | {"CGO_ENABLED": "0"},
+        timeout=180,
+    )
+    probe = state / "sandbox-check"
+    shards.command(
+        "go",
+        "build",
+        "-o",
+        str(probe),
+        "./pkg/platform/cmd/sandbox-check",
+        env=environment | {"CGO_ENABLED": "0"},
+        timeout=180,
+    )
+    tools = copy_tools(stack, state, codec_image)
+    _, prefix = native_launcher(state, tools)
+    shards.command(*prefix, "--", str(probe), env=environment, timeout=40)
+    web = state / "web"
+    shards.command(
+        "npm",
+        "--prefix",
+        "web",
+        "run",
+        "build",
+        "--",
+        "--outDir",
+        str(web),
+        env=environment,
+        timeout=180,
+    )
+    return Artifacts(binaries, parser, prefix, web)
+
+
+def start_broker(
+    state: Path,
+    stack: ExitStack,
+    environment: dict,
+    binaries: dict,
+    token: str,
+    epoch: str,
+) -> str:
+    broker = f"mp-sql-shards-{token}-nats"
+    private_write(
+        state / "nats.conf",
+        json.dumps(broker_configuration({"recovery_epoch": epoch})),
+    )
+    shards.command(
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        broker,
+        "--label",
+        f"{shards.LABEL}={token}",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--memory=128m",
+        "--cpus=1",
+        "--tmpfs",
+        "/data:rw,mode=1777,size=256m",
+        "-p",
+        "127.0.0.1::4222",
+        "-v",
+        f"{state}/nats.conf:/etc/nats/nats.conf:ro",
+        "-v",
+        f"{state}/pki/nats:/run/workload:ro",
+        NATS_IMAGE,
+        "-c",
+        "/etc/nats/nats.conf",
+    )
+    stack.callback(shards.cleanup, broker, token)
+    broker_port = int(published_port(broker, 4222))
+    deadline = time.monotonic() + 15
+    while True:
+        status = shards.owned(broker, token)
+        if not status["State"]["Running"]:
+            raise RuntimeError("isolated broker exited before readiness")
+        try:
+            with socket.create_connection(("127.0.0.1", broker_port), timeout=1):
+                break
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "isolated broker listener did not become ready"
+                ) from None
+            time.sleep(0.1)
+    nats = f"tls://127.0.0.1:{broker_port}"
+    operator = (
+        environment
+        | tls(state, "operator")
+        | {
+            "MP_RECOVERY_EPOCH": epoch,
+            "MP_NATS_URL": nats,
+            "MP_NATS_STREAM_REPLICAS": "1",
+            "MP_NATS_STREAM_MAX_BYTES": str(512 << 20),
+        }
+    )
+    application_cli(binaries["discovery"], "configure-broker", env=operator, timeout=30)
+    shards.command(
+        "go",
+        "run",
+        "./tools/integration/broker.go",
+        env=environment
+        | {
+            "MP_FIXTURE_DIR": str(state),
+            "MP_RECOVERY_EPOCH": epoch,
+            "MP_TEST_NATS_URL": nats,
+        },
+        timeout=60,
+    )
+    return nats
+
+
+def start_dependencies(
+    state: Path,
+    stack: ExitStack,
+    artifacts: Artifacts,
+    environment: dict,
+    postgres_image: str,
+) -> Dependencies:
+    certificates(state, key_algorithm="ec-p256")
+    token, epoch = secrets.token_hex(8), str(uuid.uuid4())
+    nodes = [
+        shards.start(stack, state, postgres_image, token, i, cohorts=False)
+        for i in range(2)
+    ]
+    nats = start_broker(state, stack, environment, artifacts.binaries, token, epoch)
+    redis = {}
+    start_redis(stack, state, redis, token)
+    objects = json.loads(start_object_store(stack, state / "objects").read_text())
+    smtp = SMTPInbox()
+    stack.callback(smtp.close)
+    return Dependencies(token, epoch, nodes, nats, redis, objects, smtp)
+
+
+def initialize_database(
+    state: Path,
+    name: str,
+    binary: Path,
+    environment: dict,
+    nodes: list[dict],
+    epoch: str,
+) -> Path:
+    runtime = catalogue(state, name, epoch)
+    migration = catalogue(state, name, epoch, migration=True)
+    migrate_env = environment | {
+        "MP_SHARD_CATALOG_FILE": str(runtime),
+        "MP_MIGRATION_SHARD_CATALOG_FILE": str(migration),
+        "MP_RECOVERY_EPOCH": epoch,
+    }
+    if name == "identity":
+        application_cli(
+            binary,
+            "bootstrap-genesis",
+            env=migrate_env | {"MP_SHARD_CATALOG_FILE": str(migration)},
+            timeout=90,
+        )
+    else:
+        for i, node in enumerate(nodes):
+            prefix_dsn = f"node-{i}." + ("" if name == "discovery" else name + ".")
+            one = migrate_env | {
+                "MP_DATABASE_URL": (state / f"{prefix_dsn}migration.dsn").read_text()
+            }
+            application_cli(binary, "migrate", env=one, timeout=70)
+            application_cli(
+                binary,
+                "initialize-shard",
+                node["id"],
+                env=one,
+                timeout=70,
+            )
+        if name == "media":
+            for command in (
+                ("initialize-archive-capacity", str(2 << 30)),
+                ("initialize-quota-policy",),
+                ("initialize-quota-coordinator",),
+                ("initialize-runtime",),
+            ):
+                application_cli(binary, *command, env=migrate_env, timeout=90)
+    return runtime
+
+
+def application_configs(
+    state: Path,
+    artifacts: Artifacts,
+    dependencies: Dependencies,
+    environment: dict,
+    addresses: dict,
+    listeners: Listeners,
+) -> dict:
+    binaries, parser, web = artifacts.binaries, artifacts.parser, artifacts.web
+    epoch, nodes, nats = dependencies.epoch, dependencies.nodes, dependencies.nats
+    objects, smtp = dependencies.objects, dependencies.smtp
+    origin = "http://" + addresses["web-bff"]
+    endpoints = {
+        "MP_" + name.upper().replace("-", "_") + "_URL": "https://" + address
+        for name, address in addresses.items()
+        if name not in ("web-bff", "privacy-journal")
+    }
+    endpoints["MP_JOURNAL_URL"] = "https://" + addresses["privacy-journal"]
+    journal_key = keyring()
+    configs = {}
+    for name in SERVICES:
+        configs[name] = (
+            environment
+            | tls(state, name)
+            | endpoints
+            | {
+                "MP_LISTEN": addresses[name],
+                "MP_DIAGNOSTICS_ADDR": listeners.address(),
+                "MP_RECOVERY_EPOCH": epoch,
+                "MP_PUBLIC_ORIGIN": origin,
+                "MP_NATS_URL": nats,
+                "MP_DATABASE_MAX_CONNS_PER_SHARD": "2",
+            }
+        )
+        if name in ("identity", "memories", "media", "archives", "discovery"):
+            emit("initialize_service", service=name)
+            runtime = initialize_database(
+                state, name, binaries[name], environment, nodes, epoch
+            )
+            configs[name]["MP_SHARD_CATALOG_FILE"] = str(runtime)
+        if name in ("identity", "memories", "media"):
+            keys = {"journal": journal_key}
+            if name in ("identity", "memories"):
+                keys["csrf" if name == "identity" else "cursor"] = keyring()
+            if name == "identity":
+                keys["mail"] = keyring()
+            file = state / (name + "-keys.json")
+            private_write(file, json.dumps(keys))
+            configs[name]["MP_KEYS_FILE"] = str(file)
+    signer = state / "identity-signer.pem"
+    shards.command("openssl", "genpkey", "-algorithm", "ED25519", "-out", str(signer))
+    configs["identity"] |= {
+        "MP_SIGNING_KEY_FILE": str(signer),
+        "MP_SIGNING_KEY_ID": "fixture",
+        "MP_SMTP_ADDR": smtp.address,
+        "MP_SMTP_ALLOW_PLAINTEXT": "true",
+        "MP_ENVIRONMENT": "development",
+        "MP_MAIL_FROM": "noreply@example.test",
+    }
+    configs["media"] |= {
+        "MP_S3_REGION": objects["region"],
+        "MP_S3_BUCKET": objects["bucket"],
+        "MP_S3_ENDPOINT": objects["endpoint"],
+        "MP_S3_PUBLIC_ENDPOINT": objects["endpoint"],
+        "MP_S3_ACCESS_KEY": objects["access_key"],
+        "MP_S3_SECRET_KEY": objects["secret_key"],
+    }
+    configs["archives"] |= {
+        "MP_ARCHIVE_INSPECTOR": str(parser),
+        "MP_SCRATCH_DIR": str(state / "archive-scratch"),
+    }
+    configs["privacy-journal"]["MP_JOURNAL_DIR"] = str(state / "journal")
+    redis_address = urllib.parse.urlsplit(
+        dependencies.redis["MP_TEST_REDIS_URL"]
+    ).netloc
+    configs["discovery"] |= {
+        "MP_REDIS_MODE": "single",
+        "MP_REDIS_ADDRESSES": redis_address,
+        "MP_REDIS_PASSWORD_FILE": dependencies.redis["MP_TEST_REDIS_PASSWORD_FILE"],
+        "MP_REDIS_CACHE_KEY_FILE": dependencies.redis["MP_TEST_REDIS_CACHE_KEY_FILE"],
+    }
+    cursor = state / "bff-cursor.json"
+    private_write(cursor, json.dumps(keyring()))
+    configs["web-bff"] |= {
+        "MP_WEB_DIR": str(web),
+        "MP_COOKIE_NAME": "mp_session",
+        "MP_CURSOR_KEYS_FILE": str(cursor),
+        "MP_SECURE_COOKIES": "false",
+    }
+    (state / "archive-scratch").mkdir(mode=0o700)
+    (state / "codec-scratch").mkdir(mode=0o700)
+    configs["media"]["MP_SCRATCH_DIR"] = str(state / "codec-scratch")
+    return configs
+
+
+def import_catalogue(
+    state: Path, binary: Path, environment: dict, epoch: str, cities: Path
+) -> str:
+    sha = hashlib.sha256(cities.read_bytes()).hexdigest()
+    for i in range(2):
+        application_cli(
+            binary,
+            "import-catalog",
+            str(cities),
+            sha,
+            env=environment
+            | {
+                "MP_DATABASE_URL": (state / f"node-{i}.migration.dsn").read_text(),
+                "MP_RECOVERY_EPOCH": epoch,
+            },
+            timeout=90,
+        )
+    return sha
+
+
+def start_applications(
+    processes: Processes, artifacts: Artifacts, configs: dict, listeners: Listeners
+):
+    for name in SERVICES:
+        processes.start(artifacts.binaries[name], configs[name])
+    for name, roles in {
+        "identity": ("worker",),
+        "memories": ("worker",),
+        "media": ("control-worker", "transfer-worker", "codec-worker"),
+        "archives": ("worker",),
+        "discovery": ("worker",),
+    }.items():
+        for role in roles:
+            env = configs[name] | {"MP_DIAGNOSTICS_ADDR": listeners.address()}
+            processes.start(
+                artifacts.binaries[name],
+                env,
+                role,
+                prefix=artifacts.codec_prefix if role == "codec-worker" else None,
+            )
+
+
+def wait_for_apis(state: Path, processes: Processes, configs: dict, addresses: dict):
+    deadline = time.monotonic() + 30
+    for name in SERVICES:
+        while True:
+            processes.check()
+            try:
+                with urllib.request.urlopen(
+                    "http://" + configs[name]["MP_DIAGNOSTICS_ADDR"] + "/health/ready",
+                    timeout=1,
+                ) as response:
+                    if response.status == 204:
+                        break
+            except (OSError, urllib.error.URLError):
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("service readiness deadline: " + name)
+            time.sleep(0.1)
+    # A diagnostics listener can bind before the service's HTTP listener.
+    # Wait for the actual mTLS API as well; no fixed startup sleeps.
+    client_tls = ssl.create_default_context(cafile=str(state / "pki/web-bff/ca.pem"))
+    client_tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    client_tls.load_cert_chain(
+        str(state / "pki/web-bff/cert.pem"), str(state / "pki/web-bff/key.pem")
+    )
+    deadline = time.monotonic() + 30
+    for name in SERVICES:
+        endpoint = (
+            ("http://" if name == "web-bff" else "https://")
+            + addresses[name]
+            + "/health/live"
+        )
+        while True:
+            processes.check()
+            try:
+                with urllib.request.urlopen(
+                    endpoint, context=client_tls, timeout=1
+                ) as response:
+                    if response.status == 204:
+                        break
+            except (OSError, urllib.error.URLError):
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("actual API listener readiness deadline: " + name)
+            time.sleep(0.1)
+
+
+def failure_diagnostics(state: Path, dependencies: Dependencies):
+    for node in dependencies.nodes:
+        shards.owned(node["container"], dependencies.token)
+        diagnostic = subprocess.run(
+            [
+                "docker",
+                "exec",
+                node["container"],
+                "psql",
+                "-X",
+                "-q",
+                "-t",
+                "-A",
+                "-U",
+                "postgres",
+                "-d",
+                "postgres",
+                "-c",
+                "SELECT json_build_object('database',datname,'sessions',count(*),'active',count(*) FILTER(WHERE state='active'),"
+                "'waiting_on_lock',count(*) FILTER(WHERE wait_event_type='Lock'),'blocked',sum(cardinality(pg_blocking_pids(pid)))) "
+                "FROM pg_stat_activity WHERE usename LIKE 'mp_%_runtime' GROUP BY datname",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        for line in diagnostic.stdout.splitlines():
+            try:
+                emit("sql_diagnostic", shard=node["id"], **json.loads(line))
+            except ValueError:
+                pass
+    for log in sorted(state.glob("*.log")):
+        for line in log.read_text(errors="replace").splitlines()[-8:]:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("level") in ("ERROR", "WARN"):
+                emit(
+                    "process_diagnostic",
+                    process=log.stem,
+                    message=record.get("message"),
+                    cause=record.get("cause"),
+                    error_code=record.get("error_code"),
+                )
+
+
+def run(postgres_image: str, codec_image: str, cities_archive: Path):
+    if sys.platform != "linux":
+        raise RuntimeError("the native full-process check requires Linux")
+    shards.local_docker_only()
+    cities = cities_archive.resolve(strict=True)
+    if not cities.is_file() or cities.stat().st_size > 64 << 20:
+        raise RuntimeError("a bounded complete GeoNames cities500 archive is required")
+    os.umask(0o077)
+    environment = clean_environment()
+    with tempfile.TemporaryDirectory(
+        prefix="mp-system-"
+    ) as temporary, ExitStack() as stack:
+        state = Path(temporary)
+        artifacts = build_artifacts(state, stack, environment, codec_image)
+        dependencies = start_dependencies(
+            state, stack, artifacts, environment, postgres_image
+        )
+        listeners = Listeners()
+        addresses = {name: listeners.address() for name in SERVICES}
+        configs = application_configs(
+            state, artifacts, dependencies, environment, addresses, listeners
+        )
+        configs["discovery"]["MP_GEONAMES_SHA256"] = import_catalogue(
+            state,
+            artifacts.binaries["discovery"],
+            environment,
+            dependencies.epoch,
+            cities,
+        )
+        processes = Processes(state)
+        # Stop applications before removing their dependencies and private files.
+        stack.callback(processes.close)
+        start_applications(processes, artifacts, configs, listeners)
+        wait_for_apis(state, processes, configs, addresses)
+        emit("actual_services_ready", services=len(SERVICES), sql_primaries=2)
+        from system_scenarios import exercise
+
+        try:
+            exercise(
+                "http://" + addresses["web-bff"], dependencies.smtp, processes.check
+            )
+            processes.check()
+        except BaseException:
+            failure_diagnostics(state, dependencies)
+            raise
+        processes.close()
+        emit("implemented_user_scenarios_passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--postgres-image", required=True)
+    parser.add_argument("--codec-tools-image", required=True)
+    parser.add_argument(
+        "--cities-archive",
+        type=Path,
+        required=True,
+        help="Complete GeoNames cities500.zip; imported by the actual production CLI",
+    )
+    args = parser.parse_args()
+    try:
+        run(args.postgres_image, args.codec_tools_image, args.cities_archive)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        print(str(error), flush=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
