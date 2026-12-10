@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"memoryplanet/platform/recoveryset"
+)
+
+func TestOperatorSealVerifyAndNoClobber(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, raw []byte) string {
+		p := filepath.Join(directory, name)
+		if err := os.WriteFile(p, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	writeJSON := func(name string, value any) string {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write(name, raw)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privatePath := write("signer.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw}))
+	raw, err = x509.MarshalPKIXPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicPath := write("public.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: raw}))
+	cut := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	manifest := recoveryset.Manifest{Version: 1, ID: uuid.NewString(), SourceEpoch: uuid.NewString(), TargetEpoch: uuid.NewString(), SourceRegion: "ru-6", TargetRegion: "ru-1", BackupBucket: "example-backups", CutAt: cut, SealedAt: cut.Add(10 * time.Minute)}
+	topology := recoveryset.Topology{Version: 1, SourceEpoch: manifest.SourceEpoch, KeyIDs: []string{"journal/v1", "session/v1"}}
+	object := func(key string) recoveryset.Object {
+		relative := "recovery/" + manifest.ID + "/" + key
+		path := filepath.Join(directory, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		content := []byte("generated test evidence " + key)
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(content)
+		return recoveryset.Object{Key: relative, SHA256: hex.EncodeToString(digest[:]), Bytes: uint64(len(content))}
+	}
+	for _, owner := range []string{"archives", "discovery", "identity", "media", "memories"} {
+		shard := recoveryset.Shard{Service: owner, ID: "shard-00", DatabaseID: uuid.NewString()}
+		topology.Shards = append(topology.Shards, shard)
+		server := "pg-" + owner + "-00"
+		manifest.Databases = append(manifest.Databases, recoveryset.Database{Shard: shard, SystemID: "1234", ServerName: server, DestinationPrefix: "postgres/" + server, BackupID: "20260102T100000", BackupInfo: object("postgres/" + owner + "/shard-00/backup.info"), BackupStoppedAt: cut.Add(-time.Hour), RestorePoint: "mp_set_" + strings.ReplaceAll(manifest.ID, "-", ""), TargetLSN: "0/3000000", Timeline: 1, WALThroughLSN: "0/4000000", WALThroughAt: cut.Add(time.Minute)})
+	}
+	manifest.Objects = recoveryset.Objects{SourceBucket: "example-media", ReplicaBucket: "example-hot-replica", Inventory: object("objects/inventory"), Count: 1, TotalBytes: 1, VerifiedAt: cut.Add(time.Minute)}
+	manifest.Keys = recoveryset.Keys{Archive: object("keys/escrow.age"), Format: "age-v1", IDs: topology.KeyIDs, VerifiedAt: cut.Add(time.Minute)}
+	manifest.Journal = recoveryset.Journal{LedgerID: uuid.NewString(), Epoch: 1, Cut: object("journal/cut"), Manifest: object("journal/manifest"), Regions: []string{"ru-1", "ru-6"}, VerifiedAt: cut.Add(time.Minute)}
+	manifest.Fence = recoveryset.Fence{Infrastructure: object("fence/cloud"), WitnessCut: manifest.Journal.Cut, CompletedAt: cut.Add(time.Minute)}
+	topologyPath := writeJSON("topology.json", topology)
+	manifestPath := writeJSON("manifest.json", manifest)
+	signedPath := filepath.Join(directory, "signed.json")
+	common := []string{"--evidence-dir", directory, "--topology", topologyPath, "--key-id", "operator-v1", "--incident-time", cut.Add(5 * time.Minute).Format(time.RFC3339)}
+	seal := append([]string{"seal", "--input", manifestPath, "--key", privatePath, "--output", signedPath}, common...)
+	var output bytes.Buffer
+	if err = run(t.Context(), seal, &output); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"application_opened":false`) {
+		t.Fatal("signing claimed activation", output.String())
+	}
+	if err = run(t.Context(), seal, &output); err == nil {
+		t.Fatal("operator overwrote a sealed set")
+	}
+	output.Reset()
+	verify := append([]string{"verify", "--input", signedPath, "--key", publicPath}, common...)
+	if err = run(t.Context(), verify, &output); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"physical_restore_verified":false`) || !strings.Contains(output.String(), `"metadata_verified":true`) {
+		t.Fatal("verification scope is wrong", output.String())
+	}
+	if err = os.WriteFile(signedPath, []byte(`{"manifest":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = run(t.Context(), verify, &output); err == nil {
+		t.Fatal("incomplete unsigned set accepted")
+	}
+}
