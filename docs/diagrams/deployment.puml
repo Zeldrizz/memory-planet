@@ -44,6 +44,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
         Container(prober, "Journey Prober ×1", "Go · публичный HTTPS · PVC", "S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup")
       }
     }
+    ContainerDb(maporigin, "Релизы открытой карты", "Managed S3 ru-6 · map-origin", "Отдельный издатель и доступ CDN только на чтение")
     ContainerDb(objects, "Оригиналы и производные файлы", "Managed S3 ru-6", "Подписанные PUT; выдача приватного файла через свежую проверку прав")
   }
   Deployment_Node(backupregion, "Резервный регион ru-1", "Независимая площадка") {
@@ -56,7 +57,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
       Container(regionalmonitoring, "Prometheus ru-1 ×2", "Prometheus Operator · ServiceMonitor", "Разные worker-ноды; локальная диагностика реплики")
     }
   }
-  Container(edge, "Собственный CDN / edge", "Публичные тайлы · обход приватных данных", "Размещение и правила доступа задаются отдельно", $tags="external-input")
+  Container(edge, "CDN для открытой карты", "Managed Selectel CDN · отдельный домен", "Кэш тайлов, стилей, шрифтов и спрайтов", $tags="external-input")
 }
 System_Ext(tiles, "Источник тайлов", "OpenFreeMap / OpenStreetMap")
 System_Ext(photon, "Поиск мест", "Photon")
@@ -85,7 +86,8 @@ Rel(prober, annualobjects, "Независимая копия годовых с�
 monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
 monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
 Rel(browser, edge, "Публичные тайлы", "HTTPS")
-Rel(edge, tiles, "Обновление кэша", "HTTPS")
+Rel(edge, maporigin, "Чтение при промахе", "S3 / HTTPS")
+Rel(tiles, maporigin, "Подготовленный выпуск", "Публикация через S3 API")
 Rel(discovery, photon, "Поиск заведения", "HTTPS")
 Rel(identity, smtp, "Письма аккаунтов", "SMTP / TLS")
 

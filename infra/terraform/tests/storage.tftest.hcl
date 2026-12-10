@@ -98,3 +98,47 @@ run "missing_ledger_blocks_witness_policy" {
   variables { journal_ledger_id = "" }
   expect_failures = [aws_s3_bucket_policy.witness]
 }
+
+run "separate_map_origin" {
+  command = plan
+  plan_options { target = [aws_s3_bucket_policy.map_origin] }
+  variables {
+    map_origin_users = {
+      cdn       = "00000000000000000000000000000010"
+      publisher = "00000000000000000000000000000011"
+    }
+  }
+  assert {
+    condition = (
+      output.map_origin_s3.bucket == "memoryplanet-offline-dev-map-origin" &&
+      aws_s3_bucket_versioning.map_origin[0].versioning_configuration[0].status == "Enabled" &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.map_origin[0].policy).Statement : rule
+        if rule.Sid == "ReadPublishedMap" && rule.Effect == "Allow" &&
+        toset(rule.Principal.AWS) == toset(values(var.map_origin_users)) &&
+        rule.Action == ["s3:GetObject"] &&
+        rule.Resource == ["arn:aws:s3:::memoryplanet-offline-dev-map-origin/releases/*"]
+      ]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.map_origin[0].policy).Statement : rule
+        if rule.Effect == "Allow" && contains(try(tolist(rule.Principal.AWS), []), var.map_origin_users.cdn)
+      ]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.map_origin[0].policy).Statement : rule
+        if rule.Sid == "CreatePublishedObject" && rule.Effect == "Allow" &&
+        rule.Principal.AWS == [var.map_origin_users.publisher] &&
+        rule.Condition.StringEquals["s3:if-none-match"] == "*"
+      ]) == 1
+    )
+    error_message = "The CDN can only read map releases; the uploader can create new objects without overwriting existing ones."
+  }
+}
+
+run "media_identity_cannot_be_used_for_cdn" {
+  command = plan
+  plan_options { target = [aws_s3_bucket.map_origin] }
+  variables {
+    map_origin_users = {
+      cdn       = "00000000000000000000000000000002"
+      publisher = "00000000000000000000000000000011"
+    }
+  }
+  expect_failures = [aws_s3_bucket.map_origin]
+}
