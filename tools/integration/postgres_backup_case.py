@@ -16,7 +16,6 @@ SOURCE = WORK / "source"
 RESTORED = WORK / "restored"
 SOCKET = WORK / "socket"
 SERVER = "pg-fixture"
-TARGET = "memoryplanet-consistent-cut"
 
 
 def command(*args: str, timeout: int = 60, expected: int = 0, env=None) -> str:
@@ -26,6 +25,8 @@ def command(*args: str, timeout: int = 60, expected: int = 0, env=None) -> str:
     if result.returncode != expected:
         # All data is generated in this fixture; never include stdin/env keys.
         detail = result.stderr[-2500:]
+        if args[0] == "/database-cut.test":
+            detail = (result.stdout + result.stderr)[-2500:]
         raise RuntimeError(f"{args[0]} returned {result.returncode}: {detail}")
     return result.stdout.strip()
 
@@ -159,8 +160,17 @@ def main() -> None:
             raise RuntimeError("one completed base backup was not found")
         backup_id = backups[0]["backup_id"]
         sql("INSERT INTO durable_marker VALUES (2, 'after-base-from-wal');")
-        target_lsn = sql(f"SELECT pg_create_restore_point('{TARGET}');")
+        (WORK / "evidence").mkdir(mode=0o700)
+        command(
+            "/database-cut.test",
+            "-test.run=^TestDatabaseCutForPITR$",
+            "-test.timeout=45s",
+            timeout=50,
+            env=os.environ | {"MP_TEST_POSTGRES_BACKUP": "1"},
+        )
+        cut = json.loads((WORK / "evidence" / "cut-point.json").read_text())
         sql("INSERT INTO durable_marker VALUES (3, 'after-consistent-cut');")
+        # Also archive the later write. Recovery still stops before it.
         switched_lsn = sql("SELECT pg_switch_wal();")
         last_wal = sql(f"SELECT pg_walfile_name('{switched_lsn}'::pg_lsn);")
         deadline = time.monotonic() + 40
@@ -181,6 +191,21 @@ def main() -> None:
         shutil.rmtree(SOURCE)
         if SOURCE.exists():
             raise RuntimeError("original data directory still exists")
+        wal_file = WORK / "cut-wal"
+        command(
+            "barman-cloud-wal-restore",
+            *common,
+            destination,
+            SERVER,
+            cut["segment"],
+            str(wal_file),
+            timeout=30,
+        )
+        if wal_file.stat().st_size != 16 << 20:
+            raise RuntimeError(
+                "archived cut WAL size differs from PostgreSQL segment size"
+            )
+        wal_file.unlink()
         command(
             "barman-cloud-restore",
             *common,
@@ -220,7 +245,7 @@ def main() -> None:
         with auto.open("a") as output:
             restore_value = (restore + " %f %p").replace("'", "''")
             output.write(f"\nrestore_command = '{restore_value}'\n")
-            output.write(f"recovery_target_name = '{TARGET}'\n")
+            output.write(f"recovery_target_name = '{cut['name']}'\n")
             output.write("recovery_target_action = 'promote'\n")
         (RESTORED / "recovery.signal").touch(mode=0o600)
         active = RESTORED
@@ -237,6 +262,18 @@ def main() -> None:
             raise RuntimeError(
                 "PITR did not retain precisely the agreed consistency cut"
             )
+        barrier = sql(
+            "SELECT phase || ':' || epoch || ':' || recovery_set_id "
+            "FROM runtime.recovery_barrier WHERE singleton;"
+        )
+        if barrier != f"FROZEN:2:{cut['scope']['set_id']}":
+            raise RuntimeError(
+                "restored database did not retain the selected SQL barrier"
+            )
+        if sql("SELECT id FROM app.writer_probe ORDER BY id;") != "2":
+            raise RuntimeError(
+                "restored application writes differ from the frozen source"
+            )
         stop(RESTORED)
         active = None
         command("pg_checksums", "--check", "-D", str(RESTORED))
@@ -251,7 +288,12 @@ def main() -> None:
                     "source_directory_deleted_before_restore": True,
                     "restored_marker_ids": [1, 2],
                     "later_marker_excluded": 3,
-                    "target_lsn": target_lsn,
+                    "target_lsn": cut["lsn"],
+                    "recorded_point": cut["name"],
+                    "exact_wal_segment_read_back": cut["segment"],
+                    "restored_barrier": barrier,
+                    "different_primary_and_open_mark_rejected": True,
+                    "uncertain_ack_name_not_reused": True,
                     "archived_through_lsn": switched_lsn,
                     "missing_wal_rejected": True,
                     "untrusted_s3_ca_rejected": True,

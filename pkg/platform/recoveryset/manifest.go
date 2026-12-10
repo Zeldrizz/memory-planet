@@ -20,6 +20,7 @@ import (
 )
 
 const Version = 1
+const VerifiedPointVersion = 2
 const MaxBytes = 4 << 20
 const MaximumLoss = 15 * time.Minute
 
@@ -66,6 +67,7 @@ type Database struct {
 	Timeline          uint32    `json:"timeline"`
 	WALThroughLSN     string    `json:"wal_through_lsn"`
 	WALThroughAt      time.Time `json:"wal_through_at"`
+	CutProof          *Object   `json:"cut_proof,omitempty"`
 }
 
 // MediaSection is the independently authenticated inventory of a single primary.
@@ -120,6 +122,7 @@ type Manifest struct {
 	TargetRegion string     `json:"target_region"`
 	BackupBucket string     `json:"backup_bucket"`
 	CutAt        time.Time  `json:"cut_at"`
+	BarrierEpoch int64      `json:"barrier_epoch,omitempty"`
 	SealedAt     time.Time  `json:"sealed_at"`
 	Databases    []Database `json:"databases"`
 	Objects      Objects    `json:"objects"`
@@ -215,11 +218,14 @@ func lsn(s string) (uint64, bool) {
 // Validate checks a complete inventory and a bounded incident-to-cut loss. It
 // never opens an application, grants SQL access or manufactures fence evidence.
 func (m Manifest) Validate(t Topology, incident time.Time) error {
-	if t.Validate() != nil || m.Version != Version || !validUUID(m.ID) || !validUUID(m.TargetEpoch) ||
+	if t.Validate() != nil || (m.Version != Version && m.Version != VerifiedPointVersion) || !validUUID(m.ID) || !validUUID(m.TargetEpoch) ||
 		m.SourceEpoch != t.SourceEpoch || m.TargetEpoch == m.SourceEpoch ||
 		m.SourceRegion != "ru-6" || m.TargetRegion != "ru-1" || !validBucket(m.BackupBucket) ||
 		!utc(m.CutAt) || !utc(m.SealedAt) || m.SealedAt.Before(m.CutAt) || incident.IsZero() ||
 		incident.Before(m.CutAt) || incident.Sub(m.CutAt) > MaximumLoss || len(m.Databases) != len(t.Shards) {
+		return ErrManifest
+	}
+	if m.Version == Version && m.BarrierEpoch != 0 || m.Version == VerifiedPointVersion && m.BarrierEpoch < 1 {
 		return ErrManifest
 	}
 	prefix := "recovery/" + m.ID + "/"
@@ -230,8 +236,16 @@ func (m Manifest) Validate(t Topology, incident time.Time) error {
 	for i, d := range m.Databases {
 		if destinations[d.DestinationPrefix] || d.Shard != t.Shards[i] || !shardPattern.MatchString(d.ServerName) || d.DestinationPrefix != "postgres/"+d.ServerName ||
 			!d.BackupInfo.valid(prefix+"postgres/"+shardKey(d.Shard)+"/") || !utc(d.BackupStoppedAt) || d.BackupStoppedAt.After(m.CutAt) ||
-			d.RestorePoint != "mp_set_"+strings.ReplaceAll(m.ID, "-", "") || d.Timeline == 0 || !m.evidenceTime(d.WALThroughAt) {
+			d.RestorePoint != pointName(m.ID) || d.Timeline == 0 || !m.evidenceTime(d.WALThroughAt) {
 			return fmt.Errorf("%w: database %d", ErrManifest, i)
+		}
+		if m.Version == VerifiedPointVersion {
+			if d.CutProof == nil || !d.CutProof.valid(prefix+"postgres/"+shardKey(d.Shard)+"/") ||
+				d.CutProof.Key != prefix+"postgres/"+shardKey(d.Shard)+"/point.json" {
+				return fmt.Errorf("%w: database %d lacks a recorded cut", ErrManifest, i)
+			}
+		} else if d.CutProof != nil {
+			return ErrManifest
 		}
 		destinations[d.DestinationPrefix] = true
 		backupTime, err := time.Parse("20060102T150405", d.BackupID)

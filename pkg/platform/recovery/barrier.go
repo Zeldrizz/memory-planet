@@ -61,6 +61,19 @@ func read(ctx context.Context, db Queryer, lock string) (Status, error) {
 // Change uses a dedicated operator/migration login. Runtime credentials have
 // no mutation privilege on the fence. There is intentionally no TTL unfreeze.
 func Change(ctx context.Context, db database.Beginner, f Fence, freeze bool) (Status, error) {
+	return change(ctx, db, f, freeze, "")
+}
+
+// ChangeExpected binds the mutation to the physical database identity retained
+// outside the cluster. A rebound endpoint cannot freeze or release another DB.
+func ChangeExpected(ctx context.Context, db database.Beginner, f Fence, freeze bool, databaseID string) (Status, error) {
+	if !validUUID(databaseID) {
+		return Status{}, ErrFence
+	}
+	return change(ctx, db, f, freeze, databaseID)
+}
+
+func change(ctx context.Context, db database.Beginner, f Fence, freeze bool, databaseID string) (Status, error) {
 	var out Status
 	if !f.Valid() {
 		return out, ErrFence
@@ -73,7 +86,7 @@ func Change(ctx context.Context, db database.Beginner, f Fence, freeze bool) (St
 		if err != nil {
 			return err
 		}
-		if old.Phase == "RESTORING" {
+		if old.Phase == "RESTORING" || databaseID != "" && old.DatabaseID != databaseID {
 			return ErrFence
 		}
 		same := old.SetID == f.SetID && old.Epoch == f.Epoch

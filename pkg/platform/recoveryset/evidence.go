@@ -8,6 +8,7 @@ import (
 	"hash"
 	"io"
 	"os"
+	"time"
 )
 
 // Evidence is the finite set of immutable metadata files covered by a manifest.
@@ -22,6 +23,9 @@ func (m Manifest) Evidence() ([]Object, error) {
 	}
 	for _, database := range m.Databases {
 		values = append(values, database.BackupInfo)
+		if database.CutProof != nil {
+			values = append(values, *database.CutProof)
+		}
 	}
 	unique := map[string]Object{}
 	result := make([]Object, 0, len(values))
@@ -56,6 +60,13 @@ func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, err
 	if err != nil {
 		return 0, err
 	}
+	cuts := make(map[string]Database)
+	for _, database := range m.Databases {
+		if database.CutProof != nil {
+			cuts[database.CutProof.Key] = database
+		}
+	}
+	var oldest time.Time
 	for _, value := range values {
 		if err = ctx.Err(); err != nil {
 			return 0, err
@@ -72,9 +83,24 @@ func VerifyEvidence(ctx context.Context, m Manifest, directory string) (int, err
 				break
 			}
 		}
+		if database, ok := cuts[value.Key]; ok {
+			verify = func(input io.Reader) error {
+				point, err := m.verifyDatabasePoint(input, database)
+				if err != nil {
+					return err
+				}
+				if oldest.IsZero() || point.FrozenAt.Before(oldest) {
+					oldest = point.FrozenAt
+				}
+				return nil
+			}
+		}
 		if err = verifyObject(ctx, root, value, verify); err != nil {
 			return 0, err
 		}
+	}
+	if m.Version == VerifiedPointVersion && (len(cuts) != len(m.Databases) || !oldest.Equal(m.CutAt)) {
+		return 0, errors.New("manifest cut time differs from first frozen primary")
 	}
 	return len(values), nil
 }

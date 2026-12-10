@@ -25,6 +25,7 @@ func AdoptRestoreReplica(ctx context.Context, tx pgx.Tx, target wire.StorageTarg
 	}
 	binding := verified.MediaBinding()
 	if binding.SetID != stamp.SnapshotID || binding.TargetEpoch != stamp.Epoch ||
+		binding.BarrierEpoch != 0 && binding.BarrierEpoch != stamp.SnapshotEpoch ||
 		binding.SourceBucket != target.SourceBucket || binding.ReplicaBucket != target.TargetBucket ||
 		binding.ReplicaID != target.ReplicaID || binding.Digest == "" {
 		return errors.New("signed recovery set differs from Media restore target")

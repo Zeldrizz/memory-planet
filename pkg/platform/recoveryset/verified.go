@@ -51,6 +51,12 @@ func VerifySigned(signed Signed, topology Topology, incident time.Time, keyID st
 	// authority before sharing a verified handle.
 	m := signed.Manifest
 	m.Databases = append([]Database(nil), m.Databases...)
+	for i := range m.Databases {
+		if proof := m.Databases[i].CutProof; proof != nil {
+			value := *proof
+			m.Databases[i].CutProof = &value
+		}
+	}
 	m.Objects.Sections = append([]MediaSection(nil), m.Objects.Sections...)
 	return Verified{manifest: m, digest: digest}, nil
 }
@@ -84,6 +90,7 @@ type MediaBinding struct {
 	SetID, SourceEpoch, TargetEpoch        string
 	SourceBucket, ReplicaBucket, ReplicaID string
 	Digest                                 string
+	BarrierEpoch                           int64
 }
 
 // MediaBinding returns the SQL and storage scope authenticated by the signer.
@@ -91,7 +98,7 @@ func (v Verified) MediaBinding() MediaBinding {
 	m := v.manifest
 	return MediaBinding{SetID: m.ID, SourceEpoch: m.SourceEpoch, TargetEpoch: m.TargetEpoch,
 		SourceBucket: m.Objects.SourceBucket, ReplicaBucket: m.Objects.ReplicaBucket,
-		ReplicaID: m.Objects.ReplicaID, Digest: v.digest}
+		ReplicaID: m.Objects.ReplicaID, Digest: v.digest, BarrierEpoch: m.BarrierEpoch}
 }
 
 // WalkMedia authenticates the exact file for the named primary. The caller

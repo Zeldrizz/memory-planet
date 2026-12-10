@@ -1,5 +1,5 @@
-// Command recovery-set signs or verifies a complete recovery inventory offline.
-// It does not stop cloud nodes, copy files, restore SQL or open application gates.
+// Command recovery-set collects PostgreSQL cuts and signs or verifies the
+// recovery inventory. Application activation remains a separate operation.
 package main
 
 import (
@@ -55,8 +55,11 @@ func keyFile(path string, private bool) (any, error) {
 }
 
 func run(ctx context.Context, args []string, output io.Writer) error {
+	if len(args) > 0 && args[0] == "cut" {
+		return runCut(ctx, args[1:], output)
+	}
 	if len(args) == 0 || args[0] != "seal" && args[0] != "verify" {
-		return errors.New("use recovery-set seal or verify")
+		return errors.New("use recovery-set cut, seal or verify")
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

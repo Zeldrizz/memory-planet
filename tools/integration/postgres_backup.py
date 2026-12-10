@@ -58,6 +58,24 @@ def run(directory: Path, image: str) -> dict:
     if not image_id.startswith("sha256:") or len(image_id) != 71:
         raise RuntimeError("could not resolve the local PostgreSQL image")
     with ExitStack() as stack:
+        binary = directory / "database-cut.test"
+        stack.callback(binary.unlink, missing_ok=True)
+        subprocess.run(
+            [
+                "go",
+                "test",
+                "-c",
+                "-tags=integration",
+                "-o",
+                str(binary),
+                "./pkg/platform/recoveryset",
+            ],
+            cwd=ROOT,
+            env=os.environ | {"CGO_ENABLED": "0"},
+            check=True,
+            timeout=180,
+        )
+        binary.chmod(0o755)
         manifest = start_witness_store(stack, directory / "s3", tls=True)
         credentials = json.loads(manifest.read_text())
         credentials["ca_pem"] = Path(credentials.pop("ca_file")).read_text()
@@ -92,6 +110,8 @@ def run(directory: Path, image: str) -> dict:
                     "/tmp:rw,mode=1777,size=32m",
                     "--mount",
                     f"type=bind,src={ROOT / 'tools/integration/postgres_backup_case.py'},dst=/case.py,readonly",
+                    "--mount",
+                    f"type=bind,src={binary},dst=/database-cut.test,readonly",
                     "--entrypoint=python3",
                     image_id,
                     "/case.py",
