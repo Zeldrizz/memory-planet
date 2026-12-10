@@ -9,7 +9,7 @@ import (
 	wire "memoryplanet/contracts/recovery"
 )
 
-func activationPrimary(ctx context.Context, tx pgx.Tx, target RestoreTarget, layout *wire.ActivationLayout) (wire.ActivationShard, string, error) {
+func activationPrimary(ctx context.Context, tx pgx.Tx, target RestoreTarget, layout *wire.ActivationLayout, lock string) (wire.ActivationShard, string, error) {
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('runtime.shard_identity') IS NOT NULL`).Scan(&exists); err != nil {
 		return wire.ActivationShard{}, "", err
@@ -17,7 +17,7 @@ func activationPrimary(ctx context.Context, tx pgx.Tx, target RestoreTarget, lay
 	var service, shard, epoch string
 	if exists {
 		err := tx.QueryRow(ctx, `SELECT service,shard_id,recovery_epoch::text
-FROM runtime.shard_identity WHERE singleton FOR UPDATE`).Scan(&service, &shard, &epoch)
+FROM runtime.shard_identity WHERE singleton`+lock).Scan(&service, &shard, &epoch)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return wire.ActivationShard{}, "", err
 		}
@@ -35,9 +35,9 @@ FROM runtime.shard_identity WHERE singleton FOR UPDATE`).Scan(&service, &shard, 
 	return p, epoch, nil
 }
 
-func verifyActivationRoutes(ctx context.Context, tx pgx.Tx, primary wire.ActivationShard, sourceEpoch string) error {
+func verifyActivationRoutes(ctx context.Context, tx pgx.Tx, primary wire.ActivationShard, sourceEpoch, lock string) error {
 	rows, err := tx.Query(ctx, `SELECT bucket,generation FROM runtime.bucket_routes
-WHERE shard_id=$1 AND recovery_epoch=$2 AND state='ACTIVE' ORDER BY bucket FOR UPDATE`, primary.Shard, sourceEpoch)
+WHERE shard_id=$1 AND recovery_epoch=$2 AND state='ACTIVE' ORDER BY bucket`+lock, primary.Shard, sourceEpoch)
 	if err != nil {
 		return err
 	}

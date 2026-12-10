@@ -45,6 +45,22 @@ func Activate(
 			return out, err
 		}
 	}
+	var conn *pgx.Conn
+	if in.Plan.Layout == nil {
+		conn, err = pgx.Connect(ctx, cfg.DSN)
+	} else {
+		conn, err = database.OpenMigration(ctx, cfg.DSN, owner)
+	}
+	if err != nil {
+		return out, errors.New("restore database unavailable")
+	}
+	defer conn.Close(context.Background())
+	if _, err = conn.Exec(ctx, "SET ROLE "+pgx.Identifier{"mp_" + owner + "_owner"}.Sanitize()); err != nil {
+		return out, err
+	}
+	if in.Action == "confirm" {
+		return recovery.ActivateRestore(ctx, conn, cfg.Target, in, nil)
+	}
 	tls, err := identitytls.Client(cfg.TLS, "privacy-journal")
 	if err != nil {
 		return out, err
@@ -66,19 +82,7 @@ func Activate(
 	if journal.Summary().Digest != in.Plan.Stamp.JournalDigest {
 		return out, errors.New("privacy journal changed after reconciliation")
 	}
-	var conn *pgx.Conn
-	if in.Plan.Layout == nil {
-		conn, err = pgx.Connect(ctx, cfg.DSN)
-	} else {
-		conn, err = database.OpenMigration(ctx, cfg.DSN, owner)
-	}
-	if err != nil {
-		return out, errors.New("restore database unavailable")
-	}
-	defer conn.Close(context.Background())
-	if _, err = conn.Exec(ctx, "SET ROLE "+pgx.Identifier{"mp_" + owner + "_owner"}.Sanitize()); err != nil {
-		return out, err
-	}
+
 	return recovery.ActivateRestore(
 		ctx,
 		conn,

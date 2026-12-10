@@ -32,7 +32,7 @@ func ActivateRestore(
 	verify ActivationVerifier,
 ) (out wire.ActivationReceipt, err error) {
 	digest, err := in.Plan.Digest()
-	if err != nil || verify == nil || !target.Valid() || target.ID != in.Plan.Stamp.RestoreID ||
+	if err != nil || (verify == nil && in.Action != "confirm") || !target.Valid() || target.ID != in.Plan.Stamp.RestoreID ||
 		target.Epoch != in.Plan.Stamp.Epoch ||
 		target.Snapshot.SetID != in.Plan.Stamp.SnapshotID ||
 		target.Snapshot.Epoch != in.Plan.Stamp.SnapshotEpoch {
@@ -48,6 +48,11 @@ func ActivateRestore(
 		stage = "PREPARED"
 	case "enable":
 		stage = "RELEASED"
+	case "confirm":
+		if in.Plan.Layout == nil {
+			return out, ErrFence
+		}
+		stage = "ENABLED"
 	default:
 		return out, errors.New("unknown restore activation action")
 	}
@@ -66,6 +71,13 @@ func ActivateRestore(
 		Stage:      "PREPARED",
 	}
 	err = database.InTx(ctx, db, func(tx pgx.Tx) error {
+		lock := " FOR UPDATE"
+		if in.Action == "confirm" {
+			if _, e := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"); e != nil {
+				return e
+			}
+			lock = ""
+		}
 		var phase, actualID string
 		var bound, connected, privileged, activity bool
 		if e := tx.QueryRow(ctx, `SELECT phase,database_id::text,
@@ -73,13 +85,13 @@ func ActivateRestore(
    AND recovery_set_id=$5 AND epoch=$6 AND replay_digest=$7 AND replay_verified_at IS NOT NULL,
    has_database_privilege($8,current_database(),'CONNECT'),pg_has_role(session_user,$9,'MEMBER'),
    EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename=$8)
-   FROM runtime.recovery_barrier WHERE singleton FOR UPDATE`, target.TargetDatabase, target.SourceDatabase, target.ID, target.Epoch, target.Snapshot.SetID, target.Snapshot.Epoch, in.Plan.Stamp.JournalDigest, "mp_"+target.Owner+"_runtime", "mp_"+target.Owner+"_owner").Scan(&phase, &actualID, &bound, &connected, &privileged, &activity); e != nil {
+   FROM runtime.recovery_barrier WHERE singleton`+lock, target.TargetDatabase, target.SourceDatabase, target.ID, target.Epoch, target.Snapshot.SetID, target.Snapshot.Epoch, in.Plan.Stamp.JournalDigest, "mp_"+target.Owner+"_runtime", "mp_"+target.Owner+"_owner").Scan(&phase, &actualID, &bound, &connected, &privileged, &activity); e != nil {
 			return e
 		}
 		if !bound || !privileged || (phase != "RESTORING" && phase != "RELEASED") {
 			return ErrFence
 		}
-		primary, epoch, err := activationPrimary(ctx, tx, target, in.Plan.Layout)
+		primary, epoch, err := activationPrimary(ctx, tx, target, in.Plan.Layout, lock)
 		if err != nil {
 			return err
 		}
@@ -104,16 +116,36 @@ func ActivateRestore(
 			return errors.New("restore activation plan changed")
 		}
 		if savedStage == "ENABLED" {
-			if in.Action != "enable" || phase != "RELEASED" || actualID != newID || !connected ||
-				!reflect.DeepEqual(enables, in.Receipts) {
+			if phase != "RELEASED" || actualID != newID || !connected {
+				return ErrFence
+			}
+			if in.Action == "confirm" {
+				var ready bool
+				if e = tx.QueryRow(ctx, `SELECT NOT restore_required AND recovery_epoch=$1
+FROM app.runtime_control WHERE singleton`, target.Epoch).Scan(&ready); e != nil || !ready {
+					return ErrFence
+				}
+				if e = in.Plan.CheckReceipts(enables, "RELEASED"); e != nil {
+					return ErrFence
+				}
+			} else if in.Action != "enable" || !reflect.DeepEqual(enables, in.Receipts) {
 				return ErrFence
 			}
 			if in.Plan.Layout != nil && epoch != target.Epoch {
 				return ErrFence
 			}
+			if in.Action == "confirm" {
+				if e = verifyActivationRoutes(ctx, tx, primary, target.Epoch, lock); e != nil {
+					return e
+				}
+			}
 			out.Stage = "ENABLED"
 			return nil
 		}
+		if in.Action == "confirm" {
+			return ErrFence
+		}
+
 		// A completed historical activation may be read idempotently above;
 		// every new prepare/release/enable must certify all deployed consumers.
 		if e := in.Plan.Broker.ValidateCurrent(); e != nil {
@@ -137,7 +169,7 @@ func ActivateRestore(
 			if epoch != layout.SourceEpoch {
 				return ErrFence
 			}
-			if e = verifyActivationRoutes(ctx, tx, primary, layout.SourceEpoch); e != nil {
+			if e = verifyActivationRoutes(ctx, tx, primary, layout.SourceEpoch, lock); e != nil {
 				return e
 			}
 		}
