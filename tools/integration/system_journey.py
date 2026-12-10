@@ -1,4 +1,4 @@
-"""Check the real prober HTTP client without injecting a session or owner data."""
+"""Check real journey code with ordinary accounts and actual saved records."""
 
 from __future__ import annotations
 
@@ -11,8 +11,55 @@ from pki import private_write
 from system_scenarios import emit, register_account
 
 
+def run_check(binary, config, environment, test):
+    checked = subprocess.run(
+        [str(binary), f"-test.run=^{test}$"],
+        env=environment | {"MP_JOURNEY_HTTP_INTEGRATION": str(config)},
+        timeout=180,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if checked.returncode:
+        emit(
+            "journey_check_exit",
+            test=test,
+            code=checked.returncode,
+            panic="panic:" in checked.stderr or "panic:" in checked.stdout,
+            race="WARNING: DATA RACE" in checked.stderr,
+        )
+        # Only bounded static test diagnostics are printable. The actual HTTP
+        # client error type never includes cookies, credentials or signed URLs.
+        for line in (checked.stdout + checked.stderr).splitlines():
+            match = re.search(r"native_integration_test\.go:(\d+): (.{1,512})$", line)
+            if match:
+                emit(
+                    "journey_check_diagnostic",
+                    test=test,
+                    line=int(match[1]),
+                    reason=match[2],
+                )
+        raise RuntimeError("actual public journey integration failed")
+    proofs = []
+    for line in checked.stdout.splitlines():
+        if line.startswith("{"):
+            try:
+                proofs.append(json.loads(line))
+            except ValueError:
+                pass
+    if len(proofs) != 1 or not isinstance(proofs[0], dict):
+        raise RuntimeError("actual journey did not produce its runtime proof")
+    return proofs[0]
+
+
 def verify_http_client(
-    binary: Path, state: Path, environment, origin, smtp, object_origin
+    binary: Path,
+    read_binary: Path,
+    state: Path,
+    environment,
+    origin,
+    smtp,
+    object_origin,
 ):
     _, credentials = register_account(origin, smtp)
     config = state / "journey-http.json"
@@ -26,52 +73,29 @@ def verify_http_client(
             }
         ),
     )
-    checked = subprocess.run(
-        [str(binary), "-test.run=^TestNativePublicHTTPClient$"],
-        env=environment | {"MP_JOURNEY_HTTP_INTEGRATION": str(config)},
-        timeout=120,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if checked.returncode:
-        emit(
-            "prober_client_exit",
-            code=checked.returncode,
-            panic="panic:" in checked.stderr or "panic:" in checked.stdout,
-            race="WARNING: DATA RACE" in checked.stderr,
-        )
-        # Only this owned test's bounded static diagnostics are printable. The
-        # client error type never includes cookies, credentials or signed URLs.
-        for line in (checked.stdout + checked.stderr).splitlines():
-            match = re.search(r"native_integration_test\.go:(\d+): (.{1,512})$", line)
-            if match:
-                emit("prober_client_diagnostic", line=int(match[1]), reason=match[2])
-        raise RuntimeError("actual prober HTTP client integration failed")
-    output = checked.stdout
     expected = {
         "native_upload_bytes": 5 << 20,
         "private_read": True,
         "upload_stored": True,
         "cleanup_complete": True,
     }
-    proofs = []
-    for line in output.splitlines():
-        if line.startswith("{"):
-            try:
-                proofs.append(json.loads(line))
-            except ValueError:
-                pass
-    if len(proofs) != 1 or not isinstance(proofs[0], dict):
-        raise RuntimeError(
-            "actual prober HTTP client did not produce its runtime proof"
-        )
-    result = proofs[0]
+    result = run_check(binary, config, environment, "TestNativePublicHTTPClient")
     unavailable = result.pop("cleanup_unavailable_reads", None)
     if result != expected or type(unavailable) is not int or unavailable < 0:
         raise RuntimeError(
-            "actual prober HTTP client returned an invalid runtime proof"
+            "actual public HTTP client returned an invalid runtime proof"
         )
     emit(
         "actual_prober_public_client", **expected, cleanup_unavailable_reads=unavailable
     )
+    result = run_check(read_binary, config, environment, "TestNativeReadJourneys")
+    expected_reads = {
+        "baseline_records": 50,
+        "read_journeys": 3,
+        "baseline_loss_detected": 3,
+    }
+    if result != expected_reads or any(
+        type(value) is not int for value in result.values()
+    ):
+        raise RuntimeError("actual read journeys returned an invalid runtime proof")
+    emit("actual_read_journeys", **expected_reads)
