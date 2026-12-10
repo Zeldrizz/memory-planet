@@ -46,6 +46,7 @@ type Store struct {
 	client        *s3.Client
 	http          *http.Client
 	bucket, scope string
+	now           func() time.Time
 }
 
 type envelope struct {
@@ -84,7 +85,7 @@ func New(c Config, scope string, roots *x509.CertPool) (*Store, error) {
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
 	}
 	client := s3.NewFromConfig(sdk, func(o *s3.Options) { o.BaseEndpoint = aws.String(c.Endpoint); o.UsePathStyle = c.PathStyle })
-	return &Store{client: client, http: hc, bucket: c.Bucket, scope: scope}, nil
+	return &Store{client: client, http: hc, bucket: c.Bucket, scope: scope, now: time.Now}, nil
 }
 
 func (c Config) validate(scope string) error {
@@ -118,12 +119,13 @@ func (s *Store) Save(ctx context.Context, payload []byte) (string, error) {
 	// Time plus content identity prevents a later snapshot from replacing one
 	// already used as evidence. The runtime IAM role needs PutObject only;
 	// deletion must belong to a separate operator role.
-	key := fmt.Sprintf("journey-annual/%s/%d-%x.json", s.scope, time.Now().UTC().UnixNano(), hash)
+	key := fmt.Sprintf("journey-annual/%s/%d-%x.json", s.scope, s.now().UTC().UnixNano(), hash)
 	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
 		Key:         aws.String(key),
 		Body:        bytes.NewReader(raw),
 		ContentType: aws.String("application/json"),
+		IfNoneMatch: aws.String("*"),
 		Metadata:    map[string]string{"sha256": hex.EncodeToString(hash[:])},
 	})
 	if err != nil {

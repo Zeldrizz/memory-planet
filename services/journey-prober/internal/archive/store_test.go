@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"memoryplanet/platform/journey"
 )
@@ -34,6 +35,15 @@ func TestSignedTLSArchiveAndIndependentRestore(t *testing.T) {
 		}
 		switch r.Method {
 		case "PUT":
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Error("backup write may replace an existing key")
+				w.WriteHeader(403)
+				return
+			}
+			if _, exists := objects[r.URL.Path]; exists {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
 			raw, _ := io.ReadAll(io.LimitReader(r.Body, limit+1))
 			objects[r.URL.Path] = raw
 			w.Header().Set("ETag", `"snapshot"`)
@@ -59,6 +69,7 @@ func TestSignedTLSArchiveAndIndependentRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	store.now = func() time.Time { return time.Unix(1, 2) }
 	live := filepath.Join(t.TempDir(), "live.db")
 	ledger, err := journey.Open(live)
 	if err != nil {
@@ -77,6 +88,9 @@ func TestSignedTLSArchiveAndIndependentRestore(t *testing.T) {
 	key, err := store.Save(context.Background(), raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := store.Save(context.Background(), raw); err == nil {
+		t.Fatal("backup collision overwrote an existing archive")
 	}
 	target := filepath.Join(t.TempDir(), "new.db")
 	if err = store.Restore(context.Background(), key, target); err != nil {

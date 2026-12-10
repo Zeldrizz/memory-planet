@@ -52,6 +52,7 @@ func TestArchiveActualObjectStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
+	store.now = func() time.Time { return now }
 	slot := journey.SlotStart(now)
 	if err = ledger.Record(journey.Card, slot, now, true); err != nil {
 		t.Fatal(err)
@@ -71,6 +72,9 @@ func TestArchiveActualObjectStore(t *testing.T) {
 	key, err := store.Save(ctx, snapshot)
 	if err != nil {
 		t.Fatal("actual S3 upload failed")
+	}
+	if _, err := store.Save(ctx, snapshot); err == nil {
+		t.Fatal("actual S3 ignored the create-only backup condition")
 	}
 	destination := filepath.Join(t.TempDir(), "restored.db")
 	if err = store.Restore(ctx, key, destination); err != nil {
@@ -97,5 +101,5 @@ func TestArchiveActualObjectStore(t *testing.T) {
 	if store.Restore(ctx, key, destination) == nil {
 		t.Fatal("overwrote live history")
 	}
-	t.Log("actual signed TLS1.3 S3 upload, original file removal, independent restore and no-clobber verified")
+	t.Log("actual create-only signed TLS1.3 S3 upload, original file removal, independent restore and no-clobber verified")
 }
