@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from math import ceil
 
-from resources import Resources, planning_allocatable, pod_requests, requested
+from resources import Resources, planning_allocatable, pod_requests, quantity, requested
 
 POOL = "memoryplanet.io/workload"
 ZONE = "topology.kubernetes.io/zone"
@@ -207,7 +207,7 @@ def inventory(objects: list[dict]) -> list[Workload]:
             category = "application" if namespace == "memoryplanet-app" else "platform"
             if name in ("istiod", "istio-ingressgateway"):
                 category = "mesh"
-            if name.startswith("monitoring-"):
+            if namespace == "monitoring":
                 category = "monitoring"
             workloads.append(
                 Workload(
@@ -221,7 +221,11 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     if kind == "CronJob"
                     else hpa.get("minReplicas", spec.get("replicas", 1)),
                     surge=replicas(spec, count) if kind == "Deployment" else 0,
-                    stateful=kind == "StatefulSet",
+                    stateful=kind == "StatefulSet"
+                    or any(
+                        "persistentVolumeClaim" in volume
+                        for volume in pod.get("volumes", [])
+                    ),
                     anti_zone=anti_zone(pod),
                     spread_hosts=spread_hosts,
                     category=category,
@@ -297,6 +301,20 @@ def inventory(objects: list[dict]) -> list[Workload]:
             "DaemonSetList",
         ):
             raise ValueError(f"unaccounted pod-producing resource: {kind}/{name}")
+        elif kind == "PersistentVolumeClaim":
+            if (
+                spec.get("accessModes") != ["ReadWriteOnce"]
+                or not spec.get("storageClassName")
+                or quantity(
+                    spec.get("resources", {}).get("requests", {}).get("storage", 0)
+                )
+                <= 0
+            ):
+                raise ValueError(
+                    f"standalone persistent volume needs explicit storage: {key}"
+                )
+            # This creates storage, not a Pod. Its owning Deployment is counted
+            # above and remains in its bound volume's failure domain.
         elif kind == "ScheduledBackup":
             # CNPG runs barman inside an existing instance; no extra worker Pod.
             if obj["apiVersion"] != "postgresql.cnpg.io/v1":
@@ -514,6 +532,16 @@ def check(objects: list[dict], cloud: dict) -> dict:
                 )
     return {
         "scope": "CPU/RAM/ephemeral-storage requests placement; cloud quotas, live scheduler and throughput are separate checks",
+        "standalone_persistent_claims": [
+            {
+                "namespace": obj["metadata"].get("namespace", ""),
+                "name": obj["metadata"]["name"],
+                "storage_class": obj["spec"]["storageClassName"],
+                "bytes": int(quantity(obj["spec"]["resources"]["requests"]["storage"])),
+            }
+            for obj in objects
+            if obj["kind"] == "PersistentVolumeClaim"
+        ],
         "node_agent_reserve": "Planning Allocatable includes provider reservation and additional node-agent headroom",
         "workload_pod_limit_per_node": 64,
         "scenarios": scenarios,

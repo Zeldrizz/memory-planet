@@ -147,6 +147,54 @@ class InventoryTest(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 inventory([document])
 
+    def test_standalone_persistent_claim_has_explicit_storage_budget(self):
+        claim = {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": "history", "namespace": "monitoring"},
+            "spec": {
+                "accessModes": ["ReadWriteOnce"],
+                "storageClassName": "fast-retain",
+                "resources": {"requests": {"storage": "1Gi"}},
+            },
+        }
+        self.assertEqual(inventory([claim]), [])
+        result = check([claim], cloud())
+        self.assertEqual(result["standalone_persistent_claims"][0]["bytes"], 1073741824)
+        claim["spec"]["resources"]["requests"] = {}
+        with self.assertRaisesRegex(ValueError, "explicit storage"):
+            inventory([claim])
+
+    def test_retained_volume_deployment_keeps_its_failure_domain(self):
+        document = {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "journey-prober", "namespace": "monitoring"},
+            "spec": {
+                "replicas": 1,
+                "strategy": {"type": "Recreate"},
+                "template": {
+                    "spec": pod(
+                        volumes=[
+                            {
+                                "name": "history",
+                                "persistentVolumeClaim": {"claimName": "history"},
+                            }
+                        ]
+                    )
+                },
+            },
+        }
+        (worker,) = inventory([document])
+        self.assertTrue(worker.stateful)
+        self.assertEqual(worker.surge, 0)
+        self.assertEqual(worker.category, "monitoring")
+        document["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "tmp", "emptyDir": {}}
+        ]
+        (worker,) = inventory([document])
+        self.assertFalse(worker.stateful)
+
     def test_cronjob_has_one_bounded_peak_worker(self):
         job = {
             "apiVersion": "batch/v1",

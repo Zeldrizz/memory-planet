@@ -1,0 +1,39 @@
+global:
+  proxy:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: '1'
+        memory: 512Mi
+pilot:
+  replicaCount: 3
+  autoscaleEnabled: false
+  env:
+    ENABLE_NATIVE_SIDECARS: 'true'
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: '1'
+      memory: 1Gi
+  cni:
+    enabled: true
+  topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+    nodeAffinityPolicy: Honor
+    nodeTaintsPolicy: Honor
+    labelSelector:
+      matchLabels:
+        app: istiod
+  nodeSelector:
+    memoryplanet.io/workload: data
+meshConfig:
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+    terminationDrainDuration: 35s
+  accessLogFile: /dev/stdout

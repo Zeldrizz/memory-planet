@@ -14,7 +14,9 @@ from pathlib import Path
 
 import yaml
 
+from capacity import check as check_capacity
 from config import Inputs, variables
+from connections import check as check_connections
 from schemas import documents, extract, kubernetes_crd
 from terraform import backends
 from terraform import check as check_terraform
@@ -95,6 +97,21 @@ def render(
     if not parsed:
         raise ValueError(f"release rendered no Kubernetes resources: {name}")
     destination.write_text(raw)
+    cluster_scoped = {
+        "Namespace",
+        "ClusterRole",
+        "ClusterRoleBinding",
+        "CustomResourceDefinition",
+        "StorageClass",
+        "MutatingWebhookConfiguration",
+        "ValidatingWebhookConfiguration",
+        "PriorityClass",
+        "CSIDriver",
+        "GatewayClass",
+    }
+    for item in parsed:
+        if item["kind"] not in cluster_scoped:
+            item["metadata"].setdefault("namespace", namespace)
     return parsed
 
 
@@ -131,39 +148,260 @@ def official_charts(environment: str, work: Path, cache: Path):
     return rendered
 
 
-def local_charts(environment: str, work: Path):
+def validate_application(
+    parsed: list[dict], chart: Path, values: Path, environment: str
+) -> None:
+    dependencies = yaml.safe_load((chart / "Chart.yaml").read_text())["dependencies"]
+    aliases = {entry["alias"] for entry in dependencies}
+    deployments = {d["metadata"]["name"] for d in parsed if d["kind"] == "Deployment"}
+    if aliases != deployments:
+        raise ValueError("application roles and rendered Deployments differ")
+    profiles = yaml.safe_load(values.read_text())
+    for item in parsed:
+        if item["kind"] != "Deployment":
+            continue
+        name = item["metadata"]["name"]
+        pod = item["spec"]["template"]["spec"]
+        keys = [volume for volume in pod["volumes"] if volume["name"] == "keys"]
+        expected = profiles[name].get("keyFiles", [])
+        if not expected:
+            if keys or any(
+                mount["name"] == "keys"
+                for mount in pod["containers"][0]["volumeMounts"]
+            ):
+                raise ValueError(f"keyless role unexpectedly mounts a Secret: {name}")
+            continue
+        if len(keys) != 1 or keys[0]["secret"]["items"] != [
+            {"key": key, "path": key} for key in expected
+        ]:
+            raise ValueError(
+                f"workload key projection differs from its declared files: {name}"
+            )
+        if name != "identity" and "signing-key.pem" in expected:
+            raise ValueError(
+                "the delegation signing key must be confined to the Identity API"
+            )
+    sql_roles = {
+        "identity": "identity",
+        "identity-worker": "identity",
+        "memories": "memories",
+        "memories-worker": "memories",
+        "media": "media",
+        "media-control": "media",
+        "media-transfer": "media",
+        "media-codec": "media",
+        "discovery": "discovery",
+        "discovery-projector": "discovery",
+        "archives": "archives",
+        "archives-worker": "archives",
+    }
+    for item in parsed:
+        if item["kind"] != "Deployment":
+            continue
+        role = item["metadata"]["name"]
+        pod = item["spec"]["template"]["spec"]
+        mounted = {v["name"]: v for v in pod["volumes"]}
+        if any(
+            "migration" in v.get("secret", {}).get("secretName", "")
+            for v in mounted.values()
+        ):
+            raise ValueError(f"runtime mounts a migration capability: {role}")
+        if role not in sql_roles:
+            if "shards" in mounted:
+                raise ValueError(f"non-SQL role mounts database credentials: {role}")
+            continue
+        expected_secret = sql_roles[role] + "-shards"
+        if (
+            mounted.get("shards", {}).get("secret", {}).get("secretName")
+            != expected_secret
+        ):
+            raise ValueError(
+                f"runtime shard credentials are missing or belong to another service: {role}"
+            )
+        environment_values = {
+            e["name"]: e.get("value") for e in pod["containers"][0]["env"]
+        }
+        if (
+            environment_values.get("MP_SHARD_CATALOG_FILE")
+            != "/run/shards/catalog.json"
+        ):
+            raise ValueError(f"runtime does not point at the mounted catalogue: {role}")
+    gateways = [item for item in parsed if item["kind"] == "Gateway"]
+    routes = [item for item in parsed if item["kind"] == "VirtualService"]
+    if len(gateways) != 1 or len(routes) != 1:
+        raise ValueError("application must expose one explicit public HTTPS route")
+    hostname = profiles["gateway"]["hostname"]
+    if profiles["web-bff"]["env"]["MP_PUBLIC_ORIGIN"] != "https://" + hostname:
+        raise ValueError("public gateway and BFF origin differ")
+    if routes[0]["spec"]["http"][0]["retries"]["attempts"] != 0:
+        raise ValueError("public route must not blindly retry application writes")
+    peer = next(item for item in parsed if item["kind"] == "PeerAuthentication")
+    if (
+        peer["spec"]["mtls"]["mode"] != "STRICT"
+        or peer["spec"]["portLevelMtls"].get(9090, {}).get("mode") != "DISABLE"
+    ):
+        raise ValueError(
+            "mesh authentication must preserve the separate monitoring diagnostics path"
+        )
+    tls_servers = [
+        server
+        for server in gateways[0]["spec"]["servers"]
+        if server["port"]["number"] == 443
+    ]
+    if (
+        len(tls_servers) != 1
+        or tls_servers[0]["tls"]
+        != {
+            "mode": "SIMPLE",
+            "credentialName": profiles["gateway"]["credentialSecret"],
+            "minProtocolVersion": "TLSV1_3",
+        }
+        or tls_servers[0]["hosts"] != [hostname]
+    ):
+        raise ValueError(
+            "public HTTPS does not match the declared certificate and hostname"
+        )
+    for kind in ("HorizontalPodAutoscaler", "PodDisruptionBudget"):
+        if environment == "prod" and not any(d["kind"] == kind for d in parsed):
+            raise ValueError(f"production application is missing {kind}")
+
+
+def bootstrap_charts(environment: str, work: Path):
     rendered = []
     charts = ROOT / "deploy/charts"
-    plans = [
-        ("memoryplanet", ROOT / "deploy/memoryplanet", "memoryplanet-app"),
-        ("memoryplanet-foundation", charts / "foundation", "kube-system"),
-        (
-            "memoryplanet-security-profiles",
-            charts / "security-profiles",
-            "istio-system",
-        ),
-        ("memoryplanet-data", charts / "data", "memoryplanet-data"),
-    ]
-    for name, chart, namespace in plans:
-        values = chart / f"values-{environment}.yaml"
-        command("helm", "lint", "--strict", str(chart), "-f", str(values))
-        path = work / f"{name}-{environment}.yaml"
-        parsed = render(name, chart, namespace, [values], path)
+    bootstrap = charts / "bootstrap"
+    bootstrap_values = bootstrap / f"values-{environment}.yaml"
+    command("helm", "lint", "--strict", str(bootstrap), "-f", str(bootstrap_values))
+    profiles = yaml.safe_load(
+        (ROOT / "deploy/memoryplanet" / f"values-{environment}.yaml").read_text()
+    )
+    bootstrap_profiles = yaml.safe_load(
+        (bootstrap / "values.yaml").read_text()
+    ) | yaml.safe_load(bootstrap_values.read_text())
+    data_profiles = yaml.safe_load(
+        (charts / "data" / f"values-{environment}.yaml").read_text()
+    )
+    if (
+        bootstrap_profiles["publicOrigin"]
+        != profiles["web-bff"]["env"]["MP_PUBLIC_ORIGIN"]
+    ):
+        raise ValueError("CORS preparation and public BFF origin differ")
+    if bootstrap_profiles["recoveryEpoch"] != data_profiles["nats"]["recoveryEpoch"]:
+        raise ValueError("database bootstrap and broker recovery epochs differ")
+    for owner, settings in bootstrap_profiles["owners"].items():
+        image = profiles[owner]["image"]
+        if settings["image"] != image["repository"] + ":" + str(image["tag"]):
+            raise ValueError("migration and runtime images differ: " + owner)
+    upgrade_values = work / f"bootstrap-upgrade-{environment}-values.yaml"
+    upgrade_values.write_text("initializePlacement: false\n")
+    for phase, upgrade in (
+        ("databases", False),
+        ("databases", True),
+        ("witness", False),
+        ("geodata", False),
+        ("cors", False),
+    ):
+        stage = "database" if phase == "databases" else phase
+        name = f"memoryplanet-{stage}-bootstrap"
+        path = work / f"{name}-{environment}-{'upgrade' if upgrade else 'install'}.yaml"
+        parsed = render(
+            name,
+            bootstrap,
+            "memoryplanet-app",
+            [bootstrap_values, *([upgrade_values] if upgrade else [])],
+            path,
+            upgrade=upgrade,
+            overrides=(f"phase={phase}",),
+        )
+        jobs = [d for d in parsed if d["kind"] == "Job"]
+        if len(jobs) != (5 if phase == "databases" else 1):
+            raise ValueError("bootstrap did not render every required owner")
+        for job in jobs:
+            pod = job["spec"]["template"]["spec"]
+            if (
+                pod["automountServiceAccountToken"]
+                or pod.get("restartPolicy") != "OnFailure"
+            ):
+                raise ValueError(
+                    "bootstrap must retry without Kubernetes API credentials"
+                )
+            if phase == "cors":
+                (container,) = pod["containers"]
+                if (
+                    container["args"] != ["configure-cors"]
+                    or pod.get("volumes")
+                    or pod.get("initContainers")
+                ):
+                    raise ValueError(
+                        "CORS preparation unexpectedly mounts runtime capabilities"
+                    )
+                if container.get("envFrom") != [
+                    {
+                        "secretRef": {
+                            "name": bootstrap_profiles["cors"][
+                                "existingCredentialSecret"
+                            ]
+                        }
+                    }
+                ]:
+                    raise ValueError(
+                        "CORS preparation does not use its dedicated bucket-policy credentials"
+                    )
+            if phase == "geodata":
+                (fetch,) = pod["initContainers"]
+                (importer,) = pod["containers"]
+                expected_sha = bootstrap_profiles["geodata"]["sha256"]
+                if (
+                    fetch["args"]
+                    != [
+                        "fetch-catalog",
+                        bootstrap_profiles["geodata"]["url"],
+                        expected_sha,
+                        "/tmp/cities500.zip",
+                    ]
+                    or importer["args"]
+                    != ["import-catalog-shards", "/tmp/cities500.zip", expected_sha]
+                    or {m["name"] for m in fetch["volumeMounts"]} != {"work"}
+                ):
+                    raise ValueError(
+                        "catalogue fetch/import ordering or privilege separation differs"
+                    )
+                for role in ("discovery", "discovery-projector"):
+                    if profiles[role]["env"].get("MP_GEONAMES_SHA256") != expected_sha:
+                        raise ValueError(
+                            "Discovery expects a different catalogue version"
+                        )
+            if phase == "databases":
+                owner = job["metadata"]["labels"]["memoryplanet.io/owner"]
+                containers = [*pod.get("initContainers", []), *pod["containers"]]
+                commands = [c["args"][0] for c in containers]
+                if upgrade:
+                    expected_commands = ["migrate-shards"]
+                elif owner == "identity":
+                    expected_commands = ["bootstrap-genesis"]
+                elif owner == "media":
+                    expected_commands = [
+                        "initialize-shards",
+                        "initialize-archive-capacity",
+                        "initialize-quota-policy",
+                        "initialize-quota-coordinator",
+                        "initialize-runtime",
+                    ]
+                else:
+                    expected_commands = ["initialize-shards"]
+                if commands != expected_commands or any(
+                    c.get("envFrom") for c in containers
+                ):
+                    raise ValueError(
+                        "bootstrap commands or privilege separation differ: " + owner
+                    )
         rendered.append((path, parsed))
-        if name == "memoryplanet":
-            dependencies = yaml.safe_load((chart / "Chart.yaml").read_text())[
-                "dependencies"
-            ]
-            aliases = {entry["alias"] for entry in dependencies}
-            deployments = {
-                d["metadata"]["name"] for d in parsed if d["kind"] == "Deployment"
-            }
-            if aliases != deployments:
-                raise ValueError("application roles and rendered Deployments differ")
-            for kind in ("HorizontalPodAutoscaler", "PodDisruptionBudget"):
-                if environment == "prod" and not any(d["kind"] == kind for d in parsed):
-                    raise ValueError(f"production application is missing {kind}")
+    return rendered
 
+
+def cache_charts(environment: str, work: Path):
+    rendered = []
+    charts = ROOT / "deploy/charts"
     chart = charts / "cache"
     values = chart / f"values-{environment}.yaml"
     command("helm", "lint", "--strict", str(chart), "-f", str(values))
@@ -196,6 +434,52 @@ def local_charts(environment: str, work: Path):
     return rendered
 
 
+def local_charts(environment: str, work: Path):
+    rendered = []
+    charts = ROOT / "deploy/charts"
+    plans = [
+        ("memoryplanet", ROOT / "deploy/memoryplanet", "memoryplanet-app"),
+        ("memoryplanet-foundation", charts / "foundation", "kube-system"),
+        (
+            "memoryplanet-security-profiles",
+            charts / "security-profiles",
+            "istio-system",
+        ),
+        ("memoryplanet-data", charts / "data", "memoryplanet-data"),
+        ("memoryplanet-journey-prober", charts / "journey-prober", "monitoring"),
+    ]
+    for name, chart, namespace in plans:
+        values = chart / f"values-{environment}.yaml"
+        command("helm", "lint", "--strict", str(chart), "-f", str(values))
+        path = work / f"{name}-{environment}.yaml"
+        parsed = render(name, chart, namespace, [values], path)
+        rendered.append((path, parsed))
+        if name == "memoryplanet":
+            validate_application(parsed, chart, values, environment)
+
+    rendered.extend(bootstrap_charts(environment, work))
+    rendered.extend(cache_charts(environment, work))
+    return rendered
+
+
+def planned_local_charts(releases: list[dict], work: Path):
+    rendered = []
+    for release in releases:
+        prefix = "terraform-" + release["scenario"] + "-" + release["name"]
+        values = []
+        for index, raw in enumerate(release["values"]):
+            path = work / f"{prefix}-values-{index}.yaml"
+            path.write_text(raw)
+            path.chmod(0o600)
+            values.append(path)
+        path = work / f"{prefix}.yaml"
+        parsed = render(
+            release["name"], release["chart"], release["namespace"], values, path
+        )
+        rendered.append((path, parsed))
+    return rendered
+
+
 def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
     state.mkdir(parents=True, exist_ok=True)
     chart_cache.mkdir(parents=True, exist_ok=True)
@@ -208,6 +492,8 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
     report = {
         "kubernetes_schema": KUBERNETES_VERSION,
         "manifests": [],
+        "database_connections": {},
+        "capacity": {},
         "terraform": "skipped",
         "backends": backends(ROOT),
     }
@@ -223,8 +509,39 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         cloud = variables(ROOT / "infra/terraform", environment)
         if not KUBERNETES_VERSION.startswith(str(cloud["kubernetes_minor"]) + "."):
             raise ValueError("Kubernetes schemas must match the MKS minor version")
-        rendered.extend(official_charts(environment, work, chart_cache))
-        rendered.extend(local_charts(environment, work))
+        official = official_charts(environment, work, chart_cache)
+        rendered.extend(official)
+        local = local_charts(environment, work)
+        applications = next(
+            parsed
+            for path, parsed in local
+            if path.name == f"memoryplanet-{environment}.yaml"
+        )
+        stores = next(
+            parsed
+            for path, parsed in local
+            if path.name == f"memoryplanet-data-{environment}.yaml"
+        )
+        report["database_connections"][environment] = check_connections(
+            applications, stores
+        )
+        installed = [
+            item
+            for path, parsed in official + local
+            if "-upgrade.yaml" not in path.name
+            for item in parsed
+        ]
+        capacity = check_capacity(installed, cloud)
+        capacity_path = work / f"capacity-{environment}.json"
+        capacity_path.write_text(json.dumps(capacity, indent=2) + "\n")
+        report["capacity"][environment] = {
+            "file": capacity_path.name,
+            "scenarios": list(capacity["scenarios"]),
+        }
+        rendered.extend(local)
+    if not skip_terraform:
+        report["terraform"], planned = check_terraform(ROOT, work, command)
+        rendered.extend(planned_local_charts(planned, work))
     for _, parsed in rendered:
         extract(parsed, schemas)
     for path, parsed in rendered:
@@ -252,8 +569,6 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         report["manifests"].append(
             {"file": path.name, "resources": len(parsed), "result": "passed"}
         )
-    if not skip_terraform:
-        report["terraform"] = check_terraform(ROOT, work, command)
     report_path = work / "result.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     (state / "last-run.json").write_text(

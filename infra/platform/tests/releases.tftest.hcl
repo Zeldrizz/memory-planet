@@ -1,0 +1,128 @@
+# Evaluate real HCL inputs without a Kubernetes API or cloud credentials.
+# Provider mocks prove value binding, not Helm installation or readiness.
+mock_provider "helm" {}
+
+variables {
+  environment            = "dev"
+  kubeconfig_path        = "/offline/config"
+  kube_context           = "offline"
+  monitoring_values_file = "monitoring-values-dev.yaml"
+  ingress_ip             = "192.0.2.20"
+}
+
+run "foundation_before_credentials" {
+  command = plan
+  assert {
+    condition     = length(helm_release.application) == 0 && length(helm_release.data) == 0 && length(helm_release.database_bootstrap) == 0
+    error_message = "An initial foundation-only plan must not launch application data or runtime."
+  }
+}
+
+run "development_release_inputs" {
+  command = plan
+  variables {
+    deploy_workloads   = true
+    image_registry     = "registry.example.test/team"
+    image_tag          = "2.3.4"
+    image_pull_secrets = ["registry-credentials"]
+    public_hostname    = "memories.dev.example.test"
+    public_tls_secret  = "public-certificate"
+    geodata_sha256     = "1111111111111111111111111111111111111111111111111111111111111111"
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.application[0].values[1]).discovery.image.repository == "registry.example.test/team/memory-planet-discovery" &&
+      yamldecode(helm_release.application[0].values[1]).discovery.image.tag == "2.3.4" &&
+      yamldecode(helm_release.database_bootstrap[0].values[1]).owners.discovery.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
+      yamldecode(helm_release.data[0].values[1]).nats.bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
+      yamldecode(helm_release.cache_config[0].values[1]).bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4"
+    )
+    error_message = "Runtime, migration, broker and cache preparation must use one released Discovery image."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.application[0].values[1]).discovery.env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
+      yamldecode(helm_release.application[0].values[1])["discovery-projector"].env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
+      yamldecode(helm_release.geodata_bootstrap[0].values[1]).geodata.sha256 == var.geodata_sha256 &&
+      yamldecode(helm_release.application[0].values[1])["web-bff"].env.MP_PUBLIC_ORIGIN == "https://memories.dev.example.test" &&
+      yamldecode(helm_release.cors_bootstrap[0].values[1]).publicOrigin == "https://memories.dev.example.test" &&
+      yamldecode(helm_release.application[0].values[1]).gateway.credentialSecret == "public-certificate"
+    )
+    error_message = "Catalogue version, public origin, CORS and gateway certificate must agree across releases."
+  }
+  assert {
+    condition = (
+      length(helm_release.application) == 1 && helm_release.application[0].timeout == 3600 &&
+      helm_release.database_bootstrap[0].wait_for_jobs && helm_release.geodata_bootstrap[0].wait_for_jobs &&
+      helm_release.witness_bootstrap[0].wait_for_jobs && helm_release.cors_bootstrap[0].wait_for_jobs &&
+      yamldecode(helm_release.application[0].values[1])["media-codec"].imagePullSecrets[0].name == "registry-credentials"
+    )
+    error_message = "Preparation Jobs must be awaited and private registry credentials must reach every workload role."
+  }
+}
+
+run "production_uses_one_epoch" {
+  command = plan
+  variables {
+    environment            = "prod"
+    monitoring_values_file = "monitoring-values-prod.yaml"
+    deploy_workloads       = true
+    initialize_placement   = false
+  }
+  assert {
+    condition = (
+      length(helm_release.cache_zone_3) == 1 && length(helm_release.cache_bootstrap) == 1 &&
+      yamldecode(helm_release.database_bootstrap[0].values[1]).initializePlacement == false &&
+      yamldecode(helm_release.application[0].values[1]).identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[0]).recoveryEpoch &&
+      yamldecode(helm_release.application[0].values[1])["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[0]).recoveryEpoch
+    )
+    error_message = "Production runtime and migration preparation must share an epoch without reinitializing bucket placement."
+  }
+}
+
+run "explicit_configuration_revision_reaches_pods" {
+  command = plan
+  variables {
+    deploy_workloads   = true
+    bootstrap_revision = "configuration-2"
+  }
+  assert {
+    condition = (
+      startswith(yamldecode(helm_release.application[0].values[1]).identity.deploymentRevision, "configuration-2-") &&
+      startswith(yamldecode(helm_release.application[0].values[1])["media-codec"].deploymentRevision, "configuration-2-") &&
+      startswith(yamldecode(helm_release.data[0].values[1]).deploymentRevision, "configuration-2-") &&
+      startswith(yamldecode(helm_release.cache_config[0].values[1]).deploymentRevision, "configuration-2-")
+    )
+    error_message = "An explicit configuration revision must change pod templates even if Secret names and image tags stay the same."
+  }
+}
+
+run "journeys_after_verified_accounts" {
+  command = plan
+  variables {
+    deploy_workloads      = true
+    deploy_journey_prober = true
+    image_registry        = "registry.example.test/team"
+    image_tag             = "2.3.4"
+    journey_config_secret = "verified-control-accounts"
+  }
+  assert {
+    condition = (
+      length(helm_release.journey_prober) == 1 &&
+      helm_release.journey_prober[0].namespace == "monitoring" &&
+      yamldecode(helm_release.journey_prober[0].values[1]).configSecret == "verified-control-accounts" &&
+      yamldecode(helm_release.journey_prober[0].values[1]).image.repository == "registry.example.test/team/memory-planet-journey-prober" &&
+      yamldecode(helm_release.journey_prober[0].values[1]).image.tag == "2.3.4"
+    )
+    error_message = "The explicitly enabled prober must use the released image and private configuration Secret."
+  }
+}
+
+run "journeys_cannot_precede_application" {
+  command = plan
+  variables {
+    deploy_workloads      = false
+    deploy_journey_prober = true
+  }
+  expect_failures = [helm_release.journey_prober]
+}

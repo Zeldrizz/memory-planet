@@ -1,0 +1,21 @@
+image:
+  repository: ghcr.io/zeldrizz/memory-planet-journey-prober
+  tag: 1.0.0
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# prober.json contains two existing verified ordinary control accounts and the
+# independent backup credentials. Create the Secret outside Terraform state.
+configSecret: journey-control
+controlNamespace: 31efb762-072e-5fb7-aa69-6d3ad4253475
+deploymentRevision: initial
+storage:
+  storageClassName: fast-retain
+  size: 1Gi
+nodeSelector:
+  memoryplanet.io/workload: data
+resources:
+  requests: {cpu: 50m, memory: 96Mi, ephemeral-storage: 16Mi}
+  limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 32Mi}
+preparationResources:
+  requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 16Mi}
+  limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 32Mi}

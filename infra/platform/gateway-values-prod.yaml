@@ -1,0 +1,36 @@
+replicaCount: 3
+autoscaling:
+  enabled: false
+resources:
+  requests:
+    cpu: 350m
+    memory: 256Mi
+  limits:
+    cpu: '2'
+    memory: 1Gi
+service:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  annotations:
+    loadbalancer.openstack.org/keep-floatingip: 'true'
+  ports:
+  - name: http2
+    port: 80
+    targetPort: 8080
+  - name: https
+    port: 443
+    targetPort: 8443
+topologySpreadConstraints:
+- maxSkew: 1
+  topologyKey: topology.kubernetes.io/zone
+  whenUnsatisfiable: DoNotSchedule
+  labelSelector:
+    matchLabels:
+      istio: ingressgateway
+  nodeAffinityPolicy: Honor
+  nodeTaintsPolicy: Honor
+terminationGracePeriodSeconds: 60
+podDisruptionBudget:
+  maxUnavailable: 1
+nodeSelector:
+  memoryplanet.io/workload: data

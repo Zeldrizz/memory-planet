@@ -9,7 +9,7 @@ import yaml
 
 from config import Inputs, variables
 from schemas import documents, extract, json_schema
-from terraform import backends
+from terraform import backends, local_release_inputs, check_node_groups
 
 
 class HelmInputsTest(unittest.TestCase):
@@ -149,6 +149,33 @@ spec:
                 extract(documents(raw.replace("[=, other]", "[different]")), target)
 
 
+class NodeGroupsTest(unittest.TestCase):
+    def test_group_chunks_reconcile_with_zone_and_pool_counts(self):
+        value = {
+            "nodes_per_zone": 28,
+            "cpus": 32,
+            "memory_mb": 131072,
+            "boot_disk_gb": 100,
+            "workload": "application",
+        }
+        supplied = {"zones": ["a", "b"], "node_groups": {"application": value}}
+        groups = {
+            f"application-{zone}-{index}": value
+            | {"pool": "application", "zone": zone, "count": count}
+            for zone in supplied["zones"]
+            for index, count in enumerate((15, 13))
+        }
+        self.assertEqual(
+            check_node_groups(groups, supplied),
+            {"groups": 4, "nodes": 56, "maximum_group_size": 15},
+        )
+        for count in (0, 16, 14):
+            changed = {key: item.copy() for key, item in groups.items()}
+            changed["application-a-0"]["count"] = count
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                check_node_groups(changed, supplied)
+
+
 class BackendLayoutTest(unittest.TestCase):
     def test_separate_states_and_locking_are_required(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -174,6 +201,48 @@ use_lockfile = true
                 with self.assertRaises(ValueError):
                     backends(root)
 
+
+class PlannedHelmInputsTest(unittest.TestCase):
+    def test_computed_overlays_reach_the_renderer_and_unknown_modes_fail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            module = root / "infra/platform"
+            module.mkdir(parents=True)
+            chart = root / "deploy/application"
+            chart.mkdir(parents=True)
+            after = {
+                "name": "application",
+                "namespace": "app",
+                "chart": "../../deploy/application",
+                "values": ["image: default", "image: released"],
+            }
+            resource = {
+                "type": "helm_release",
+                "mode": "managed",
+                "change": {"after": after},
+            }
+            event = {
+                "type": "test_plan",
+                "@testrun": "development",
+                "test_plan": {"resource_changes": [resource]},
+            }
+            output = json.dumps(event)
+            result = local_release_inputs(output, module)
+            self.assertEqual(result[0]["chart"], chart)
+            self.assertEqual(result[0]["values"], ["image: default", "image: released"])
+            for key, value in (
+                ("set", [{"name": "hidden", "value": "override"}]),
+                ("postrender", [{"binary_path": "/unknown"}]),
+                ("values", [None]),
+                ("chart", "../../../outside"),
+            ):
+                with self.subTest(key=key):
+                    changed = dict(after) | {key: value}
+                    resource["change"]["after"] = changed
+                    with self.assertRaises(ValueError):
+                        local_release_inputs(json.dumps(event), module)
+            with self.assertRaisesRegex(ValueError, "no local"):
+                local_release_inputs(json.dumps({"type": "test_summary"}), module)
 
 if __name__ == "__main__":
     unittest.main()
