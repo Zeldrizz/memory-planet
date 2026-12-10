@@ -31,6 +31,7 @@ type mutationHTTP struct {
 	creates, admissions, deletes int
 	creationKeys                 []string
 	frozen                       []byte
+	privateID                    string
 	operationID                  string
 	extra                        []summary
 }
@@ -51,6 +52,8 @@ func (h *mutationHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == "GET" && r.URL.Path == "/api/v1/access-categories/"+h.privateID:
+		json.NewEncoder(w).Encode(category{ID: h.privateID, Private: true, Version: 1, Groups: []string{}})
 	case r.Method == "POST" && r.URL.Path == "/api/v1/memories":
 		h.creates++
 		h.creationKeys = append(h.creationKeys, r.Header.Get("Idempotency-Key"))
@@ -139,6 +142,7 @@ func mutationFixture(t *testing.T) (*Mutations, *mutationHTTP, func() *Mutations
 	}
 	owner, reader := client(b.OwnerID, "owner@example.test"), client(readerID, "reader@example.test")
 	f := MutationFixture{Version: 1, Namespace: b.Namespace, OwnerID: b.OwnerID, ReaderID: readerID, TagID: uuid.NewString(), PrivateCategoryID: uuid.NewString(), AccessCategoryID: uuid.NewString(), GroupID: uuid.NewString(), AccessRecord: Record{ID: uuid.NewString(), Title: "Access probe " + b.Namespace, Body: "saved", Point: b.Records[0].Point}}
+	h.privateID = f.PrivateCategoryID
 	path := filepath.Join(t.TempDir(), "mutations.db")
 	clock := journey.SlotStart(time.Now()).Add(time.Second)
 	open := func() *Mutations {

@@ -121,6 +121,15 @@ func (m *Mutations) Run(ctx context.Context, which journey.Scenario, slot time.T
 			return pending.Outcome{}, err
 		}
 	}
+	if which != journey.Access {
+		var private category
+		if _, err := m.owner.JSON(ctx, "GET", "/api/v1/access-categories/"+m.fixture.PrivateCategoryID, nil, &private, publicapi.Call{}); err != nil {
+			return pending.Outcome{}, err
+		}
+		if private.ID != m.fixture.PrivateCategoryID || !private.Private || len(private.Groups) != 0 {
+			return pending.Outcome{}, ErrFixture
+		}
+	}
 	// Authentication may cross a boundary. A caller must schedule the next slot
 	// rather than write an intent with an invalid creation/slot relationship.
 	now = m.now().UTC()
