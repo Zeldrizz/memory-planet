@@ -646,6 +646,7 @@ journalCheckpoint:
       cpu: '1'
       memory: 768Mi
       ephemeral-storage: 128Mi
+  existingConfigSecret: privacy-journal-control
 gateway:
   enabled: true
   namespace: istio-ingress

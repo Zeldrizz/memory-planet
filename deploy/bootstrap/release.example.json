@@ -47,6 +47,13 @@
       "endpoint": "https://s3.ru-1.storage.selcloud.ru",
       "accessKey": "",
       "secretKey": ""
+    },
+    "witnessControl": {
+      "region": "ru-1",
+      "bucket": "example-witness",
+      "endpoint": "https://s3.ru-1.storage.selcloud.ru",
+      "accessKey": "",
+      "secretKey": ""
     }
   },
   "journal": {

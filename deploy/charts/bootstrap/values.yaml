@@ -34,8 +34,7 @@ owners:
     existingMigrationSecret: archives-migration
 witness:
   image: ghcr.io/zeldrizz/memory-planet-privacy-journal:1.0.0
-  existingConfigSecret: privacy-journal-config
-
+  existingConfigSecret: privacy-journal-control
 geodata:
   url: https://download.geonames.org/export/dump/cities500.zip
   sha256: 75f912ddb8d04f9d3d053523b2878ee7c3cb161a3b6884469ea059636b37b37c

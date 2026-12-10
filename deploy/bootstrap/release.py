@@ -20,7 +20,7 @@ from pathlib import Path
 from files import directory, lock, read, sync_directory, sync_tree, write
 from material import validate as validate_bootstrap
 from prepare import apply, kubectl
-from release_config import Inputs, load, obj
+from release_config import Inputs, load, obj, validate_cloud_storage
 from release_material import (
     peers,
     peer_secrets,
@@ -234,13 +234,23 @@ def main() -> int:
     parser.add_argument("--initial-placement", action="store_true")
     parser.add_argument("--context")
     parser.add_argument(
+        "--cloud-inputs",
+        type=Path,
+        help="Public storage_release_inputs JSON from the cloud state; required for apply",
+    )
+    parser.add_argument(
         "--peer-region",
         choices=("ru-6", "ru-1"),
         help="Apply only one regional peer bundle, never application credentials",
     )
     args = parser.parse_args()
     os.umask(0o077)
-    for path in (args.authority, args.inputs, args.directory):
+    for path in (
+        args.authority,
+        args.inputs,
+        args.directory,
+        *((args.cloud_inputs,) if args.cloud_inputs else ()),
+    ):
         if path.expanduser().is_symlink() or path.expanduser().resolve().is_relative_to(
             ROOT
         ):
@@ -259,12 +269,16 @@ def main() -> int:
         parser.error("authority and release directories must be separate")
     if (args.action == "apply") != bool(args.context):
         parser.error("--context is required exactly for apply")
+    if args.action == "apply" and not args.cloud_inputs:
+        parser.error("--cloud-inputs is required before installing runtime credentials")
     if args.peer_region and args.action != "apply":
         parser.error("--peer-region only applies to apply")
     if args.initial_placement and args.action != "assemble":
         parser.error("--initial-placement only applies to assemble")
     try:
         inputs = load(args.inputs.expanduser().resolve())
+        if args.cloud_inputs:
+            validate_cloud_storage(inputs, args.cloud_inputs.expanduser().resolve())
         if args.action == "assemble":
             metadata, resources = assemble(
                 target,

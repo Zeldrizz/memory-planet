@@ -20,7 +20,7 @@ from files import read, write
 from material import openssl
 from prepare import initialize
 from release import assemble, validate, require_peer_region, peer_bundle
-from release_config import Inputs, load
+from release_config import Inputs, load, validate_cloud_storage
 from release_material import ROOT, public_certificate
 
 
@@ -60,6 +60,7 @@ def example(certificate: Path, key: Path) -> dict:
             "cors": store("ru-6", "example-media", "cors"),
             "backup": store("ru-1", "example-backup", "backup"),
             "witness": store("ru-1", "example-witness", "witness"),
+            "witnessControl": store("ru-1", "example-witness", "witness-control"),
         },
         "journal": {
             "ledgerID": "f144beaa-f9a2-467d-8daf-9f951423b43a",
@@ -292,6 +293,46 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requested journal region"):
                 require_peer_region("primary-context", "ru-1")
             self.assertTrue(all(call.args[1] == "get" for call in api.call_args_list))
+
+    def test_witness_runtime_never_receives_authority_control_credentials(self):
+        projected = catalogues.unpack(self.resources)
+        runtime = projected["memoryplanet-app", "privacy-journal-config"]
+        control = projected["memoryplanet-app", "privacy-journal-control"]
+        self.assertEqual(set(control), {"witness.json", "witness-credentials.json"})
+        self.assertEqual(runtime["witness.json"], control["witness.json"])
+        runtime_keys = json.loads(runtime["witness-credentials.json"])
+        control_keys = json.loads(control["witness-credentials.json"])
+        self.assertEqual(runtime_keys["access_key"], "test-witness")
+        self.assertEqual(control_keys["access_key"], "test-witness-control")
+        for value in runtime.values():
+            self.assertNotIn(control_keys["access_key"].encode(), value)
+            self.assertNotIn(control_keys["secret_key"].encode(), value)
+
+    def test_runtime_storage_must_match_public_cloud_outputs(self):
+        cloud = {"journal_ledger_id": self.data["journal"]["ledgerID"]}
+        for name in ("media", "backup", "witness"):
+            cloud[name] = {
+                key: self.data["storage"][name][key]
+                for key in ("endpoint", "region", "bucket")
+            }
+        cloud["annual"] = {
+            "endpoint": "https://s3.ru-1.storage.selcloud.ru",
+            "region": "ru-1",
+            "bucket": "example-annual",
+        }
+        path = Path(self.working.name) / "cloud-storage.json"
+        write(path, json.dumps(cloud))
+        validate_cloud_storage(self.inputs, path)
+        changed = copy.deepcopy(cloud)
+        changed["journal_ledger_id"] = "cf7d5c56-a6f1-4717-9566-ddd44fdcf6ee"
+        path.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "policy ledger"):
+            validate_cloud_storage(self.inputs, path)
+        changed = copy.deepcopy(cloud)
+        changed["backup"]["bucket"] = "different-database-backups"
+        path.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "cloud bucket"):
+            validate_cloud_storage(self.inputs, path)
 
     def test_browser_csp_contains_media_and_configured_map_origin(self):
         projected = catalogues.unpack(self.resources)

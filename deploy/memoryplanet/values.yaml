@@ -1,5 +1,6 @@
 journalCheckpoint:
   enabled: false
+  existingConfigSecret: privacy-journal-control
 gateway:
   enabled: false
   namespace: istio-ingress

@@ -101,7 +101,9 @@ def validate_smtp(value: object) -> None:
 
 
 def validate_stores(value: object) -> None:
-    stores = obj(value, {"media", "cors", "backup", "witness"}, "storage")
+    stores = obj(
+        value, {"media", "cors", "backup", "witness", "witnessControl"}, "storage"
+    )
     for name, item in stores.items():
         storage(item, "storage." + name)
     if stores["media"]["region"] != "ru-6" or stores["backup"]["region"] != "ru-1":
@@ -111,8 +113,17 @@ def validate_stores(value: object) -> None:
         for key in ("endpoint", "region", "bucket")
     ):
         raise ValueError("CORS credentials must address the same media bucket")
+    if stores["witness"]["region"] != "ru-1" or any(
+        stores["witnessControl"][key] != stores["witness"][key]
+        for key in ("endpoint", "region", "bucket")
+    ):
+        raise ValueError(
+            "witness control credentials must address the same independent witness bucket"
+        )
     if len({item["accessKey"] for item in stores.values()}) != len(stores):
-        raise ValueError("runtime, CORS, backup and witness need distinct credentials")
+        raise ValueError(
+            "runtime, CORS, backup, witness and witness control need distinct credentials"
+        )
     if stores["witness"]["bucket"] in {
         stores["media"]["bucket"],
         stores["backup"]["bucket"],
@@ -166,17 +177,18 @@ class Inputs:
         ).hexdigest()
 
 
-def load(path: Path) -> Inputs:
-    def unique(pairs):
-        value = {}
-        for key, item in pairs:
-            if key in value:
-                raise ValueError("duplicate field in private release input")
-            value[key] = item
-        return value
+def unique_fields(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate field in deployment input")
+        value[key] = item
+    return value
 
+
+def load(path: Path) -> Inputs:
     try:
-        value = json.loads(read(path, 256 << 10), object_pairs_hook=unique)
+        value = json.loads(read(path, 256 << 10), object_pairs_hook=unique_fields)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("invalid private release JSON") from error
     fields = {
@@ -247,3 +259,35 @@ def load(path: Path) -> Inputs:
         read(resolve("certificateFile"), 128 << 10),
         read(resolve("keyFile"), 64 << 10),
     )
+
+
+def validate_cloud_storage(inputs: Inputs, path: Path) -> None:
+    """Bind runtime storage and authority to the actual public cloud outputs."""
+    try:
+        cloud = json.loads(read(path, 64 << 10), object_pairs_hook=unique_fields)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("invalid public cloud storage JSON") from error
+    cloud = obj(
+        cloud,
+        {"journal_ledger_id", "media", "backup", "witness", "annual"},
+        "cloud storage outputs",
+    )
+    if cloud["journal_ledger_id"] != inputs.data["journal"]["ledgerID"]:
+        raise ValueError("cloud policy ledger differs from the runtime witness ledger")
+    for name in ("media", "backup", "witness", "annual"):
+        store = obj(
+            cloud[name], {"endpoint", "region", "bucket"}, "public cloud storage"
+        )
+        expected_region = "ru-6" if name == "media" else "ru-1"
+        if (
+            store["region"] != expected_region
+            or store["endpoint"]
+            != "https://s3." + expected_region + ".storage.selcloud.ru"
+            or not isinstance(store["bucket"], str)
+            or not BUCKET.fullmatch(store["bucket"])
+        ):
+            raise ValueError("invalid Selectel cloud storage output")
+        if name != "annual" and any(
+            store[key] != inputs.data["storage"][name][key] for key in store
+        ):
+            raise ValueError("cloud bucket differs from the selected runtime storage")

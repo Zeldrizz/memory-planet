@@ -161,6 +161,23 @@ def primary_secrets(inputs: Inputs, metadata: dict, base: list[dict]) -> list[di
             metadata,
         )
     )
+    control = data["storage"]["witnessControl"]
+    result.append(
+        object_secret(
+            "privacy-journal-control",
+            APP_NAMESPACE,
+            {
+                "witness.json": encoded(config),
+                "witness-credentials.json": encoded(
+                    {
+                        "access_key": control["accessKey"],
+                        "secret_key": control["secretKey"],
+                    }
+                ),
+            },
+            metadata,
+        )
+    )
     result.append(
         object_secret(
             "memoryplanet-public-tls",

@@ -155,6 +155,27 @@ def check(root: Path, work: Path, command) -> tuple[list[dict], list[dict]]:
             )
         results.append({"module": relative, "validate": "passed"})
 
+        if relative == "infra/terraform":
+            output = command(
+                "terraform",
+                f"-chdir={module}",
+                "test",
+                "-filter=tests/regional.tftest.hcl",
+                "-filter=tests/storage.tftest.hcl",
+                "-json",
+                environment=environment,
+            )
+            plan_log = work / "cloud-component-inputs.jsonl"
+            plan_log.write_text(output)
+            plan_log.chmod(0o600)
+            results.append(
+                {
+                    "module": relative,
+                    "cloud_input_tests": "passed",
+                    "scope": "mock-provider cluster/network graphs and S3 policy JSON; not cloud API behavior",
+                }
+            )
+
         if relative == "infra/platform":
             output = command(
                 "terraform",

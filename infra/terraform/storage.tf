@@ -34,34 +34,80 @@ resource "aws_s3_bucket_versioning" "backup" {
   }
 }
 
+resource "aws_s3_bucket" "witness" {
+  provider      = aws.backup
+  bucket        = "${var.bucket_prefix}-${var.environment}-journal-witness"
+  force_destroy = false
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_s3_bucket_versioning" "witness" {
+  provider = aws.backup
+  bucket   = aws_s3_bucket.witness.id
+  versioning_configuration { status = "Enabled" }
+}
+
+resource "aws_s3_bucket" "annual" {
+  provider      = aws.backup
+  bucket        = "${var.bucket_prefix}-${var.environment}-journey-annual"
+  force_destroy = false
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_s3_bucket_versioning" "annual" {
+  provider = aws.backup
+  bucket   = aws_s3_bucket.annual.id
+  versioning_configuration { status = "Enabled" }
+}
+
 resource "aws_s3_bucket_policy" "media" {
-  provider = aws.primary
-  bucket   = aws_s3_bucket.media.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "DenyUnencryptedTransport"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [aws_s3_bucket.media.arn, "${aws_s3_bucket.media.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
-  })
+  provider   = aws.primary
+  bucket     = aws_s3_bucket.media.id
+  policy     = jsonencode(local.storage_policies.media)
+  depends_on = [aws_s3_bucket_versioning.media]
+  lifecycle {
+    precondition {
+      condition     = var.s3_user_ids != null
+      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "backup" {
-  provider = aws.backup
-  bucket   = aws_s3_bucket.backup.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "DenyUnencryptedTransport"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [aws_s3_bucket.backup.arn, "${aws_s3_bucket.backup.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
-  })
+  provider   = aws.backup
+  bucket     = aws_s3_bucket.backup.id
+  policy     = jsonencode(local.storage_policies.backup)
+  depends_on = [aws_s3_bucket_versioning.backup]
+  lifecycle {
+    precondition {
+      condition     = var.s3_user_ids != null
+      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "witness" {
+  provider   = aws.backup
+  bucket     = aws_s3_bucket.witness.id
+  policy     = jsonencode(local.storage_policies.witness)
+  depends_on = [aws_s3_bucket_versioning.witness]
+  lifecycle {
+    precondition {
+      condition     = var.s3_user_ids != null && var.journal_ledger_id != ""
+      error_message = "Перед политиками S3 задайте ID служебных пользователей и UUID журнала."
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "annual" {
+  provider   = aws.backup
+  bucket     = aws_s3_bucket.annual.id
+  policy     = jsonencode(local.storage_policies.annual)
+  depends_on = [aws_s3_bucket_versioning.annual]
+  lifecycle {
+    precondition {
+      condition     = var.s3_user_ids != null
+      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+    }
+  }
 }

@@ -170,6 +170,19 @@ def validate_application(
         raise ValueError(
             "each application role needs exactly one private ServiceMonitor"
         )
+    checkpoint = [
+        item
+        for item in parsed
+        if item["kind"] == "CronJob"
+        and item["metadata"]["name"] == "privacy-journal-checkpoint"
+    ]
+    for item in checkpoint:
+        pod = item["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        (keys,) = [v for v in pod["volumes"] if v["name"] == "keys"]
+        if keys["secret"]["secretName"] != "privacy-journal-control":
+            raise ValueError(
+                "checkpoint publication must not reuse live append credentials"
+            )
     for name in deployments:
         monitor = monitors[name]["spec"]
         expected = {
@@ -425,6 +438,15 @@ def bootstrap_charts(environment: str, work: Path):
                 ]:
                     raise ValueError(
                         "CORS preparation does not use its dedicated bucket-policy credentials"
+                    )
+            if phase == "witness":
+                (volume,) = pod["volumes"]
+                if (
+                    volume.get("secret", {}).get("secretName")
+                    != "privacy-journal-control"
+                ):
+                    raise ValueError(
+                        "witness initialization requires separate authority-control credentials"
                     )
             if phase == "geodata":
                 (fetch,) = pod["initContainers"]

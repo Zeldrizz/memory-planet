@@ -56,14 +56,19 @@ terraform -chdir=infra/terraform output -json platform_network_inputs \
 DNS-имена реплик из закрытых входных параметров должны разрешаться в эти адреса. После [сборки первоначальной конфигурации](0010-staged-deployment.md#закрытая-конфигурация-первоначального-запуска) загружаются два набора:
 
 ```bash
+terraform -chdir=infra/terraform output -json storage_release_inputs \
+  > "$MP_RELEASE_DIR/cloud-storage.json"
+
 python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$KUBE_CONTEXT"
 
 python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$REGIONAL_KUBE_CONTEXT" --peer-region ru-1
 
 terraform -chdir=infra/platform plan \
@@ -86,3 +91,5 @@ terraform -chdir=infra/platform plan \
 Размер файловых томов учитывает годовой поток порядка миллиона конвертов в сутки и число файлов, а не только их полезные байты. Фактическое число inode, скорость `fsync`, заполнение и время аудита проверяются на выделенных томах перед приемкой. Предварительный объем тома не доказывает срок восстановления.
 
 Эта конфигурация задает две региональные файловые копии. Полное восстановление площадки дополнительно требует независимой истории witness, доступных SQL/WAL и объектов, изоляции прежних писателей, сверки манифеста восстановления и проверки всех пользовательских сценариев перед открытием трафика. Эти условия проверяются отдельно от успешного рендера чартов.
+
+Права служебных пользователей S3, отдельные ключи управления witness и сверка cloud-параметров описаны в [схеме доступа к бакетам](0013-object-storage-permissions.md).

@@ -81,7 +81,7 @@ spec:
           volumes:
             - name: keys
               secret:
-                secretName: {{ required "journal witness Secret is required" $journal.existingKeysSecret }}
+                secretName: {{ required "journal witness control Secret is required" .Values.journalCheckpoint.existingConfigSecret }}
                 defaultMode: 0440
                 items:
                   - {key: witness.json, path: witness.json}

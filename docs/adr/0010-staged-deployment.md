@@ -95,9 +95,13 @@ python3 deploy/bootstrap/release.py check \
 После установки foundation и проверки выбранного Kubernetes-контекста Secret загружаются отдельно:
 
 ```bash
+terraform -chdir=infra/terraform output -json storage_release_inputs \
+  > "$MP_RELEASE_DIR/cloud-storage.json"
+
 python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$KUBE_CONTEXT"
 
 terraform -chdir=infra/platform plan \
@@ -140,3 +144,5 @@ terraform -chdir=infra/platform plan \
 [Проверка платформы](../../tools/platform/check.py) строит манифесты dev и prod и проверяет их по схемам Kubernetes и CRD установленных операторов. В расчет размещения входят одноразовые задания подготовки вместе с постоянными компонентами. Дополнительно Helm получает значения из планов Terraform: проверяются итоговые имена образов, ссылки на Secret и остальные вычисленные параметры каждого локального релиза.
 
 [Сценарии Terraform](../../infra/platform/tests/releases.tftest.hcl) вычисляют реальные HCL-выражения с подмененным Helm-провайдером. Проверяются отключение прикладного этапа до загрузки учетных данных, согласованность версий образов, публичного origin, SHA256 справочника и эпохи. Такая проверка не обращается к облачному API и не подтверждает готовность настоящего кластера. Возможности этой проверки описаны в [документации Terraform](https://developer.hashicorp.com/terraform/language/tests/mocking).
+
+Права служебных пользователей S3, отдельные ключи управления witness и сверка cloud-параметров описаны в [схеме доступа к бакетам](0013-object-storage-permissions.md).

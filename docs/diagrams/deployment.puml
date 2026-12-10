@@ -47,7 +47,9 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
     ContainerDb(objects, "Оригиналы и производные файлы", "Managed S3 ru-6", "Подписанные PUT; выдача приватного файла через свежую проверку прав")
   }
   Deployment_Node(backupregion, "Резервный регион ru-1", "Независимая площадка") {
-    ContainerDb(backups, "Независимые копии и свидетель", "Managed S3 ru-1", "WAL, резервные данные, журнал квитанций и годовые суммы")
+    ContainerDb(backups, "Копии PostgreSQL и WAL", "Managed S3 ru-1 · backup bucket", "Префикс postgres/; отдельный ключ резервного копирования")
+    ContainerDb(witnessobjects, "Независимая история ограничений", "Managed S3 ru-1 · journal-witness bucket", "Разные ключи рабочих подтверждений и управления эпохой")
+    ContainerDb(annualobjects, "Годовые суммы проверок", "Managed S3 ru-1 · journey-annual bucket", "Пробер только создает снимки; чтение отдельной ролью восстановления")
     Deployment_Node(regionalmks, "MKS memoryplanet-prod-regional", "ru-1a · HIGH_AVAILABILITY в одной зоне", "Два worker по 8 vCPU / 32 ГиБ; отдельные сеть и приватный API") {
       ContainerDb(jru1, "Региональная копия журнала ru-1", "Go · mTLS · StatefulSet ×1", "Retain PVC 8 ТиБ fast.ru-1; отдельный балансировщик TCP 443")
       Container(regionalmonitoring, "Prometheus ru-1 ×2", "Prometheus Operator · ServiceMonitor", "Разные worker-ноды; локальная диагностика реплики")
@@ -72,12 +74,12 @@ Rel(journal, jru6, "Совпадающая fsync-квитанция", "mTLS 1.3"
 Rel(journal, jru1, "Совпадающая fsync-квитанция", "mTLS 1.3 / 443")
 Rel(monitoring, jru6, "Метрики реплики", "HTTP 9090 внутри кластера")
 Rel(regionalmonitoring, jru1, "Метрики реплики", "HTTP 9090 внутри кластера")
-Rel(journal, backups, "Свидетельство устойчивого подтверждения", "S3 / TLS 1.3")
+Rel(journal, witnessobjects, "Свидетельство устойчивого подтверждения", "S3 / TLS 1.3")
 Rel(appnodes, objects, "Media, codec и archives работают с файлами", "S3 / HTTPS")
 Rel(browser, objects, "Передача частей оригинала", "Подписанный HTTPS PUT")
 Rel(postgres, backups, "WAL и базовые копии", "S3 / HTTPS")
 prober -[norank,dashed]-> lb : Шесть сценариев через публичный HTTPS
-Rel(prober, backups, "Независимая копия годовых сумм", "S3 / TLS 1.3")
+Rel(prober, annualobjects, "Независимая копия годовых сумм", "S3 / TLS 1.3")
 monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
 monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
 Rel(browser, edge, "Публичные тайлы", "HTTPS")
