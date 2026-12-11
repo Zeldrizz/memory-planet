@@ -10,7 +10,7 @@ WITH work AS (
 	SELECT j.id, u.owner_id, max(w.not_before) FILTER(WHERE w.state<>'SETTLED') AS not_before
 	FROM app.jobs j JOIN app.upload_sessions u ON u.id=j.aggregate_id
 	LEFT JOIN app.storage_writes w ON w.blob_id=u.blob_id
-	WHERE ` + ordinaryTransfer + `
+	WHERE ` + transferWork + `
 	GROUP BY j.id,u.owner_id
 	UNION ALL
 	SELECT j.id, a.owner_id, max(w.not_before) FILTER(WHERE w.state<>'SETTLED')

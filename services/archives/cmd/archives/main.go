@@ -31,6 +31,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		defer cancel()
 		return migrations.Apply(deadline, os.Getenv("MP_DATABASE_URL"))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "stage-legacy" {
+		return stageLegacy(ctx, os.Args[2:], os.Stdout)
+	}
 	if handled, err := initializeShard(ctx, os.Args[1:]); handled {
 		return err
 	}

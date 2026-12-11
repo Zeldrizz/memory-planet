@@ -19,11 +19,12 @@ type Target struct {
 }
 
 type Result struct {
-	Attachments    uint64 `json:"attachments"`
-	PendingUploads uint64 `json:"pending_uploads,omitempty"`
-	Processing     uint64 `json:"processing,omitempty"`
-	Objects        uint64 `json:"objects"`
-	Bytes          uint64 `json:"bytes"`
+	Attachments    uint64  `json:"attachments"`
+	PendingUploads uint64  `json:"pending_uploads,omitempty"`
+	Processing     uint64  `json:"processing,omitempty"`
+	Archives       *uint64 `json:"archives,omitempty"`
+	Objects        uint64  `json:"objects"`
+	Bytes          uint64  `json:"bytes"`
 }
 
 type shardPair struct {

@@ -64,7 +64,7 @@ func resourceOwners() shardstage.Projection {
 }
 
 func projections(epoch string) []shardstage.Projection {
-	return []shardstage.Projection{
+	return append([]shardstage.Projection{
 		resourceOwners(),
 		subjects(),
 		owned("owner_revisions", "owner_id", "owner_id", "owner_id spatial_revision"),
@@ -97,5 +97,5 @@ func projections(epoch string) []shardstage.Projection {
 		workflowAttempts(),
 		owned("audit_events", "owner_id", "id", `
 		id owner_id actor_id action entity_type entity_id entity_version safe_details created_at correlation_id memory_id`),
-	}
+	}, archiveHistory(epoch)...)
 }

@@ -19,12 +19,18 @@ func mediaUploadSessions(epoch string) shardstage.Projection {
 		'id',u.id,'owner',u.owner_id,'asset',u.asset_id,'memory',a.memory_id,'source_epoch',c.recovery_epoch,
 		'active',u.archive_workflow_id IS NULL AND NOT (u.preparation ? 'import') AND u.state IN ('INITIALIZING','UPLOADING','FINALIZING','STORED')
 			AND a.state NOT IN ('CANCELLED','PURGING','PURGED') AND NOT q.tombstoned,
+		'archive_source',CASE WHEN w.kind='IMPORT' AND w.state<>'CLOSED' AND NOT q.tombstoned
+			AND u.state IN ('INITIALIZING','UPLOADING','FINALIZING','STORED') THEN jsonb_build_object(
+			'id',w.id,'owner_id',w.owner_id,'kind',w.kind,'generation',w.generation,
+			'owner_generation',w.owner_generation,'recovery_epoch',w.recovery_epoch
+		) ELSE NULL END,
 		'record',to_jsonb(u)
 	)
 	FROM app.upload_sessions u LEFT JOIN app.physical_assets a ON a.id=u.asset_id
-	JOIN app.storage_accounts q ON q.owner_id=u.owner_id CROSS JOIN app.runtime_control c WHERE c.singleton`
+	JOIN app.storage_accounts q ON q.owner_id=u.owner_id
+	LEFT JOIN app.archive_workflows w ON w.id=u.archive_workflow_id CROSS JOIN app.runtime_control c WHERE c.singleton`
 	p.Transform = func(raw json.RawMessage) (json.RawMessage, error) {
-		return shardstage.RewriteUploadPreparation(raw, epoch, rewriteMediaHash)
+		return rebindMediaUpload(raw, epoch)
 	}
 	return p
 }

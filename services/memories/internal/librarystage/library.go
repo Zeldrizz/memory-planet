@@ -49,5 +49,8 @@ SELECT EXISTS (
 	if err := checkWorkflowJobs(ctx, tx); err != nil {
 		return err
 	}
+	if err := checkArchiveHistory(ctx, tx); err != nil {
+		return err
+	}
 	return checkCommandReceipts(ctx, tx)
 }
