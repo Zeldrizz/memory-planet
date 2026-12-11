@@ -3,11 +3,14 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,17 +19,20 @@ import (
 
 	"memoryplanet/contracts/attachments"
 	wire "memoryplanet/contracts/economy"
+	privacy "memoryplanet/contracts/privacy"
 	"memoryplanet/media/internal/economy"
 	"memoryplanet/media/internal/postgres"
 	"memoryplanet/media/internal/storage"
 	"memoryplanet/media/internal/storagestage"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/securetoken"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
 
-func TestStageLegacyMediaRefusesAnUnsettledOriginalRemoval(t *testing.T) {
+func TestStageLegacyMediaPreservesOnlySettledOriginalRemoval(t *testing.T) {
 	fixture := testkit.SQLShards(t, "mp_media")
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -106,4 +112,70 @@ func TestStageLegacyMediaRefusesAnUnsettledOriginalRemoval(t *testing.T) {
 			t.Fatal("refusal left partial storage data in a target", err)
 		}
 	}
+
+	if _, err := recovery.Change(ctx, source, set, false); err != nil {
+		t.Fatal(err)
+	}
+	intent := uuid.NewString()
+	targetsJSON, err := json.Marshal(map[string]string{
+		"asset_id": entry.asset, "original_blob_id": original, "variant_id": entry.variant,
+		"manifest_id": manifest, "economy_request_id": admission.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := securetoken.Keyring{Current: "fixture", Keys: map[string][]byte{"fixture": bytes.Repeat([]byte{7}, 32)}}
+	envelope, err := privacysink.Encrypt(keys, privacy.Intent{ID: intent, Producer: "media", OwnerID: owner,
+		Generation: 1, Action: "MEDIA_ORIGINAL_PURGE", Targets: targetsJSON, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := envelope.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalHash := privacy.HexHash(raw)
+	// Model the source after a verified journal ACK and completed object purge.
+	mediaStageExec(t, ctx, source, `INSERT INTO app.privacy_intents(id,owner_id,action,targets,payload_digest,envelope,envelope_hash,state,journal_reference,acknowledged_at)
+		VALUES($1,$2,'MEDIA_ORIGINAL_PURGE',$3,$4,$5,$6,'DURABLE',$6,now())`, intent, owner, targetsJSON, envelope.Digest, raw, journalHash)
+	mediaStageExec(t, ctx, source, `UPDATE app.economy_requests SET privacy_intent_id=$2 WHERE id=$1`, admission.ID, intent)
+	mediaStageExec(t, ctx, source, `UPDATE app.blob_objects SET state='DELETED',deleted_at=now(),accounted_bytes=0 WHERE id=$1`, original)
+	mediaStageExec(t, ctx, source, `UPDATE app.storage_accounts SET committed_bytes=56 WHERE owner_id=$1`, owner)
+	if state, err := originalStore.PrivacyOperation(ctx, owner, intent); err != nil || state["privacy_state"] != "DURABLE" {
+		t.Fatal("source privacy operation is not durable", state, err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.privacy_intents SET envelope=$2 WHERE id=$1`, intent, append(bytes.Clone(raw), '\n'))
+	corrupted := recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	if _, err := recovery.Change(ctx, source, corrupted, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storagestage.Copy(ctx, sourceDSN, corrupted.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "Media privacy history has no matching journal receipt") {
+		t.Fatal("staging accepted a changed encrypted record", err)
+	}
+	if _, err := recovery.Change(ctx, source, corrupted, false); err != nil {
+		t.Fatal(err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.privacy_intents SET envelope=$2 WHERE id=$1`, intent, raw)
+	completed := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	if _, err := recovery.Change(ctx, source, completed, true); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := storagestage.Copy(ctx, sourceDSN, completed.SetID, catalog, directory); err != nil || counts["privacy_intents"] != 1 {
+		t.Fatal("completed privacy operation was not staged", counts, err)
+	}
+	migrated := postgres.Store{Pool: targets["shard-a"], Epoch: fixture.Epoch}
+	if state, err := migrated.PrivacyOperation(ctx, owner, intent); err != nil || state["privacy_state"] != "DURABLE" {
+		t.Fatal("owner lost completed privacy operation", state, err)
+	}
+	if _, err := migrated.PrivacyOperation(ctx, importer, intent); fault.Code(err) != "resource_not_found" {
+		t.Fatal("privacy operation became visible to another account", err)
+	}
+	var intact bool
+	if err := targets["shard-a"].QueryRow(ctx, `SELECT envelope=$2 AND journal_reference=$3
+		AND NOT EXISTS(SELECT FROM app.jobs WHERE aggregate_id=$1)
+		FROM app.privacy_intents WHERE id=$1`, intent, raw, journalHash).Scan(&intact); err != nil || !intact {
+		t.Fatal("the copy changed the stored evidence or queued historical work", err)
+	}
+
 }
