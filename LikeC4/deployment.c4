@@ -1,0 +1,448 @@
+specification {
+    deploymentNode device {
+        style { color violet }
+    }
+
+    deploymentNode cloudRegion {
+        style { color slate }
+    }
+
+    deploymentNode cluster {
+        style {
+            color blue
+            icon tech:kubernetes
+        }
+    }
+
+    deploymentNode pool {
+        style { color slate }
+    }
+
+    deploymentNode vm {
+        style { color slate }
+    }
+
+    deploymentNode networkService {
+        style { color indigo }
+    }
+
+    deploymentNode workload {
+        style { color blue }
+    }
+
+    deploymentNode database {
+        style {
+            color teal
+            shape storage
+        }
+    }
+
+    deploymentNode bucket {
+        style {
+            color teal
+            shape storage
+            icon bootstrap:cloud
+        }
+    }
+
+    deploymentNode upstream {
+        style { color gray }
+    }
+
+    tag external_input {
+        color amber
+    }
+
+    relationship physicalLink {
+        line solid
+        color slate
+    }
+
+    relationship scrape {
+        line dashed
+        color teal
+    }
+}
+
+deployment {
+    device client 'Устройство пользователя' {
+        technology 'Браузер'
+
+        browser = instanceOf planet.web 'Web' {
+            technology 'TypeScript · MapLibre'
+            description 'Глобус, библиотека, публикация, доступ'
+        }
+    }
+
+    cloudRegion selectel 'Selectel' {
+        technology 'Облачная платформа'
+
+        cloudRegion primary 'Рабочий регион ru-6' {
+            technology 'ru-6a · ru-6b · ru-6c'
+
+            networkService load_balancers '72 публичных IP и балансировщика' {
+                technology 'OpenStack LoadBalancer · Advanced HA'
+                description 'Один адрес на Service; все направляют в общий пул Istio'
+            }
+
+            cluster mks 'MKS memoryplanet-prod' {
+                technology 'Managed Kubernetes · Calico'
+                description 'Control plane HIGH_AVAILABILITY_MULTI_AZ; приватный API'
+
+                pool ingress_pool 'Пул входных шлюзов · 111 узлов' {
+                    technology '37 узлов в каждой из трёх зон'
+
+                    workload ingress 'istio-ingressgateway ×108' {
+                        technology 'Envoy · Istio'
+                        description 'HTTPS; 36 реплик на зону, по одной на узел'
+                    }
+                }
+
+                pool app_pool 'Пул приложений · 234 узла' {
+                    technology '78 узлов в каждой из трёх зон'
+                    description 'На узел: 32 vCPU, 128 ГиБ RAM; Cinder boot 150 ГБ'
+
+                    bff = instanceOf planet.web_bff 'Web BFF · 132–165 реплик' {
+                        technology 'Go · HTTPS · Istio sidecar'
+                        description 'Публичный API; вход, маршрутизация и выдача Web'
+                    }
+
+                    identity_api = instanceOf planet.identity 'Identity · 330–414 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Аккаунты, сеансы, факты статуса и делегирование'
+                    }
+
+                    memories_api = instanceOf planet.memories 'Memories · 378–474 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Записи, библиотека и актуальные права'
+                    }
+
+                    discovery_api = instanceOf planet.discovery 'Discovery · 126–159 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Индекс кандидатов карты и справочник мест'
+                    }
+
+                    media_api = instanceOf planet.media 'Media API · 3–6 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Загрузка, файлы и квота'
+                    }
+
+                    workload archives 'Archives API · 3–6 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Импорт, экспорт и состояние операций'
+                    }
+
+                    workload workers 'Постоянные обработчики · число реплик' {
+                        technology 'Go · CPU HPA · Istio sidecar'
+                        description '''
+                            identity 3–6; memories 6–9; discovery 3–6
+                            media-control 24–30; transfer 9–12; codec 117–147; archives 3–6
+                        '''
+                    }
+                }
+
+                pool data_pool 'Пул данных · 138 узлов' {
+                    technology '46 узлов в каждой из трёх зон'
+                    description 'На узел: 32 vCPU, 128 ГиБ RAM; отдельные Cinder PVC'
+
+                    database postgres 'PostgreSQL · 97 шардов ×3' {
+                        technology 'CloudNativePG · PostGIS'
+                        description 'Identity 64, Media 16, Discovery 16, Archives 1; копии по зонам'
+                    }
+
+                    workload poolers 'PgBouncer · 97 ×3' {
+                        technology 'Transaction pooling · TLS 1.3 · SCRAM'
+                        description 'Отдельный пул на шард; миграции идут напрямую'
+                    }
+
+                    jetstream = instanceOf planet.nats 'NATS JetStream ×3' {
+                        technology 'NATS · TLS · explicit ACK'
+                        description 'Outbox/inbox; ограниченные потоки и постоянные pull-consumer'
+                    }
+
+                    journal = instanceOf planet.privacy_journal 'Privacy Journal · 3–6 реплик' {
+                        technology 'Go · mTLS · Istio sidecar'
+                        description 'Координатор подтверждения региональных копий и независимого свидетеля'
+                    }
+                }
+
+                pool redis_pool 'Пул Redis · 111 узлов' {
+                    technology '37 узлов в каждой зоне'
+
+                    redis = instanceOf planet.redis 'Redis Cluster · 36 шардов ×3' {
+                        technology 'Redis · TLS · ACL'
+                        description 'Кандидаты карты; primary и две копии'
+                    }
+                }
+
+                pool memories_db_pool 'Пул PostgreSQL Memories · 195 узлов' {
+                    technology '65 узлов на зону · порты 10 Гбит/с'
+
+                    memories_db = instanceOf planet.memories_db 'PostgreSQL Memories · 64 шарда ×3' {
+                        technology 'CloudNativePG'
+                        description 'Синхронные копии по зонам; отдельный порт на pod'
+                    }
+                }
+
+                pool memories_pooler_pool 'Пул PgBouncer Memories · 195 узлов' {
+                    technology '65 узлов на зону · порты 10 Гбит/с'
+
+                    workload memories_pooler 'PgBouncer Memories · 64 ×3' {
+                        technology 'TLS 1.3 · SCRAM'
+                        description 'Один пул на шард; реплики разнесены по зонам'
+                    }
+                }
+
+                pool operations 'Мониторинг и операторы' {
+                    technology 'Pod на тех же узлах data-pool'
+
+                    workload monitoring 'Prometheus и операторы' {
+                        technology 'Prometheus Operator · ServiceMonitor'
+                        description 'Служебные метрики; Istio CNI и istiod; оператор PostgreSQL'
+                    }
+
+                    workload prober 'Journey Prober ×1' {
+                        technology 'Go · публичный HTTPS · PVC'
+                        description 'S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup'
+                    }
+                }
+            }
+
+            networkService private_router 'Частный маршрут к S3' {
+                #external_input
+                technology 'Selectel Global Router'
+                description '40 Гбит/с ru-6 · 30 между регионами · 70 в ru-1'
+            }
+
+            map_releases = instanceOf map_origin 'Релизы открытой карты' {
+                technology 'Managed S3 ru-6 · 64 одинаковых origin'
+                description 'Отдельный издатель и доступ CDN только на чтение'
+            }
+
+            bucket objects 'Оригиналы и производные файлы' {
+                technology 'Managed S3 ru-6 · 8 бакетов'
+                description 'Подписанные PUT; выдача приватного файла через свежую проверку прав'
+            }
+        }
+
+        cloudRegion backup 'Резервный регион ru-1' {
+            technology 'Независимая площадка'
+
+            bucket backups 'Копии PostgreSQL и WAL' {
+                technology 'Managed S3 ru-1 · backup bucket'
+                description 'Префикс postgres/; отдельный ключ резервного копирования'
+            }
+
+            bucket media_copy 'Тёплая копия файлов' {
+                technology 'Managed S3 ru-1 · 8 бакетов'
+                description 'Сохраняются версия объекта и SHA-256'
+            }
+
+            witness = instanceOf planet.journal_witness 'Независимая история ограничений' {
+                technology 'Managed S3 ru-1 · journal-witness bucket'
+                description 'Разные ключи рабочих подтверждений и управления эпохой'
+            }
+
+            bucket annual_totals 'Годовые суммы проверок' {
+                technology 'Managed S3 ru-1 · journey-annual bucket'
+                description 'Пробер только создает снимки; чтение отдельной ролью восстановления'
+            }
+
+            cluster regional_mks 'MKS memoryplanet-prod-regional' {
+                technology 'ru-1a · HIGH_AVAILABILITY в одной зоне'
+                description 'Отдельные сеть и приватный API; журнал и закрытое восстановление'
+
+                database recovery_db 'Закрытые копии PostgreSQL · 161' {
+                    #external_input
+                    technology 'CloudNativePG · ru-1a'
+                    description 'Отдельный пул 48 узлов по 24 vCPU / 96 ГиБ'
+                }
+
+                journal_ru1 = instanceOf planet.journal_disk 'Региональная копия журнала ru-1' {
+                    technology 'Go · mTLS · StatefulSet ×1'
+                    description 'Retain PVC 8 ТиБ fast.ru-1; отдельный балансировщик TCP 443'
+                }
+
+                workload regional_monitoring 'Prometheus ru-1 ×2' {
+                    technology 'Prometheus Operator · ServiceMonitor'
+                    description 'Разные worker-ноды; локальная диагностика реплики'
+                }
+            }
+        }
+
+        cloudRegion offsite 'Независимая площадка ru-8' {
+            technology 'Новосибирск · ru-8a'
+
+            vm journal_vm 'ВМ реплики журнала' {
+                technology 'OpenStack · 8 vCPU · 32 ГиБ'
+                description 'Systemd + Docker; закрытая диагностика'
+
+                journal_ru8 = instanceOf planet.journal_disk 'Файловая реплика журнала ru-8' {
+                    technology 'Go · mTLS · fsync'
+                    description '8 ТиБ на отдельном Cinder-томе; mTLS 443'
+                }
+            }
+        }
+
+        edge = instanceOf cdn 'CDN для открытой карты' {
+            #external_input
+            technology 'Managed Selectel CDN · отдельный домен'
+            description 'Кэш тайлов, стилей, шрифтов и спрайтов'
+        }
+    }
+
+    upstream external_services 'Внешние системы' {
+        upstream public_dns 'Публичный DNS' {
+            technology 'Route 53 Multivalue · проверка TCP 443'
+        }
+
+        upstream map_publisher 'Издатель открытой карты' {
+            technology 'Подготавливает и проверяет выпуски'
+        }
+
+        place_search = instanceOf photon 'Поиск мест' {
+            technology 'Photon'
+        }
+
+        outbound_mail = instanceOf smtp 'Почтовый сервер' {
+            technology 'SMTP TLS'
+        }
+    }
+
+    browser .physicalLink public_dns 'Разрешение имени API' {
+        technology 'DNS'
+    }
+    public_dns .physicalLink load_balancers 'Проверка адресов' {
+        technology 'TCP :443'
+    }
+    browser .physicalLink load_balancers 'Пользовательские запросы' {
+        technology 'HTTPS :443'
+    }
+    load_balancers .physicalLink ingress 'Service LoadBalancer' {
+        technology 'TCP :443'
+    }
+    ingress .physicalLink bff 'Публичный маршрут' {
+        technology 'Istio mTLS + HTTPS'
+    }
+
+    bff .physicalLink identity_api 'Сеанс и выдача делегирования' {
+        technology 'mTLS 1.3'
+    }
+    bff .physicalLink memories_api 'Записи и права' {
+        technology 'mTLS 1.3'
+    }
+    bff .physicalLink media_api 'Загрузка и выдача вложений' {
+        technology 'mTLS 1.3'
+    }
+    bff .physicalLink archives 'Запуск и статус архива' {
+        technology 'mTLS 1.3'
+    }
+    memories_api .physicalLink discovery_api 'Кандидаты карты' {
+        technology 'mTLS 1.3'
+    }
+
+    app_pool .physicalLink poolers 'Внутренние API и workers → свой primary' {
+        technology 'SQL / TLS 1.3'
+    }
+    poolers .physicalLink postgres 'Транзакции' {
+        technology 'SQL / TLS 1.3'
+    }
+    memories_api .physicalLink memories_pooler 'Свой шард по владельцу' {
+        technology 'SQL / TLS 1.3'
+    }
+    memories_pooler .physicalLink memories_db 'Транзакции' {
+        technology 'SQL / TLS 1.3'
+    }
+    app_pool .physicalLink jetstream 'Outbox и inbox обработчиков' {
+        technology 'NATS / TLS'
+    }
+    app_pool .physicalLink journal 'Ограничения Identity, Memories, Media' {
+        technology 'mTLS 1.3'
+    }
+    discovery_api .physicalLink redis 'Восстанавливаемый кэш' {
+        technology 'RESP / TLS'
+    }
+
+    journal .physicalLink journal_ru8 'Совпадающая fsync-квитанция' {
+        technology 'mTLS 1.3 / 443'
+    }
+    journal .physicalLink journal_ru1 'Совпадающая fsync-квитанция' {
+        technology 'mTLS 1.3 / 443'
+    }
+    regional_monitoring .physicalLink journal_ru1 'Метрики реплики' {
+        technology 'HTTP 9090 внутри кластера'
+    }
+    journal .physicalLink witness 'Свидетельство устойчивого подтверждения' {
+        technology 'S3 / TLS 1.3'
+    }
+
+    app_pool .physicalLink private_router 'Серверные запросы S3' {
+        technology 'HTTPS :443 · приватный DNS'
+    }
+    private_router .physicalLink objects 'Media, codec и archives работают с файлами' {
+        technology 'S3 / HTTPS'
+    }
+    browser .physicalLink objects 'Передача частей оригинала' {
+        technology 'Подписанный HTTPS PUT'
+    }
+    private_router .physicalLink media_copy 'Копия с проверкой содержимого' {
+        technology 'S3 / TLS 1.3'
+    }
+    postgres .physicalLink private_router 'WAL и базовые копии' {
+        technology 'HTTPS'
+    }
+    memories_db .physicalLink private_router 'WAL и базовые копии' {
+        technology 'HTTPS'
+    }
+    recovery_db .physicalLink private_router 'Базовая копия и WAL при восстановлении' {
+        technology 'HTTPS'
+    }
+    private_router .physicalLink backups 'Копии PostgreSQL и WAL' {
+        technology 'S3 / HTTPS'
+    }
+
+    prober .scrape load_balancers 'Шесть сценариев через публичный HTTPS'
+    prober .physicalLink annual_totals 'Независимая копия годовых сумм' {
+        technology 'S3 / TLS 1.3'
+    }
+    monitoring .scrape app_pool 'Метрики API и workers · закрытый HTTP :9090'
+    monitoring .scrape prober 'Метрики сценариев · закрытый HTTP :9090'
+
+    browser .physicalLink edge 'Публичные тайлы' {
+        technology 'HTTPS'
+    }
+    edge .physicalLink map_releases 'Чтение при промахе' {
+        technology 'S3 / HTTPS · подписанный GET'
+    }
+    map_publisher .physicalLink map_releases 'Публикует выпуск в releases/' {
+        technology 'S3 PUT · If-None-Match: *'
+    }
+    discovery_api .physicalLink place_search 'Поиск заведения' {
+        technology 'HTTPS'
+    }
+    identity_api .physicalLink outbound_mail 'Письма аккаунтов' {
+        technology 'SMTP / TLS'
+    }
+}
+
+views {
+    deployment view deployment_prod {
+        title 'Memory Planet · развёртывание prod в Selectel'
+        description '''
+            Числа реплик относятся к кластеру целиком.
+            Жёлтым отмечены компоненты, чьё размещение требует отдельной конфигурации.
+        '''
+
+        includeAncestors true
+        include client.**, selectel.**, external_services.**
+        include selectel.primary.mks.app_pool.workers
+        // Физические маршруты заданы в deployment. Логические связи могут обходить шлюзы и пулы.
+        exclude * -> * where kind is request or kind is event
+
+        style selectel.primary.private_router, selectel.edge, selectel.backup.regional_mks.recovery_db {
+            color amber
+        }
+
+        autoLayout LeftRight
+    }
+}
