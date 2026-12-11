@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"memoryplanet/identity/internal/identity"
@@ -40,11 +41,18 @@ func (d digest) equal(other digest) bool {
 	return d.rows == other.rows && (d.rows == 0 || bytes.Equal(d.rowsHash.Sum(nil), other.rowsHash.Sum(nil)))
 }
 
+var ErrSourceCut = errors.New("source snapshot is outside the selected frozen set")
+var ErrTargetPlacement = errors.New("Identity target must be initialized and unsealed with active initial bucket routes")
+
 // Compare never changes data or opens a shard. Both inputs must stay quiescent
 // for the entire check because PostgreSQL snapshots span one database at a time.
-func Compare(ctx context.Context, sourceDSN string, catalog *shards.Catalog, directory string) (Result, error) {
-	if catalog == nil || catalog.Service() != "identity" {
-		return Result{}, errors.New("Identity migration catalogue required")
+func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (Result, error) {
+	set, err := uuid.Parse(sourceSet)
+	if err != nil || set == uuid.Nil || set.String() != sourceSet || catalog == nil || catalog.Service() != "identity" || catalog.Version() != 1 {
+		return Result{}, errors.New("frozen source set and initial Identity catalogue required")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return Result{}, errors.New("placement verification deadline required")
 	}
 	endpoints := catalog.Endpoints()
 	shardIndex := make(map[string]int, len(endpoints))
@@ -52,8 +60,8 @@ func Compare(ctx context.Context, sourceDSN string, catalog *shards.Catalog, dir
 		shardIndex[endpoint.ID] = i
 	}
 	expected := make([][len(checks)]digest, len(endpoints))
-	err := snapshot(ctx, sourceDSN, func(tx pgx.Tx) error {
-		if err := verifySingleStore(ctx, tx); err != nil {
+	err = snapshot(ctx, sourceDSN, func(tx pgx.Tx) error {
+		if err := verifyFrozenSource(ctx, tx, sourceSet, catalog.Epoch()); err != nil {
 			return err
 		}
 		for i, check := range checks {
@@ -80,6 +88,10 @@ func Compare(ctx context.Context, sourceDSN string, catalog *shards.Catalog, dir
 		err = snapshot(ctx, dsn, func(tx pgx.Tx) error {
 			if err := verifyPlacement(ctx, tx, catalog, endpoint.ID); err != nil {
 				return err
+			}
+			var staged bool
+			if err := tx.QueryRow(ctx, unsealedPlacement, catalog.Epoch()).Scan(&staged); err != nil || !staged {
+				return ErrTargetPlacement
 			}
 			for j, check := range checks {
 				var actual digest
@@ -140,6 +152,28 @@ func snapshot(ctx context.Context, dsn string, read func(pgx.Tx) error) error {
 	}
 	return nil
 }
+
+func verifyFrozenSource(ctx context.Context, tx pgx.Tx, sourceSet, targetEpoch string) error {
+	if err := verifySingleStore(ctx, tx); err != nil {
+		return err
+	}
+	var frozen bool
+	err := tx.QueryRow(ctx, `SELECT b.phase='FROZEN' AND b.recovery_set_id=$1
+		AND c.recovery_epoch IS DISTINCT FROM $2::uuid
+		FROM runtime.recovery_barrier b CROSS JOIN app.runtime_control c
+		WHERE b.singleton AND c.singleton`, sourceSet, targetEpoch).Scan(&frozen)
+	if err != nil || !frozen {
+		return ErrSourceCut
+	}
+	return nil
+}
+
+const unsealedPlacement = `SELECT NOT c.restore_required AND c.recovery_epoch=$1
+	AND b.phase='OPEN' AND b.restore_id IS NULL
+	AND NOT EXISTS (SELECT FROM runtime.identity_bootstrap)
+	AND NOT EXISTS (SELECT FROM runtime.bucket_routes WHERE state<>'ACTIVE')
+	FROM app.runtime_control c CROSS JOIN runtime.recovery_barrier b
+	WHERE c.singleton AND b.singleton`
 
 func verifySingleStore(ctx context.Context, tx pgx.Tx) error {
 	var exists bool

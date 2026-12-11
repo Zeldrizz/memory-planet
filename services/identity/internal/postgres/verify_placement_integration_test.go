@@ -113,7 +113,17 @@ func TestVerifyLegacyIdentityPlacement(t *testing.T) {
 		}
 	}
 
-	result, err := placementcheck.Compare(ctx, sourceDSN, catalog, dir)
+	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 1}
+	if _, err := placementcheck.Compare(ctx, sourceDSN, set.SetID, catalog, dir); !errors.Is(err, placementcheck.ErrSourceCut) {
+		t.Fatal("verification accepted equal rows from an unfrozen source", err)
+	}
+	if _, err := recovery.Change(ctx, source, set, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := placementcheck.Compare(ctx, sourceDSN, uuid.NewString(), catalog, dir); !errors.Is(err, placementcheck.ErrSourceCut) {
+		t.Fatal("verification accepted a different frozen set", err)
+	}
+	result, err := placementcheck.Compare(ctx, sourceDSN, set.SetID, catalog, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +135,21 @@ func TestVerifyLegacyIdentityPlacement(t *testing.T) {
 	}
 	reject := func(source, fragment string) {
 		t.Helper()
-		result, err := placementcheck.Compare(ctx, source, catalog, dir)
+		result, err := placementcheck.Compare(ctx, source, set.SetID, catalog, dir)
 		if err == nil || !strings.Contains(err.Error(), fragment) || result.Shards != 0 || result.Rows != nil {
 			t.Fatalf("expected %q, got %+v and %v", fragment, result, err)
 		}
 	}
 	reject(dsns["shard-a"], "complete unsharded")
+	bucket, err := catalog.Owner(owners["shard-b"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	execPlacementFixture(t, ctx, targets["shard-b"], `UPDATE runtime.bucket_routes SET state='FENCED' WHERE bucket=$1`, bucket.Bucket)
+	if _, err := placementcheck.Compare(ctx, sourceDSN, set.SetID, catalog, dir); !errors.Is(err, placementcheck.ErrTargetPlacement) {
+		t.Fatal("verification accepted equal data with a fenced target bucket", err)
+	}
+	execPlacementFixture(t, ctx, targets["shard-b"], `UPDATE runtime.bucket_routes SET state='ACTIVE' WHERE bucket=$1`, bucket.Bucket)
 
 	execPlacementFixture(t, ctx, sessionIndex, `UPDATE app.legacy_token_locators SET owner_id=$1
 		WHERE purpose='SESSION' AND token_hash=$2`, owners["shard-b"], selectedSession)
@@ -361,7 +380,7 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 			result.Rows["rejected_messages"] != 1 || result.Rows["privacy_replays"] != 1 {
 			t.Fatal("unexpected staging totals", result.Rows)
 		}
-		if _, err := placementcheck.Compare(ctx, sourceDSN, catalog, dir); err != nil {
+		if _, err := placementcheck.Compare(ctx, sourceDSN, set, catalog, dir); err != nil {
 			t.Fatal(err)
 		}
 	}

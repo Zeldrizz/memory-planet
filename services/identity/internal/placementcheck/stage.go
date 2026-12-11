@@ -53,16 +53,8 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 	}()
 	counts := make(map[string]uint64)
 	err = snapshot(ctx, sourceDSN, func(source pgx.Tx) error {
-		if err := verifySingleStore(ctx, source); err != nil {
+		if err := verifyFrozenSource(ctx, source, sourceSet, catalog.Epoch()); err != nil {
 			return err
-		}
-		var frozen bool
-		err := source.QueryRow(ctx, `SELECT b.phase='FROZEN' AND b.recovery_set_id=$1
-			AND c.recovery_epoch IS DISTINCT FROM $2::uuid
-			FROM runtime.recovery_barrier b CROSS JOIN app.runtime_control c
-			WHERE b.singleton AND c.singleton`, sourceSet, catalog.Epoch()).Scan(&frozen)
-		if err != nil || !frozen {
-			return errors.New("source snapshot is outside the selected frozen set")
 		}
 		if _, err := source.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout TO 0"); err != nil {
 			return errors.New("cannot establish streaming snapshot session")
@@ -148,12 +140,7 @@ func stagingConnection(ctx context.Context, dsn string, catalog *shards.Catalog,
 		return stagingPrimary{}, err
 	}
 	var openForStaging bool
-	err = tx.QueryRow(ctx, `SELECT NOT c.restore_required AND c.recovery_epoch=$1
-		AND b.phase='OPEN' AND b.restore_id IS NULL
-		AND NOT EXISTS (SELECT FROM runtime.identity_bootstrap)
-		AND NOT EXISTS (SELECT FROM runtime.bucket_routes WHERE state<>'ACTIVE')
-		FROM app.runtime_control c CROSS JOIN runtime.recovery_barrier b
-		WHERE c.singleton AND b.singleton FOR SHARE OF c,b`, catalog.Epoch()).Scan(&openForStaging)
+	err = tx.QueryRow(ctx, unsealedPlacement+` FOR SHARE OF c,b`, catalog.Epoch()).Scan(&openForStaging)
 	if err != nil || !openForStaging {
 		return stagingPrimary{}, errors.New("target must be initialized and unsealed")
 	}
