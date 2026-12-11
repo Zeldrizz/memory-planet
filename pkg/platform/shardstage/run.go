@@ -23,11 +23,13 @@ type Projection struct {
 }
 
 type Plan struct {
-	Service     string
-	Projections []Projection
-	ExtraLocks  []Table
-	BeforeCopy  func(context.Context, pgx.Tx, map[string]pgx.Tx) error
-	AfterCopy   func(context.Context, map[string]pgx.Tx) error
+	Service string
+	// SourceService is set only when a derived catalogue is rebuilt from its owner.
+	SourceService string
+	Projections   []Projection
+	ExtraLocks    []Table
+	BeforeCopy    func(context.Context, pgx.Tx, map[string]pgx.Tx) error
+	AfterCopy     func(context.Context, map[string]pgx.Tx) error
 }
 
 // Copy runs an offline transfer. Each target must be initialized and closed
@@ -53,7 +55,11 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 		buckets[route.ShardID] = append(buckets[route.ShardID], int32(i))
 	}
 
-	source, err := shards.OpenMigration(ctx, sourceDSN, plan.Service)
+	sourceService := plan.SourceService
+	if sourceService == "" {
+		sourceService = plan.Service
+	}
+	source, err := shards.OpenMigration(ctx, sourceDSN, sourceService)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +68,7 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 	if err != nil {
 		return nil, errors.New("read-only source snapshot unavailable")
 	}
-	if err := settings(ctx, sourceTx, plan.Service); err != nil {
+	if err := settings(ctx, sourceTx, sourceService); err != nil {
 		return nil, err
 	}
 	if err := checkSource(ctx, sourceTx, sourceSet, catalog.Epoch()); err != nil {

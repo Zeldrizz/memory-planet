@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -154,6 +155,13 @@ func main() {
 	slog.SetDefault(logger)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if len(os.Args) >= 2 && os.Args[1] == "stage-legacy-projection" {
+		if err := stageProjection(ctx, os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, logger); err != nil {
 		logger.With(diagnostics.Cause(err)).Error("discovery stopped")
 		os.Exit(1)
