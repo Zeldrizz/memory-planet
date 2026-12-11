@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -106,6 +107,15 @@ func main() {
 	slog.SetDefault(logger)
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if len(os.Args) >= 2 && os.Args[1] == "verify-legacy-storage" {
+		if err := verifyStorage(ctx, os.Args[2:], os.Stdout); err != nil {
+			// This operator command renders its own diagnostics. Database and
+			// storage errors are reduced to safe messages at the call sites.
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, logger); err != nil {
 		logger.With(diagnostics.Cause(err)).Error("media stopped")
 		os.Exit(1)
