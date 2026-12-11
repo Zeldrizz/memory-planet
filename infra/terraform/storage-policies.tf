@@ -288,5 +288,6 @@ output "storage_release_inputs" {
     witness           = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.witness.bucket }
     annual            = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.annual.bucket }
     replica           = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.replica.bucket }
+    map_origin        = local.map_origin
   }
 }

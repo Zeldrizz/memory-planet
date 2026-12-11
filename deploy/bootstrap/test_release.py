@@ -20,7 +20,12 @@ from files import read, write
 from material import openssl
 from prepare import initialize
 from release import assemble, validate, require_peer_region, peer_bundle
-from release_config import Inputs, load, validate_cloud_storage
+from release_config import (
+    Inputs,
+    load,
+    validate_cloud_storage,
+    validate_map_style,
+)
 from release_material import ROOT, public_certificate
 
 
@@ -45,7 +50,7 @@ def example(certificate: Path, key: Path) -> dict:
             "username": "test-builder",
             "password": "private-registry-password",
         },
-        "mapStyleURL": "https://tiles.example.test/style.json",
+        "mapStyleURL": "https://tiles.example.test/releases/base-v1/style.json",
         "placeSearchURL": "https://places.example.test/api/",
         "trustedProxyCIDRs": ["10.244.0.0/16", "127.0.0.6/32"],
         "smtp": {
@@ -331,6 +336,27 @@ class ReleaseTest(unittest.TestCase):
         path = Path(self.working.name) / "cloud-storage.json"
         write(path, json.dumps(cloud))
         validate_cloud_storage(self.inputs, path)
+        with self.assertRaisesRegex(ValueError, "cloud map origin"):
+            validate_cloud_storage(self.inputs, path, require_map_origin=True)
+        cloud["map_origin"] = {
+            "endpoint": "https://s3.ru-6.storage.selcloud.ru",
+            "region": "ru-6",
+            "bucket": "example-map-origin",
+            "prefix": "releases/",
+            "cdn_domain": "tiles.example.test",
+        }
+        path.write_text(json.dumps(cloud))
+        validate_cloud_storage(self.inputs, path, require_map_origin=True)
+        changed = copy.deepcopy(cloud)
+        changed["map_origin"]["cdn_domain"] = "elsewhere.example.test"
+        path.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "host differs"):
+            validate_cloud_storage(self.inputs, path, require_map_origin=True)
+        changed = copy.deepcopy(cloud)
+        changed["map_origin"]["bucket"] = cloud["media"]["bucket"]
+        path.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "dedicated Selectel bucket"):
+            validate_cloud_storage(self.inputs, path, require_map_origin=True)
         changed = copy.deepcopy(cloud)
         changed["journal_ledger_id"] = "cf7d5c56-a6f1-4717-9566-ddd44fdcf6ee"
         path.write_text(json.dumps(changed))
@@ -341,6 +367,20 @@ class ReleaseTest(unittest.TestCase):
         path.write_text(json.dumps(changed))
         with self.assertRaisesRegex(ValueError, "cloud bucket"):
             validate_cloud_storage(self.inputs, path)
+
+    def test_prod_map_uses_a_versioned_release_on_its_own_host(self):
+        validate_map_style(self.inputs, "prod")
+        for url in [
+            "https://tiles.example.test/style.json",
+            "https://tiles.example.test/releases/../style.json",
+            "https://memories.example.test/releases/base-v1/style.json",
+            "https://example-map-origin.s3.ru-6.storage.selcloud.ru/releases/base-v1/style.json",
+        ]:
+            with self.subTest(url=url):
+                inputs = Inputs(self.data | {"mapStyleURL": url}, b"", b"")
+                validate_map_style(inputs, "dev")
+                with self.assertRaisesRegex(ValueError, "versioned map style"):
+                    assemble(self.target, self.authority, inputs, "prod", "openssl")
 
     def test_browser_csp_contains_media_and_configured_map_origin(self):
         projected = catalogues.unpack(self.resources)

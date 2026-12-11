@@ -9,7 +9,7 @@
   "imageRegistry": "ghcr.io/zeldrizz",
   "imageTag": "1.0.0",
   "registryAuth": null,
-  "mapStyleURL": "https://tiles.memoryplanet.example.org/style.json",
+  "mapStyleURL": "https://tiles.memoryplanet.example.org/releases/base-v1/style.json",
   "placeSearchURL": "https://photon.komoot.io/api/",
   "trustedProxyCIDRs": [],
   "smtp": {

@@ -20,7 +20,13 @@ from pathlib import Path
 from files import directory, lock, read, sync_directory, sync_tree, write
 from material import validate as validate_bootstrap
 from prepare import apply, kubectl
-from release_config import Inputs, load, obj, validate_cloud_storage
+from release_config import (
+    Inputs,
+    load,
+    obj,
+    validate_cloud_storage,
+    validate_map_style,
+)
 from release_material import (
     peers,
     peer_secrets,
@@ -54,6 +60,7 @@ def validate(
     *,
     verify_crypto: bool = True,
 ) -> tuple[dict, list[dict]]:
+    validate_map_style(inputs, base_metadata["environment"])
     directory(target)
     metadata = obj(
         json.loads(read(target / "state.json")),
@@ -139,6 +146,7 @@ def assemble(
     *,
     initial_placement: bool = False,
 ) -> tuple[dict, list[dict]]:
+    validate_map_style(inputs, environment)
     if target.is_symlink():
         raise ValueError("release directory must not be a symbolic link")
     directory(authority)
@@ -278,7 +286,11 @@ def main() -> int:
     try:
         inputs = load(args.inputs.expanduser().resolve())
         if args.cloud_inputs:
-            validate_cloud_storage(inputs, args.cloud_inputs.expanduser().resolve())
+            validate_cloud_storage(
+                inputs,
+                args.cloud_inputs.expanduser().resolve(),
+                require_map_origin=args.environment == "prod" and args.peer_region is None,
+            )
         if args.action == "assemble":
             metadata, resources = assemble(
                 target,

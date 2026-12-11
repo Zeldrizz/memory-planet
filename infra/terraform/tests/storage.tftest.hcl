@@ -103,6 +103,7 @@ run "separate_map_origin" {
   command = plan
   plan_options { target = [aws_s3_bucket_policy.map_origin] }
   variables {
+    map_cdn_domain = "tiles.example.test"
     map_origin_users = {
       cdn       = "00000000000000000000000000000010"
       publisher = "00000000000000000000000000000011"
@@ -111,6 +112,8 @@ run "separate_map_origin" {
   assert {
     condition = (
       output.map_origin_s3.bucket == "memoryplanet-offline-dev-map-origin" &&
+      output.map_origin_s3.cdn_domain == "tiles.example.test" &&
+      output.map_origin_s3.prefix == "releases/" &&
       aws_s3_bucket_versioning.map_origin[0].versioning_configuration[0].status == "Enabled" &&
       length([for rule in jsondecode(aws_s3_bucket_policy.map_origin[0].policy).Statement : rule
         if rule.Sid == "ReadPublishedMap" && rule.Effect == "Allow" &&

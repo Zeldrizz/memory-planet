@@ -281,12 +281,31 @@ def load(path: Path) -> Inputs:
     )
 
 
-def validate_cloud_storage(inputs: Inputs, path: Path) -> None:
-    """Bind runtime storage and authority to the actual public cloud outputs."""
+def validate_map_style(inputs: Inputs, environment: str) -> None:
+    if environment != "prod":
+        return
+    style = urlsplit(inputs.data["mapStyleURL"])
+    if (
+        not style.hostname
+        or style.hostname == inputs.data["publicHostname"]
+        or style.hostname.endswith(".storage.selcloud.ru")
+        or not re.fullmatch(r"/releases/[A-Za-z0-9][A-Za-z0-9._-]*/style[.]json", style.path)
+    ):
+        raise ValueError("prod requires a versioned map style on its public CDN domain")
+
+
+def validate_cloud_storage(
+    inputs: Inputs, path: Path, *, require_map_origin: bool = False
+) -> None:
+    """Bind runtime targets to the nonsecret outputs from the cloud state."""
     try:
         cloud = json.loads(read(path, 64 << 10), object_pairs_hook=unique_fields)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("invalid public cloud storage JSON") from error
+    if isinstance(cloud, dict):
+        map_origin = cloud.pop("map_origin", None)
+    else:
+        map_origin = None
     cloud = obj(
         cloud,
         {
@@ -321,3 +340,24 @@ def validate_cloud_storage(inputs: Inputs, path: Path) -> None:
             store[key] != inputs.data["storage"][name][key] for key in store
         ):
             raise ValueError("cloud bucket differs from the selected runtime storage")
+    if require_map_origin:
+        origin = obj(
+            map_origin, {"endpoint", "region", "bucket", "prefix", "cdn_domain"},
+            "cloud map origin",
+        )
+        if (
+            origin["endpoint"] != "https://s3.ru-6.storage.selcloud.ru"
+            or origin["region"] != "ru-6"
+            or origin["prefix"] != "releases/"
+            or not isinstance(origin["bucket"], str)
+            or not BUCKET.fullmatch(origin["bucket"])
+            or origin["bucket"] in {
+                cloud[name]["bucket"] for name in ("media", "backup", "witness", "annual", "replica")
+            }
+        ):
+            raise ValueError("cloud map origin must be a dedicated Selectel bucket")
+        validate_map_style(inputs, "prod")
+        if hostname(origin["cdn_domain"], "cloud map CDN domain") != urlsplit(
+            inputs.data["mapStyleURL"]
+        ).hostname:
+            raise ValueError("map style host differs from the selected cloud CDN domain")
