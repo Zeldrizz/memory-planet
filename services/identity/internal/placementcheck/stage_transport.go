@@ -32,6 +32,8 @@ var rejectedHistory = func() importTable {
 		FROM runtime.rejected_messages AS r`
 	return t
 }()
+var ErrUnboundPrivacyReplay = errors.New("historical privacy replay marker has no matching durable local intent; journal reconciliation required")
+
 var privacyReplayHistory = func() importTable {
 	t := table("privacy_replays", "", "event_id", "event_id envelope_digest applied_at")
 	// The receipt attaches to an owner only through the durable intent that

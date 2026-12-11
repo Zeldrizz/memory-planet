@@ -5,6 +5,8 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,11 +17,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	privacy "memoryplanet/contracts/privacy"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/placementcheck"
 	"memoryplanet/identity/internal/registration"
 	"memoryplanet/identity/migrations"
+	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/securetoken"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
@@ -288,6 +293,19 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		VALUES($1,'Deleted fixture','DELETED','2025-01-01T00:00:00Z')`, tombstone)
 	historical := seedPlacementHistory(t, ctx, source, row, tombstone, fixture.Epoch)
 	transport := seedPlacementTransport(t, ctx, source, row.owner, tombstone, historical.workflow)
+	remoteID := uuid.NewString()
+	journalKeys := securetoken.Keyring{Current: "fixture", Keys: map[string][]byte{"fixture": bytes.Repeat([]byte{6}, 32)}}
+	payload := json.RawMessage(fmt.Sprintf(`{"memory_id":%q}`, uuid.NewString()))
+	envelope, err := privacysink.Encrypt(journalKeys, privacy.Intent{ID: remoteID, OwnerID: row.owner,
+		Producer: "memories", Generation: 1, Action: "MEMORY_TRASH", Targets: payload, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journalRecord, err := envelope.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	execPlacementFixture(t, ctx, source, `INSERT INTO app.privacy_replays(event_id,envelope_digest) VALUES($1,$2)`, remoteID, privacy.HexHash(journalRecord))
 
 	set := uuid.NewString()
 	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, nil); err == nil {
@@ -309,11 +327,22 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		!strings.Contains(err.Error(), "does not match the retained marker") {
 		t.Fatal("an altered envelope was accepted as proof", err)
 	}
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(transport.inbox)); !errors.Is(err, placementcheck.ErrUnboundPrivacyReplay) {
+		t.Fatal("an unbound journal record was staged without evidence", err)
+	}
 	for _, primary := range targets {
 		var n int
 		if err := primary.QueryRow(ctx, "SELECT count(*) FROM app.users").Scan(&n); err != nil || n != 0 {
 			t.Fatal("rejected evidence left partially staged users", err)
 		}
+	}
+	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 1}, false); err != nil {
+		t.Fatal(err)
+	}
+	execPlacementFixture(t, ctx, source, `DELETE FROM app.privacy_replays WHERE event_id=$1`, remoteID)
+	set = uuid.NewString()
+	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 2}, true); err != nil {
+		t.Fatal(err)
 	}
 	stage := func() {
 		t.Helper()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -48,6 +49,9 @@ func stageLegacy(parent context.Context, args []string, output io.Writer) error 
 	defer cancel()
 	result, err := placementcheck.Stage(ctx, strings.TrimSpace(string(raw)), *sourceSet, catalog, directory, evidence)
 	if err != nil {
+		if errors.Is(err, placementcheck.ErrUnboundPrivacyReplay) {
+			fmt.Fprintln(os.Stderr, placementcheck.ErrUnboundPrivacyReplay)
+		}
 		return err
 	}
 	return json.NewEncoder(output).Encode(result)
