@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
+from contextlib import nullcontext
+from urllib.parse import urlencode
 
 from system_http import eventually
 from system_scenarios import emit, png_bytes, register, upload
@@ -77,7 +79,37 @@ def shared_file(owner, asset):
     return "/api/v1/media/" + asset["id"] + "/original?owner_id=" + owner.user["id"]
 
 
-def exercise_shared(origin, smtp, check, *, observe=None):
+def check_shared_views(editor, owner_id, memory_id, *, visible):
+    filters = {"owner": "friends", "author_id": owner_id}
+    memory_list = editor.request("GET", "/api/v1/memories?" + urlencode(filters))
+    viewport = filters | {
+        "west": 69.20,
+        "south": 41.25,
+        "east": 69.23,
+        "north": 41.28,
+        "zoom": 18,
+    }
+    memory_map = editor.request("GET", "/api/v1/map/memories?" + urlencode(viewport))
+    expected = [memory_id] if visible else []
+    for surface, response in (("list", memory_list), ("map", memory_map)):
+        if [item.get("id") for item in response.json()["items"]] != expected:
+            raise RuntimeError(f"shared memory did not match expected {surface} visibility")
+
+
+def privacy_operation(owner, operation_id):
+    operation = owner.request(
+        "GET", "/api/v1/operations/" + operation_id + "?owner=memories"
+    ).json()
+    if (
+        operation["owner"] != "memories"
+        or operation["operation_id"] != operation_id
+        or operation["effective"] is not True
+    ):
+        raise RuntimeError("unexpected album privacy operation")
+    return operation["privacy_state"]
+
+
+def exercise_shared(origin, smtp, check, *, observe=None, revocation_fault=None):
     owner, editor = participants(origin, smtp, check)
     befriend(owner, editor)
     album = owner.request(
@@ -191,15 +223,42 @@ def exercise_shared(origin, smtp, check, *, observe=None):
     if editor.request("GET", content).body != displayed:
         raise RuntimeError("viewer lost access to a published shared attachment")
     etag = editor.request("GET", content).headers["etag"]
-    versioned(owner, "PATCH", album_path, {"members": []}, expected=(202,))
-    editor.request("GET", path, expected=(404,))
-    for method in ("GET", "HEAD"):
-        for headers in ({}, {"If-None-Match": etag}, {"Range": "bytes=0-15"}):
-            denied = editor.request(method, content, headers=headers, expected=(404,))
-            if "etag" in denied.headers or "content-range" in denied.headers:
-                raise RuntimeError("revoked attachment leaked representation metadata")
-            if method == "HEAD" and denied.body:
-                raise RuntimeError("revoked attachment HEAD returned a body")
+    if revocation_fault:
+        check_shared_views(editor, owner_id, memory["id"], visible=True)
+    fault = revocation_fault(owner, memory["id"]) if revocation_fault else nullcontext()
+    with fault as confirm_retry:
+        operation = versioned(
+            owner, "PATCH", album_path, {"members": []}, expected=(202,)
+        ).json()
+        operation_id = str(uuid.UUID(operation["operation_id"]))
+        if confirm_retry:
+            if privacy_operation(owner, operation_id) != "APPLIED_PENDING_JOURNAL":
+                raise RuntimeError("revocation became durable while a journal copy was down")
+            check_shared_views(editor, owner_id, memory["id"], visible=False)
+        editor.request("GET", path, expected=(404,))
+        for method in ("GET", "HEAD"):
+            for headers in ({}, {"If-None-Match": etag}, {"Range": "bytes=0-15"}):
+                denied = editor.request(method, content, headers=headers, expected=(404,))
+                if "etag" in denied.headers or "content-range" in denied.headers:
+                    raise RuntimeError("revoked attachment leaked representation metadata")
+                if method == "HEAD" and denied.body:
+                    raise RuntimeError("revoked attachment HEAD returned a body")
+        if confirm_retry:
+            confirm_retry(operation_id)
+    if revocation_fault:
+        eventually(
+            "durable album revocation after journal recovery",
+            lambda: privacy_operation(owner, operation_id) == "DURABLE",
+        )
+        check_shared_views(editor, owner_id, memory["id"], visible=False)
+        editor.request("GET", path, expected=(404,))
+        editor.request("GET", content, expected=(404,))
+        emit(
+            "actual_revocation_during_outage",
+            map_and_list_hidden=True,
+            card_and_file_status=404,
+            durable_after_recovery=True,
+        )
     if (
         owner.request("GET", original).body != payload
         or owner.request("GET", content).body != displayed
