@@ -93,6 +93,7 @@ var runtimePolicy = migration.RuntimePolicy{
 	},
 	Denied: []string{
 		"runtime.shard_identity",
+		"runtime.legacy_stage_source",
 		"runtime.bucket_routes",
 		"runtime.restore_history",
 	},

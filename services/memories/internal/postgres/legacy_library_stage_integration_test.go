@@ -98,8 +98,13 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	}
 	for _, target := range targets {
 		var name string
-		if err := target.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil {
+		var provenanceAccess bool
+		if err := target.QueryRow(ctx, `SELECT current_database(), has_table_privilege('mp_memories_runtime',
+			'runtime.legacy_stage_source', 'SELECT,INSERT,UPDATE,DELETE')`).Scan(&name, &provenanceAccess); err != nil {
 			t.Fatal(err)
+		}
+		if provenanceAccess {
+			t.Fatal("runtime can access migration provenance")
 		}
 		stageExec(t, ctx, target, "REVOKE CONNECT ON DATABASE "+pgx.Identifier{name}.Sanitize()+" FROM mp_memories_runtime")
 	}
@@ -116,8 +121,8 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
-		!strings.Contains(err.Error(), "changed historical resource_owners") {
-		t.Fatal("verification accepted missing staged data", err)
+		!strings.Contains(err.Error(), "no recorded staging source") {
+		t.Fatal("verification accepted an unstaged target", err)
 	}
 	var staged map[string]uint64
 	for range 2 {
@@ -136,6 +141,18 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	verified, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory)
 	if err != nil || !maps.Equal(staged, verified) {
 		t.Fatal("read-only verification did not match staging counts", verified, err)
+	}
+	var sourceDatabase string
+	if err := source.QueryRow(ctx, `SELECT database_id::text FROM runtime.recovery_barrier WHERE singleton`).Scan(&sourceDatabase); err != nil {
+		t.Fatal(err)
+	}
+	for id, target := range targets {
+		var match bool
+		err := target.QueryRow(ctx, `SELECT source_database_id=$1 AND source_set_id=$2 AND source_barrier_epoch=$3
+			FROM runtime.legacy_stage_source WHERE singleton`, sourceDatabase, set.SetID, set.Epoch).Scan(&match)
+		if err != nil || !match {
+			t.Fatal("missing frozen source binding", id, err)
+		}
 	}
 	verifyStagedPrivacy(t, ctx, targets["shard-a"], pending, envelopeHash, owner)
 	var pendingOK bool
@@ -258,11 +275,26 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	if _, err := recovery.Change(ctx, source, set, false); err != nil {
 		t.Fatal(err)
 	}
+	otherSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	if _, err := recovery.Change(ctx, source, otherSet, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := librarystage.Copy(ctx, sourceDSN, otherSet.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "bound to a different frozen source") {
+		t.Fatal("staging retried against a later freeze of the same rows", err)
+	}
+	if _, err := librarystage.Verify(ctx, sourceDSN, otherSet.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "bound to a different frozen source") {
+		t.Fatal("verification accepted another freeze of identical data", err)
+	}
+	if _, err := recovery.Change(ctx, source, otherSet, false); err != nil {
+		t.Fatal(err)
+	}
 	foreign := uuid.NewString()
 	stageExec(t, ctx, source, `INSERT INTO app.collections(id,owner_id,title) VALUES($1,$2,'Foreign fixture')`, foreign, author)
 	stageExec(t, ctx, source, `INSERT INTO app.collection_memories(owner_id,collection_id,memory_id,position)
 		VALUES($1,$2,$3,20)`, owner, foreign, entry.memory)
-	newSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	newSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 4}
 	if _, err := recovery.Change(ctx, source, newSet, true); err != nil {
 		t.Fatal(err)
 	}
