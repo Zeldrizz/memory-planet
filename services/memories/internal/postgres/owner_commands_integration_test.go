@@ -157,6 +157,88 @@ func TestRoutedMemoryCommands(t *testing.T) {
 			t.Fatal("payload not included in binding", err)
 		}
 	})
+	t.Run("hundred_replays_and_concurrent_versions", func(t *testing.T) {
+		const replays = 100
+		input := shared
+		input.Title = "Concurrent version fixture"
+		create := ownerMutation(f.actor, "POST /api/v1/memories")
+		created, err := commands.CreateMemory(ctx, f.fresh(), f.b, create, input)
+		if err != nil || created.Status != 201 || created.ID == "" {
+			t.Fatal("create did not return a committed record", created, err)
+		}
+		for i := range replays {
+			reply, err := commands.CreateMemory(ctx, f.fresh(), f.b, create, input)
+			if err != nil || !reply.Replayed || reply.ID != created.ID || reply.Status != created.Status {
+				t.Fatalf("creation replay %d changed the result: %+v, %v", i+1, reply, err)
+			}
+		}
+		var one bool
+		if err := f.admins[1].QueryRow(ctx, `SELECT count(*)=1 FROM app.memories WHERE owner_id=$1 AND title=$2`, f.b, input.Title).Scan(&one); err != nil || !one {
+			t.Fatal("a replay created additional memories", err)
+		}
+		before, err := f.reads.Memory(ctx, f.fresh(), f.b, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		type edit struct {
+			title string
+			err   error
+		}
+		start := make(chan struct{})
+		edits := make(chan edit, 2)
+		for _, actor := range []string{f.b, f.actor} {
+			go func() {
+				<-start
+				title := "Edit from " + actor
+				patch := memory.Patch{Title: memory.Optional[string]{Set: true, Value: &title}}
+				command := ownerMutation(actor, "PATCH /api/v1/memories/"+created.ID)
+				_, err := commands.PatchMemory(ctx, actorSnapshot(f, actor), f.b, command, created.ID, before.Version, patch)
+				edits <- edit{title, err}
+			}()
+		}
+		close(start)
+		var winner string
+		var conflicts int
+		for range 2 {
+			attempt := <-edits
+			switch {
+			case attempt.err == nil:
+				winner = attempt.title
+			case fault.Code(attempt.err) == "version_conflict":
+				conflicts++
+			default:
+				t.Fatal("unexpected concurrent edit result", attempt.err)
+			}
+		}
+		after, err := f.reads.Memory(ctx, f.fresh(), f.b, created.ID)
+		if err != nil || conflicts != 1 || after.Version != before.Version+1 || after.Title != winner || winner == "" {
+			t.Fatal("concurrent edit lost the winning version", after, winner, conflicts, err)
+		}
+
+		trash := ownerMutation(f.b, "DELETE /api/v1/memories/"+created.ID)
+		remove := func() (memory.Mutation, error) {
+			return commands.TransitionMemory(ctx, actorSnapshot(f, f.b), f.b, trash, created.ID, after.Version, "trash")
+		}
+		removed, err := remove()
+		if err != nil || removed.Status != 202 || removed.OperationID == "" {
+			t.Fatal("trash did not admit its durable operation", removed, err)
+		}
+		for i := range replays {
+			reply, err := remove()
+			if err != nil || !reply.Replayed || reply.OperationID != removed.OperationID || reply.Status != removed.Status {
+				t.Fatalf("trash replay %d changed the receipt: %+v, %v", i+1, reply, err)
+			}
+		}
+		err = f.admins[1].QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM app.audit_events WHERE entity_id=$1 AND action='memory.updated')=1
+			AND (SELECT count(*) FROM app.privacy_intents WHERE owner_id=$2 AND targets->>'memory_id'=$1::text AND action='MEMORY_TRASH')=1
+			AND (SELECT count(*) FROM app.jobs WHERE aggregate_id=$3 AND owner_id=$2 AND kind='PRIVACY_JOURNAL')=1`,
+			created.ID, f.b, removed.OperationID).Scan(&one)
+		if err != nil || !one {
+			t.Fatal("a conflict or replay duplicated a durable effect", err)
+		}
+	})
 	t.Run("collaborative_owner_and_patch_roundtrip", func(t *testing.T) {
 		c := ownerMutation(f.actor, "POST /api/v1/memories")
 		out, err := commands.CreateMemory(ctx, f.fresh(), f.b, c, shared)
