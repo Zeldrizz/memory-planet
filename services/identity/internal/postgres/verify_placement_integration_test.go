@@ -123,6 +123,18 @@ func TestVerifyLegacyIdentityPlacement(t *testing.T) {
 	if _, err := placementcheck.Compare(ctx, sourceDSN, uuid.NewString(), catalog, dir); !errors.Is(err, placementcheck.ErrSourceCut) {
 		t.Fatal("verification accepted a different frozen set", err)
 	}
+	if _, err := placementcheck.Compare(ctx, sourceDSN, set.SetID, catalog, dir); err == nil ||
+		!strings.Contains(err.Error(), "no recorded staging source") {
+		t.Fatal("verification accepted unbound targets with equal rows", err)
+	}
+	var sourceDatabase string
+	if err := source.QueryRow(ctx, `SELECT database_id::text FROM runtime.recovery_barrier WHERE singleton`).Scan(&sourceDatabase); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		execPlacementFixture(t, ctx, target, `INSERT INTO runtime.legacy_stage_source
+			(source_database_id,source_set_id,source_barrier_epoch) VALUES($1,$2,$3)`, sourceDatabase, set.SetID, set.Epoch)
+	}
 	result, err := placementcheck.Compare(ctx, sourceDSN, set.SetID, catalog, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -350,9 +362,10 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		t.Fatal("an unbound journal record was staged without evidence", err)
 	}
 	for _, primary := range targets {
-		var n int
-		if err := primary.QueryRow(ctx, "SELECT count(*) FROM app.users").Scan(&n); err != nil || n != 0 {
-			t.Fatal("rejected evidence left partially staged users", err)
+		var clean bool
+		if err := primary.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM app.users)
+			AND NOT EXISTS(SELECT FROM runtime.legacy_stage_source)`).Scan(&clean); err != nil || !clean {
+			t.Fatal("rejected evidence left a staging source or user rows", err)
 		}
 	}
 	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 1}, false); err != nil {
@@ -398,9 +411,12 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 	targets["shard-b"] = stageTarget(1)
 	stage()
 	for _, target := range targets {
-		var sealed bool
-		if err := target.QueryRow(ctx, `SELECT EXISTS(SELECT FROM runtime.identity_bootstrap)`).Scan(&sealed); err != nil || sealed {
-			t.Fatal("staging admitted application traffic", err)
+		var sealed, binding, runtimeAccess bool
+		if err := target.QueryRow(ctx, `SELECT EXISTS(SELECT FROM runtime.identity_bootstrap),
+			EXISTS(SELECT FROM runtime.legacy_stage_source WHERE source_set_id=$1 AND source_barrier_epoch=2),
+			has_table_privilege('mp_identity_runtime','runtime.legacy_stage_source','SELECT,INSERT,UPDATE,DELETE')`, set).
+			Scan(&sealed, &binding, &runtimeAccess); err != nil || sealed || !binding || runtimeAccess {
+			t.Fatal("staging did not keep its source or crossed the runtime boundary", err)
 		}
 	}
 	ownerDB := targets[ownerRoute.ShardID]
@@ -447,9 +463,31 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 	execPlacementFixture(t, ctx, targets["shard-b"], `DELETE FROM app.rate_limits`)
 	reject("rate limits")
 
+	var originalHash string
+	if err := ownerDB.QueryRow(ctx, `SELECT payload_hash FROM app.account_registration_receipts WHERE owner_id=$1`, row.owner).Scan(&originalHash); err != nil {
+		t.Fatal(err)
+	}
 	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=repeat('a',64) WHERE owner_id=$1`, row.owner)
 	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(transport.inbox)); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
 		t.Fatal("retry accepted a changed registration receipt", err)
+	}
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=$2 WHERE owner_id=$1`, row.owner, originalHash)
+	stage()
+
+	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 2}, false); err != nil {
+		t.Fatal(err)
+	}
+	otherSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	if _, err := recovery.Change(ctx, source, otherSet, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := placementcheck.Stage(ctx, sourceDSN, otherSet.SetID, catalog, dir, bytes.NewReader(transport.inbox)); err == nil ||
+		!strings.Contains(err.Error(), "bound to a different frozen source") {
+		t.Fatal("staging accepted another freeze of identical data", err)
+	}
+	if _, err := placementcheck.Compare(ctx, sourceDSN, otherSet.SetID, catalog, dir); err == nil ||
+		!strings.Contains(err.Error(), "bound to a different frozen source") {
+		t.Fatal("verification accepted another freeze of identical data", err)
 	}
 }
 
