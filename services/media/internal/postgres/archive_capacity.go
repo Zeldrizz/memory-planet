@@ -78,30 +78,34 @@ func (s *Store) reserveArchiveCapacity(ctx context.Context, q wire.ReservationRe
 
 func (s *Store) bindArchivePermit(ctx context.Context, p archivePermit) error {
 	return s.InTx(ctx, func(tx pgx.Tx) error {
-		hash := archiveGrantHash(p.ReservationRequest)
 		if p.state != "HELD" || p.charged != p.Bytes || p.RecoveryEpoch != s.Epoch {
 			return fault.New("state_conflict")
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO app.archive_admission_receipts
+		return bindArchiveReceipt(ctx, tx, p)
+	})
+}
+
+func bindArchiveReceipt(ctx context.Context, tx pgx.Tx, p archivePermit) error {
+	hash := archiveGrantHash(p.ReservationRequest)
+	if _, err := tx.Exec(ctx, `INSERT INTO app.archive_admission_receipts
             (id,owner_id,kind,generation,owner_generation,recovery_epoch,requested_bytes,grant_hash)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO NOTHING`,
-			p.ID, p.OwnerID, p.Kind, p.Generation, p.OwnerGeneration, p.RecoveryEpoch, p.Bytes, hash[:]); err != nil {
-			return err
-		}
-		var owner, kind, epoch string
-		var generation, ownerGeneration, size int64
-		var stored []byte
-		err := tx.QueryRow(ctx, `SELECT owner_id::text,kind,generation,owner_generation,recovery_epoch::text,
+		p.ID, p.OwnerID, p.Kind, p.Generation, p.OwnerGeneration, p.RecoveryEpoch, p.Bytes, hash[:]); err != nil {
+		return err
+	}
+	var owner, kind, epoch string
+	var generation, ownerGeneration, size int64
+	var stored []byte
+	err := tx.QueryRow(ctx, `SELECT owner_id::text,kind,generation,owner_generation,recovery_epoch::text,
             requested_bytes,grant_hash FROM app.archive_admission_receipts WHERE id=$1`, p.ID).
-			Scan(&owner, &kind, &generation, &ownerGeneration, &epoch, &size, &stored)
-		if err != nil {
-			return err
-		}
-		if owner != p.OwnerID || kind != p.Kind || generation != p.Generation || ownerGeneration != p.OwnerGeneration || epoch != s.Epoch || size != p.Bytes || !bytes.Equal(stored, hash[:]) {
-			return fault.New("idempotency_conflict")
-		}
-		return nil
-	})
+		Scan(&owner, &kind, &generation, &ownerGeneration, &epoch, &size, &stored)
+	if err != nil {
+		return err
+	}
+	if owner != p.OwnerID || kind != p.Kind || generation != p.Generation || ownerGeneration != p.OwnerGeneration || epoch != p.RecoveryEpoch || size != p.Bytes || !bytes.Equal(stored, hash[:]) {
+		return fault.New("idempotency_conflict")
+	}
+	return nil
 }
 
 // Only a locally obtained owner closure receipt reaches this method. A partial
