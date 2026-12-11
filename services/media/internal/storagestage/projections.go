@@ -54,10 +54,7 @@ func projections(epoch string) []shardstage.Projection {
 		project("physical_variants", "id", `
 		id asset_id generation manifest_id blob_id role mime bytes sha256 width height duration_ms metadata_sanitized`,
 			"a.owner_id", "app.physical_variants t JOIN app.physical_assets a ON a.id=t.asset_id"),
-		owned("upload_sessions", "id", `
-		id owner_id asset_id blob_id preparation preparation_hash expected_bytes expected_sha256 reservation_bytes
-		reservation_settled part_size part_count storage_id state generation expires_at created_at updated_at
-		finalize_manifest_hash renew_count archive_workflow_id filename`),
+		mediaUploadSessions(epoch),
 		project("upload_parts", "upload_id part_number", "upload_id part_number expected_bytes expected_sha256 reported_etag",
 			"u.owner_id", "app.upload_parts t JOIN app.upload_sessions u ON u.id=t.upload_id"),
 		owned("pin_workflows", "id", "id caller owner_id recovery_epoch request_hash state created_at released_at"),

@@ -17,7 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"memoryplanet/contracts/attachments"
 	privacy "memoryplanet/contracts/privacy"
+	uploadwire "memoryplanet/contracts/uploads"
 	"memoryplanet/memories/internal/librarystage"
 	"memoryplanet/memories/migrations"
 	"memoryplanet/platform/privacysink"
@@ -116,7 +118,7 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		if counts["memories"] != 1 || counts["subjects"] != 4 || counts["friendships"] != 2 ||
 			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 ||
 			counts["resource_owners"] != 3 || counts["privacy_intents"] != 1 || counts["jobs"] != 1 ||
-			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 2 {
+			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 3 || counts["upload_sagas"] != 1 {
 			t.Fatal("incomplete or duplicated library staging", counts)
 		}
 	}
@@ -129,6 +131,23 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		)`, author, owner, entry.memory, pending).Scan(&matched)
 	if err != nil || matched != 2 {
 		t.Fatal("legacy receipt lost its author shard, owner or operation", matched, err)
+	}
+	var encoded []byte
+	err = targets["shard-a"].QueryRow(ctx, `SELECT preparation FROM app.upload_sagas
+		WHERE id=$1 AND owner_id=$2 AND actor_id=$3 AND state='BOUND'`, entry.upload, owner, author).Scan(&encoded)
+	var prepared uploadwire.Preparation
+	if err != nil || json.Unmarshal(encoded, &prepared) != nil ||
+		prepared.Fence.RecoveryEpoch != catalog.Epoch() || prepared.Fence.AssetID != entry.attachment ||
+		prepared.Fence.MemoryID != entry.memory || prepared.Input.Bytes != 70 ||
+		len(prepared.RequestHash) != 32 {
+		t.Fatal("completed upload lost its preparation", err)
+	}
+	var uploadReplay bool
+	err = targets["shard-b"].QueryRow(ctx, `SELECT target_id=$2 AND resource_id=$3 AND replayable
+		FROM app.legacy_command_receipts WHERE actor_id=$1 AND route_scope=$4`,
+		author, owner, entry.upload, "POST /api/v1/memories/"+entry.memory+"/uploads").Scan(&uploadReplay)
+	if err != nil || !uploadReplay {
+		t.Fatal("completed upload receipt cannot be served by its owner", err)
 	}
 	for kind, id := range map[string]string{"memory": entry.memory, "collection": entry.album, "asset": entry.attachment} {
 		route, err := catalog.Owner(id)
@@ -252,11 +271,11 @@ func verifyStagedPrivacy(t *testing.T, ctx context.Context, db *pgx.Conn, id, ha
 	}
 }
 
-type legacyLibraryFixture struct{ memory, album, attachment string }
+type legacyLibraryFixture struct{ memory, album, attachment, upload string }
 
 func seedLegacyLibrary(t *testing.T, ctx context.Context, db *pgx.Conn, owner, author string) legacyLibraryFixture {
 	t.Helper()
-	entry := legacyLibraryFixture{memory: uuid.NewString(), album: uuid.NewString(), attachment: uuid.NewString()}
+	entry := legacyLibraryFixture{memory: uuid.NewString(), album: uuid.NewString(), attachment: uuid.NewString(), upload: uuid.NewString()}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -271,9 +290,22 @@ func seedLegacyLibrary(t *testing.T, ctx context.Context, db *pgx.Conn, owner, a
 		VALUES($1,$2,'Private','private',true)`, category, owner)
 	stageExec(t, ctx, tx, `INSERT INTO app.memories(id,owner_id,created_by,access_category_id,state,approved_location,location_source)
 		VALUES($1,$2,$3,$4,'PUBLISHED',ST_SetSRID(ST_Point(69.24,41.31),4326),'MANUAL')`, entry.memory, owner, author, category)
+	epoch := uuid.NewString()
+	stageExec(t, ctx, tx, `UPDATE app.runtime_control SET recovery_epoch=$1 WHERE singleton`, epoch)
 	stageExec(t, ctx, tx, `INSERT INTO app.attachment_slots(id,owner_id,memory_id,state,kind,display_name,
-		position,memory_generation,owner_generation,physical_revision)
-		VALUES($1,$2,$3,'READY','IMAGE','Fixture',1,1,1,1)`, entry.attachment, owner, entry.memory)
+		position,memory_generation,owner_generation,physical_revision,upload_session_id)
+		VALUES($1,$2,$3,'READY','IMAGE','Fixture',1,1,1,1,$4)`, entry.attachment, owner, entry.memory, entry.upload)
+	proof := uploadwire.Preparation{Kind: "IMAGE", Input: uploadwire.Input{Filename: "fixture.jpg", MIME: "image/jpeg", Bytes: 70},
+		RequestHash: make([]byte, 32), Fence: attachments.Fence{
+			AssetID: entry.attachment, UploadID: entry.upload, OwnerID: owner, MemoryID: entry.memory,
+			OwnerGeneration: 1, MemoryGeneration: 1, AssetGeneration: 1, RecoveryEpoch: epoch}}
+	stageExec(t, ctx, tx, `INSERT INTO app.upload_sagas(id,owner_id,asset_id,preparation,state,completed_at,actor_id)
+		VALUES($1,$2,$3,$4,'BOUND',now(),$5)`, entry.upload, owner, entry.attachment, proof, author)
+	stageExec(t, ctx, tx, `INSERT INTO app.idempotency_records
+		(actor_id,route_scope,key_hash,request_hash,resource_id,result_status,safe_result)
+		VALUES($1,$2,sha256('old-upload'::bytea),$3,$4,201,jsonb_build_object('id',$4::uuid))`,
+		author, "POST /api/v1/memories/"+entry.memory+"/uploads", proof.RequestHash, entry.upload)
+
 	stageExec(t, ctx, tx, `INSERT INTO app.collections(id,owner_id,title,collaborative) VALUES($1,$2,'Shared fixture',true)`, entry.album, owner)
 	stageExec(t, ctx, tx, `INSERT INTO app.collection_members(collection_id,user_id,role) VALUES($1,$2,'editor')`, entry.album, author)
 	stageExec(t, ctx, tx, `INSERT INTO app.collection_memories(owner_id,collection_id,memory_id,position)

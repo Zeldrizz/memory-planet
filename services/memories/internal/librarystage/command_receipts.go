@@ -33,12 +33,19 @@ WITH active_receipts AS (
                WHEN i.path[4] IN ('collections','access-categories','tags','audience-groups','friend-requests','friends','me')
                THEN i.actor_id
            END AS target_id,
-           (i.path[4]='memories' AND i.path[6]='uploads') OR
-               (i.path[4]='media' AND i.path[6]='economy') AS needs_workflow
+           CASE
+               WHEN i.path[4]='memories' AND i.path[6]='uploads' THEN
+                   NOT coalesce(u.state='BOUND' AND u.actor_id=i.actor_id AND NOT (u.preparation ? 'import')
+                       AND NOT slot.terminal AND NOT upload_owner.tombstoned AND slot.memory_id::text=i.path[5],false)
+               WHEN i.path[4]='media' AND i.path[6]='economy' THEN true
+               ELSE false
+           END AS needs_workflow
     FROM active_receipts i
     LEFT JOIN app.privacy_intents p ON p.id=i.operation_id
     LEFT JOIN app.memories m ON i.path[4]='memories' AND m.id=i.resource_id
     LEFT JOIN app.upload_sagas u ON i.path[4]='memories' AND i.path[6]='uploads' AND u.id=i.resource_id
+    LEFT JOIN app.attachment_slots slot ON slot.id=u.asset_id
+    LEFT JOIN app.subjects upload_owner ON upload_owner.id=u.owner_id
     LEFT JOIN app.collections c ON i.path[4]='collections' AND c.id=i.resource_id
     LEFT JOIN app.attachment_slots a ON i.path[4]='media' AND a.id=i.resource_id
     LEFT JOIN app.economy_commands e ON i.path[4]='media' AND i.path[6]='economy' AND e.id=i.resource_id

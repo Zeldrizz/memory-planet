@@ -19,6 +19,7 @@ type Projection struct {
 	Source              string
 	OptionalSourceTable bool
 	Parameters          []any
+	Transform           func(json.RawMessage) (json.RawMessage, error)
 }
 
 type Plan struct {
@@ -252,6 +253,12 @@ func copyProjection(ctx context.Context, tx pgx.Tx, p Projection, placement []st
 		var row json.RawMessage
 		if err := rows.Scan(&shard, &row); err != nil {
 			return fmt.Errorf("invalid source %s row", p.Table.Name)
+		}
+		if p.Transform != nil {
+			row, err = p.Transform(row)
+			if err != nil {
+				return fmt.Errorf("source %s row: %w", p.Table.Name, err)
+			}
 		}
 		if err := writer.Add(ctx, shard, row); err != nil {
 			return err

@@ -15,7 +15,7 @@ import (
 // workflow admission and reopening runtime access are separate operations.
 func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (map[string]uint64, error) {
 	return shardstage.Copy(ctx, sourceDSN, sourceSet, catalog, directory, shardstage.Plan{
-		Service: "memories", Projections: projections, BeforeCopy: checkLibrary,
+		Service: "memories", Projections: projections(catalog.Epoch()), BeforeCopy: checkLibrary,
 	})
 }
 
@@ -28,6 +28,17 @@ func checkLibrary(ctx context.Context, tx pgx.Tx, _ map[string]pgx.Tx) error {
 	}
 	if crossOwner {
 		return errors.New("source includes cross-owner album links that need a verified reconciliation")
+	}
+	var mismatchedUpload bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (
+    SELECT FROM app.upload_sagas u JOIN app.attachment_slots a ON a.id=u.asset_id
+    WHERE a.owner_id<>u.owner_id OR a.upload_session_id IS DISTINCT FROM u.id
+)`).Scan(&mismatchedUpload); err != nil {
+		return errors.New("cannot verify upload ownership")
+	}
+	if mismatchedUpload {
+		return errors.New("upload saga has no matching attachment slot")
 	}
 	if err := checkPrivacy(ctx, tx); err != nil {
 		return err
