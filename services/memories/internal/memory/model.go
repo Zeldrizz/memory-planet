@@ -274,6 +274,7 @@ type Filter struct {
 	From            string `json:"date_from"`
 	To              string `json:"date_to"`
 	WithoutLocation bool   `json:"without_location"`
+	WithLocation    bool   `json:"with_location,omitempty"`
 }
 
 type Page struct {

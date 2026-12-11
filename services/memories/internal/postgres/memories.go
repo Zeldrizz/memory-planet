@@ -522,13 +522,11 @@ AND (
     $10 = ''
     OR m.capture_local < NULLIF($10, '')::timestamp
 )
-AND (
-    NOT $11
-    OR (
-        m.owner_id = $1
-        AND m.approved_location IS NULL
-    )
-)
+AND CASE $11::boolean
+    WHEN TRUE THEN m.approved_location IS NOT NULL
+    WHEN FALSE THEN m.owner_id = $1 AND m.approved_location IS NULL
+    ELSE TRUE
+END
 AND (
     $12 = ''
     OR EXISTS (
@@ -566,6 +564,13 @@ func filterArgs(actor string, f memory.Filter) []any {
 	if f.Bounds != nil {
 		b = *f.Bounds
 	}
+	var hasLocation any
+	switch {
+	case f.WithoutLocation:
+		hasLocation = false
+	case f.WithLocation:
+		hasLocation = true
+	}
 	return []any{
 		actor,
 		f.Owner,
@@ -577,7 +582,7 @@ func filterArgs(actor string, f memory.Filter) []any {
 		f.Query,
 		f.From,
 		f.To,
-		f.WithoutLocation,
+		hasLocation,
 		f.MediaKind,
 		f.Bounds != nil,
 		b.West,
