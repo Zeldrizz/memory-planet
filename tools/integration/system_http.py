@@ -91,7 +91,7 @@ class Browser:
             raise RuntimeError("public login did not establish a session")
 
 
-def eventually(label: str, action: Callable[[], T], *, timeout=60) -> T:
+def eventually(label: str, action: Callable[[], T], *, timeout=60, interval=0.25) -> T:
     deadline = time.monotonic() + timeout
     while True:
         result = action()
@@ -99,7 +99,7 @@ def eventually(label: str, action: Callable[[], T], *, timeout=60) -> T:
             return result
         if time.monotonic() >= deadline:
             raise RuntimeError(f"deadline waiting for {label}")
-        time.sleep(0.25)
+        time.sleep(interval)
 
 
 class SMTPInbox:
