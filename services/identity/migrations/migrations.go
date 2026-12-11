@@ -7,6 +7,7 @@ import (
 	"memoryplanet/platform/events"
 	migration "memoryplanet/platform/migrations"
 	"memoryplanet/platform/shards"
+	"memoryplanet/platform/shardstage"
 )
 
 //go:embed *.sql
@@ -30,6 +31,9 @@ func Apply(ctx context.Context, dsn string) error {
 		migration.Migration{Name: "900001_shard_global.sql", SQL: shards.GlobalSchema},
 		migration.Migration{Name: "900002_shard_batch.sql", SQL: shards.BatchSchema},
 	)
-	steps = append(steps, migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema})
+	steps = append(steps,
+		migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema},
+		migration.Migration{Name: "920000_stage_source.sql", SQL: shardstage.SourceSchema},
+	)
 	return migration.Apply(ctx, dsn, "identity", steps, runtimePolicy)
 }

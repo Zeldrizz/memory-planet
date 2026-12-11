@@ -53,7 +53,8 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 	}()
 	counts := make(map[string]uint64)
 	err = snapshot(ctx, sourceDSN, func(source pgx.Tx) error {
-		if err := verifyFrozenSource(ctx, source, sourceSet, catalog.Epoch()); err != nil {
+		frozen, err := shardstage.ReadFrozenSource(ctx, source, sourceSet, catalog.Epoch())
+		if err != nil {
 			return err
 		}
 		if _, err := source.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout TO 0"); err != nil {
@@ -69,6 +70,11 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 				return fmt.Errorf("target %s: %w", endpoint.ID, err)
 			}
 			primaries[endpoint.ID] = primary
+		}
+		for _, endpoint := range catalog.Endpoints() {
+			if err := frozen.BindTarget(ctx, primaries[endpoint.ID].tx, false); err != nil {
+				return fmt.Errorf("target %s: %w", endpoint.ID, err)
+			}
 		}
 		for _, table := range legacyTables() {
 			writer := stagingWriter(table, primaries)

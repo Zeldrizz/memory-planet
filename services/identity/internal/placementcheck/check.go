@@ -16,6 +16,7 @@ import (
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/registration"
 	"memoryplanet/platform/shards"
+	"memoryplanet/platform/shardstage"
 )
 
 type Result struct {
@@ -40,7 +41,7 @@ func (d digest) equal(other digest) bool {
 	return d.rows == other.rows && (d.rows == 0 || bytes.Equal(d.rowsHash.Sum(nil), other.rowsHash.Sum(nil)))
 }
 
-var ErrSourceCut = errors.New("source snapshot is outside the selected frozen set")
+var ErrSourceCut = shardstage.ErrSourceCut
 var ErrTargetPlacement = errors.New("Identity target must be initialized and unsealed with active initial bucket routes")
 
 // Compare never changes data or opens a shard. Both inputs must stay quiescent
@@ -59,8 +60,11 @@ func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.C
 	for _, endpoint := range endpoints {
 		expected[endpoint.ID] = make([]digest, len(checks))
 	}
+	var frozen shardstage.FrozenSource
 	err = snapshot(ctx, sourceDSN, func(tx pgx.Tx) error {
-		if err := verifyFrozenSource(ctx, tx, sourceSet, catalog.Epoch()); err != nil {
+		var err error
+		frozen, err = shardstage.ReadFrozenSource(ctx, tx, sourceSet, catalog.Epoch())
+		if err != nil {
 			return err
 		}
 		for i, check := range checks {
@@ -91,6 +95,9 @@ func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.C
 			var staged bool
 			if err := tx.QueryRow(ctx, unsealedPlacement, catalog.Epoch()).Scan(&staged); err != nil || !staged {
 				return ErrTargetPlacement
+			}
+			if err := frozen.BindTarget(ctx, tx, true); err != nil {
+				return err
 			}
 			for j, check := range checks {
 				var actual digest
@@ -152,40 +159,12 @@ func snapshot(ctx context.Context, dsn string, read func(pgx.Tx) error) error {
 	return nil
 }
 
-func verifyFrozenSource(ctx context.Context, tx pgx.Tx, sourceSet, targetEpoch string) error {
-	if err := verifySingleStore(ctx, tx); err != nil {
-		return err
-	}
-	var frozen bool
-	err := tx.QueryRow(ctx, `SELECT b.phase='FROZEN' AND b.recovery_set_id=$1
-		AND c.recovery_epoch IS DISTINCT FROM $2::uuid
-		FROM runtime.recovery_barrier b CROSS JOIN app.runtime_control c
-		WHERE b.singleton AND c.singleton`, sourceSet, targetEpoch).Scan(&frozen)
-	if err != nil || !frozen {
-		return ErrSourceCut
-	}
-	return nil
-}
-
 const unsealedPlacement = `SELECT NOT c.restore_required AND c.recovery_epoch=$1
 	AND b.phase='OPEN' AND b.restore_id IS NULL
 	AND NOT EXISTS (SELECT FROM runtime.identity_bootstrap)
 	AND NOT EXISTS (SELECT FROM runtime.bucket_routes WHERE state<>'ACTIVE')
 	FROM app.runtime_control c CROSS JOIN runtime.recovery_barrier b
 	WHERE c.singleton AND b.singleton`
-
-func verifySingleStore(ctx context.Context, tx pgx.Tx) error {
-	var exists bool
-	if err := tx.QueryRow(ctx, "SELECT to_regclass('runtime.shard_identity') IS NOT NULL").Scan(&exists); err != nil {
-		return errors.New("cannot inspect source layout")
-	}
-	if exists {
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM runtime.shard_identity)").Scan(&exists); err != nil || exists {
-			return errors.New("source must contain the complete unsharded Identity store")
-		}
-	}
-	return nil
-}
 
 func verifyPlacement(ctx context.Context, tx pgx.Tx, catalog *shards.Catalog, id string) error {
 	var matches bool
