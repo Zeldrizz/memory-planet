@@ -1,9 +1,12 @@
 package restorearchives
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -55,6 +58,29 @@ func ImportFileRoute(
 		return "", "", "", false, errors.New("unknown import continuation outcome")
 	}
 	return c.UploadID, c.AssetID, c.AdmissionEpoch, blocked, nil
+}
+
+// ImportFileRequestMatches checks the source request at the epoch that
+// admitted it. A planned shard cut changes the fence, not this fingerprint.
+func ImportFileRequestMatches(q archives.ImportFileRequest, p uploads.Preparation, requestEpoch string) bool {
+	q.RecoveryEpoch = requestEpoch
+	raw, err := json.Marshal(q)
+	if err != nil {
+		return false
+	}
+	hash := sha256.Sum256(raw)
+	return bytes.Equal(p.RequestHash, hash[:])
+}
+
+// ImportFilePreparationMatches compares the canonical receipt to an owner's
+// preparation. Archives may retain a receipt from before a planned shard cut.
+// The caller supplies the original admission epoch from its durable lineage.
+func ImportFilePreparationMatches(known *uploads.Preparation, current uploads.Preparation, requestEpoch string) bool {
+	if known == nil || reflect.DeepEqual(*known, current) {
+		return true
+	}
+	rebound, err := uploads.RebindPreparation(*known, requestEpoch, current.Fence.RecoveryEpoch)
+	return err == nil && reflect.DeepEqual(rebound, current)
 }
 
 // StageImportFileContinuation does not activate a workflow or reserve quota.

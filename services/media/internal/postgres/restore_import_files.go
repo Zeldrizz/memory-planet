@@ -1,10 +1,7 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"reflect"
 
@@ -53,13 +50,15 @@ func InspectRestoredImportFile(
 		return out, err
 	}
 	var storedInput uploads.Input
-	var assigned *string
+	var assigned, stagedEpoch *string
 	var budgetOwner string
 	var closed bool
-	err = tx.QueryRow(ctx, `SELECT f.input,f.upload_id::text,b.owner_id::text,b.closed FROM app.import_budget_files f
- JOIN app.import_item_budgets b USING(workflow_id,item_key) WHERE f.workflow_id=$1 AND f.item_key=$2 AND f.file_key=$3`,
-		i.Request.ID, i.Request.ItemKey, i.Request.FileKey).
-		Scan(&storedInput, &assigned, &budgetOwner, &closed)
+	err = tx.QueryRow(ctx, `SELECT f.input,f.upload_id::text,b.owner_id::text,b.closed,e.admission_epoch::text
+ FROM app.import_budget_files f JOIN app.import_item_budgets b USING(workflow_id,item_key)
+ LEFT JOIN app.legacy_import_budget_epochs e ON e.workflow_id=f.workflow_id AND e.item_key=f.item_key AND e.destination_epoch=$4
+ WHERE f.workflow_id=$1 AND f.item_key=$2 AND f.file_key=$3`,
+		i.Request.ID, i.Request.ItemKey, i.Request.FileKey, admissionEpoch).
+		Scan(&storedInput, &assigned, &budgetOwner, &closed, &stagedEpoch)
 	budgetFound := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
@@ -84,18 +83,18 @@ func InspectRestoredImportFile(
 		p.Fence.UploadID != uploadID ||
 		p.Fence.AssetID != assetID ||
 		p.Fence.OwnerID != i.Request.OwnerID ||
-		(i.KnownPreparation != nil && !reflect.DeepEqual(*p, *i.KnownPreparation)) {
+		p.Fence.OwnerGeneration != i.Request.OwnerGeneration ||
+		p.Fence.RecoveryEpoch != admissionEpoch {
 		return out, errors.New("historical import file admission mismatch")
 	}
-	historicalRequest := i.Request
-	historicalRequest.RecoveryEpoch = admissionEpoch
-	raw, err := json.Marshal(historicalRequest)
-	if err != nil {
-		return out, err
+	requestEpoch := admissionEpoch
+	// A file first prepared after the cut has a current fingerprint, even
+	// when it uses a reservation admitted before the cut.
+	if stagedEpoch != nil && !restorearchives.ImportFileRequestMatches(i.Request, *p, admissionEpoch) {
+		requestEpoch = *stagedEpoch
 	}
-	hash := sha256.Sum256(raw)
-	if !bytes.Equal(p.RequestHash, hash[:]) || p.Fence.OwnerGeneration != i.Request.OwnerGeneration ||
-		p.Fence.RecoveryEpoch != admissionEpoch {
+	if !restorearchives.ImportFileRequestMatches(i.Request, *p, requestEpoch) ||
+		!restorearchives.ImportFilePreparationMatches(i.KnownPreparation, *p, requestEpoch) {
 		return out, errors.New("import file historical payload mismatch")
 	}
 

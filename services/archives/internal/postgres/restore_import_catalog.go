@@ -220,13 +220,21 @@ func restoreImportCatalogEntry(
  WHERE workflow_id=$1 AND item_key=$2 AND file_key=$3`, w.ID, item.Key, file.Key).
 		Scan(&p, &asset, &upload, &memory, &out.Stored)
 	if err == nil {
-		_, _, admissionEpoch, _, routeErr := restorearchives.ImportFileRoute(ctx, tx, inspection.Request)
+		routedUpload, routedAsset, admissionEpoch, _, routeErr := restorearchives.ImportFileRoute(ctx, tx, inspection.Request)
 		if routeErr != nil {
 			return out, routeErr
 		}
 		ref := inspection.Request.ImportFileRef
 		ref.RecoveryEpoch = admissionEpoch
-		if p.Import == nil || *p.Import != ref || p.Fence.AssetID != asset || p.Fence.UploadID != upload ||
+		// Delivered files retain their original canonical receipt. Both owners
+		// independently verify the lineage before accepting this older fence.
+		if out.Stored && p.Fence.RecoveryEpoch != admissionEpoch &&
+			restorearchives.ImportFileRequestMatches(inspection.Request, p, p.Fence.RecoveryEpoch) {
+			ref.RecoveryEpoch = p.Fence.RecoveryEpoch
+		}
+		if p.Import == nil || *p.Import != ref || p.Fence.RecoveryEpoch != ref.RecoveryEpoch ||
+			asset != routedAsset || upload != routedUpload ||
+			p.Fence.AssetID != asset || p.Fence.UploadID != upload ||
 			p.Fence.MemoryID != memory || known == nil ||
 			memory != *known ||
 			(out.ItemState == "APPLIED" && !out.Stored) {
@@ -322,6 +330,10 @@ func AcknowledgeRestoredImportCheckpoint(ctx context.Context, tx pgx.Tx, in wire
 		case "RETAINED", "REMOVED", "INTERRUPTED":
 			if f.Historical == nil || f.Resolution == nil {
 				return errors.New("file checkpoint admission missing")
+			}
+			if known := expected.File.KnownPreparation; known != nil &&
+				!restorearchives.ImportFilePreparationMatches(known, *f.Historical, known.Fence.RecoveryEpoch) {
+				return errors.New("file checkpoint admission changed")
 			}
 		default:
 			return errors.New("unknown file checkpoint outcome")

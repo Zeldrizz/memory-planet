@@ -1,12 +1,8 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
-	"reflect"
 
 	"github.com/jackc/pgx/v5"
 
@@ -47,8 +43,11 @@ func InspectRestoredImportFile(
 		return out, err
 	}
 	var p uploads.Preparation
-	err = tx.QueryRow(ctx, `SELECT preparation FROM app.upload_sagas WHERE id=$1 AND owner_id=$2 AND asset_id=$3`, uploadID, i.Request.OwnerID, assetID).
-		Scan(&p)
+	var requestEpoch string
+	err = tx.QueryRow(ctx, `SELECT u.preparation,coalesce(e.admission_epoch,$4)::text
+ FROM app.upload_sagas u LEFT JOIN app.legacy_import_file_epochs e ON e.upload_id=u.id AND e.destination_epoch=$4
+ WHERE u.id=$1 AND u.owner_id=$2 AND u.asset_id=$3`, uploadID, i.Request.OwnerID, assetID, admissionEpoch).
+		Scan(&p, &requestEpoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var orphan bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM app.upload_sagas WHERE id=$1 OR asset_id=$2)
@@ -63,22 +62,15 @@ func InspectRestoredImportFile(
 	if err != nil {
 		return out, err
 	}
-	historicalRequest := i.Request
-	historicalRequest.RecoveryEpoch = admissionEpoch
-	raw, err := json.Marshal(historicalRequest)
-	if err != nil {
-		return out, err
-	}
-	hash := sha256.Sum256(raw)
 	if p.Import == nil || *p.Import != historicalImportRef(i.Request.ImportFileRef, admissionEpoch) ||
 		p.Input != input ||
-		!bytes.Equal(p.RequestHash, hash[:]) ||
+		!restorearchives.ImportFileRequestMatches(i.Request, p, requestEpoch) ||
 		p.Fence.UploadID != uploadID ||
 		p.Fence.AssetID != assetID ||
 		p.Fence.OwnerID != i.Request.OwnerID ||
 		p.Fence.OwnerGeneration != i.Request.OwnerGeneration ||
 		p.Fence.RecoveryEpoch != admissionEpoch ||
-		(i.KnownPreparation != nil && !reflect.DeepEqual(*i.KnownPreparation, p)) {
+		!restorearchives.ImportFilePreparationMatches(i.KnownPreparation, p, requestEpoch) {
 		return out, errors.New("import file admission mismatch")
 	}
 	var memory string
