@@ -71,6 +71,7 @@ func projections(epoch string) []shardstage.Projection {
 		budgetEpochs(epoch),
 		importFileWrites(),
 		attachmentActions(epoch),
+		privacyHistory(),
 		mediaJobs(),
 		mediaAttempts(),
 		mediaWrites(),
