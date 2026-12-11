@@ -68,6 +68,7 @@ func command(r *http.Request, p Principal, body any) (memory.Command, error) {
 
 func parseFilter(r *http.Request) (memory.Filter, error) {
 	q := r.URL.Query()
+	location := q.Get("has_location")
 	f := memory.Filter{
 		MediaKind:       q.Get("media_kind"),
 		Owner:           q.Get("owner"),
@@ -79,7 +80,8 @@ func parseFilter(r *http.Request) (memory.Filter, error) {
 		Query:           q.Get("q"),
 		From:            q.Get("date_from"),
 		To:              q.Get("date_to"),
-		WithoutLocation: q.Get("has_location") == "false",
+		WithoutLocation: location == "false",
+		WithLocation:    location == "true",
 	}
 	if f.Owner == "" {
 		f.Owner = "all"
@@ -107,7 +109,7 @@ func parseFilter(r *http.Request) (memory.Filter, error) {
 	if f.From != "" && f.To != "" && f.From >= f.To {
 		return f, fault.Invalid("date", "Конец периода должен быть позже его начала.")
 	}
-	if v := q.Get("has_location"); v != "" && v != "true" && v != "false" {
+	if location != "" && location != "true" && location != "false" {
 		return f, fault.New("invalid_request")
 	}
 	if len(f.Query) > 500 {

@@ -12,8 +12,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	identity "memoryplanet/contracts/identity"
@@ -228,6 +232,101 @@ func TestRoutedPublicHTTPRequests(t *testing.T) {
 		if out := read(f.actor, "/api/v1/memories"); out.status != 503 {
 			t.Fatal("aggregate dropped required unavailable owner", out.status, string(out.body))
 		}
+	})
+
+	t.Run("filtered_Cyrillic_page_reports_only_located_drafts", func(t *testing.T) {
+		ctx := t.Context()
+		tag, album := uuid.NewString(), uuid.NewString()
+		db := f.admins[0]
+		owner := f.actor
+		for _, fixture := range []struct {
+			statement string
+			id        string
+		}{
+			{`INSERT INTO app.tags(id,owner_id,name,normalized_name) VALUES($1,$2,'Поездка','поездка')`, tag},
+			{`INSERT INTO app.collections(id,owner_id,title) VALUES($1,$2,'Поездка')`, album},
+		} {
+			if _, err := db.Exec(ctx, fixture.statement, fixture.id, owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// All rows share a timestamp. The largest ID lacks coordinates and would
+		// displace a valid result on the first page if has_location=true were ignored.
+		ids := make([]string, 52)
+		for index := range ids {
+			ids[index] = uuid.NewString()
+		}
+		slices.Sort(ids)
+		slices.Reverse(ids)
+		withoutLocation := ids[0]
+		if _, err := db.Exec(ctx, `
+			WITH inserted AS (
+				INSERT INTO app.memories(
+					id, owner_id, created_by, access_category_id, title, body_markdown,
+					capture_local, place_label, approved_location, location_source, created_at
+				)
+				SELECT id, $2, $2, $3, repeat('Я', 200), 'Поездка ' || repeat('я', 1000),
+					timestamp '2026-01-01 12:00', repeat('Я', 500),
+					CASE WHEN ordinal > 1 THEN ST_SetSRID(ST_Point(69.25, 41.31), 4326) END,
+					CASE WHEN ordinal > 1 THEN 'MANUAL' END, timestamptz '2026-01-01 12:00Z'
+				FROM unnest($1::uuid[]) WITH ORDINALITY AS seed(id, ordinal)
+				RETURNING owner_id, id
+			), tagged AS (
+				INSERT INTO app.memory_tags(owner_id, memory_id, tag_id)
+				SELECT owner_id, id, $4 FROM inserted
+			), collected AS (
+				INSERT INTO app.collection_memories(owner_id, memory_id, collection_id, position)
+				SELECT owner_id, id, $5, row_number() OVER (ORDER BY id) FROM inserted
+			)
+			INSERT INTO app.attachment_slots(
+				id, owner_id, memory_id, state, kind, display_name, position, memory_generation, owner_generation
+			)
+			SELECT gen_random_uuid(), owner_id, id, 'AWAITING_UPLOAD', 'IMAGE', 'Фотография', 0, 1, 1 FROM inserted
+		`, ids, owner, f.categories[owner], tag, album); err != nil {
+			t.Fatal(err)
+		}
+
+		query := url.Values{
+			"owner": {"me"}, "author_id": {owner}, "state": {"draft"},
+			"tag_id": {tag}, "collection_id": {album}, "category_id": {f.categories[owner]},
+			"q": {"Поездка"}, "date_from": {"2026-01-01"}, "date_to": {"2026-01-02"},
+			"has_location": {"true"}, "media_kind": {"IMAGE"}, "limit": {"50"},
+		}
+		getPage := func(wantIDs []string) memory.Page {
+			t.Helper()
+			response := read(owner, "/api/v1/memories?"+query.Encode())
+			var page memory.Page
+			if err := json.Unmarshal(response.body, &page); err != nil || response.status != 200 {
+				t.Fatal("filter request failed", response.status, err)
+			}
+			if len(response.body) > memory.ListBodyBudgetBytes || len(page.Items) != len(wantIDs) {
+				t.Fatalf("page has %d bytes and %d rows, expected %d rows", len(response.body), len(page.Items), len(wantIDs))
+			}
+			for index, item := range page.Items {
+				if item.ID != wantIDs[index] || (item.Location != nil) != (item.ID != withoutLocation) ||
+					item.Title != strings.Repeat("Я", 200) || utf8.RuneCountInString(item.BodyExcerpt) != 280 {
+					t.Fatalf("unexpected summary at row %d", index)
+				}
+			}
+			t.Logf("HTTP page: %d rows, %d bytes", len(page.Items), len(response.body))
+			return page
+		}
+
+		first := getPage(ids[1:51])
+		if first.NextCursor == "" {
+			t.Fatal("full page lost its continuation")
+		}
+		query.Set("cursor", first.NextCursor)
+		if last := getPage(ids[51:]); last.NextCursor != "" {
+			t.Fatal("cursor continued past the last match")
+		}
+		query.Set("has_location", "false")
+		if out := read(owner, "/api/v1/memories?"+query.Encode()); out.status != 400 {
+			t.Fatal("cursor from the located-only filter was accepted for another filter", out.status)
+		}
+		query.Del("cursor")
+		getPage(ids[:1])
 	})
 
 	t.Run("legacy_lookup_resolves_one_directory_bucket_and_preserves_access", func(t *testing.T) {
