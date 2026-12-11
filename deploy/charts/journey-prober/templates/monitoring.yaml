@@ -24,14 +24,23 @@ spec:
       rules:
         - record: memoryplanet:journey_annual_availability:ratio
           expr: >-
-            (max by (scenario, year) (memoryplanet_journey_probe_good_slots_total{job="journey-prober"})
-            / (max by (scenario, year) (memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}) > 0))
-            and on() (max(up{job="journey-prober"}) == 1)
+            max by (scenario, year) (
+              memoryplanet_journey_probe_good_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1))
+            / (max by (scenario, year) (
+              memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)) > 0)
         - record: memoryplanet:journey_annual_error_budget:slots
           expr: >-
-            (max by (scenario, year) (memoryplanet_journey_probe_good_slots_total{job="journey-prober"})
-            - 0.999 * max by (scenario, year) (memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}))
-            and on() (max(up{job="journey-prober"}) == 1)
+            (max by (scenario, year) (
+              memoryplanet_journey_probe_good_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1))
+            - max by (scenario, year) (
+              memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)))
+            + on(year) group_left floor(max by(year) (
+              memoryplanet_journey_calendar_slots{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)) / 1000)
     - name: memoryplanet-journey-latency
       interval: 15s
       rules:
