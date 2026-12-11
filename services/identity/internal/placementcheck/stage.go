@@ -14,11 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"memoryplanet/platform/shards"
-)
-
-const (
-	importBatchSize  = 128
-	importBatchBytes = 512 << 10
+	"memoryplanet/platform/shardstage"
 )
 
 type stagingPrimary struct {
@@ -27,11 +23,8 @@ type stagingPrimary struct {
 }
 
 type batchWriter struct {
-	table      importTable
-	batches    map[string][]json.RawMessage
-	batchBytes map[string]int
-	expected   map[string]uint64
-	primaries  map[string]stagingPrimary
+	table  importTable
+	writer *shardstage.Writer
 }
 
 // Stage copies an authentication snapshot into an unsealed first placement.
@@ -185,54 +178,19 @@ func closeStagingConnection(ctx context.Context, conn *pgx.Conn) {
 }
 
 func stagingWriter(table importTable, primaries map[string]stagingPrimary) *batchWriter {
-	return &batchWriter{
-		table: table, primaries: primaries, batches: make(map[string][]json.RawMessage),
-		expected: make(map[string]uint64), batchBytes: make(map[string]int),
+	targets := make(map[string]pgx.Tx, len(primaries))
+	for id, primary := range primaries {
+		targets[id] = primary.tx
 	}
+	return &batchWriter{table: table, writer: shardstage.NewWriter(table.definition(), targets)}
 }
 
 func (w *batchWriter) add(ctx context.Context, id string, row json.RawMessage) error {
-	w.batches[id] = append(w.batches[id], row)
-	w.expected[id]++
-	w.batchBytes[id] += len(row)
-	if len(w.batches[id]) == importBatchSize || w.batchBytes[id] >= importBatchBytes {
-		return w.flush(ctx, id)
-	}
-	return nil
-}
-
-func (w *batchWriter) flush(ctx context.Context, id string) error {
-	rows := w.batches[id]
-	if len(rows) == 0 {
-		return nil
-	}
-	tx := w.primaries[id].tx
-	insert, compare := w.table.statements()
-	if _, err := tx.Exec(ctx, insert, rows); err != nil {
-		return fmt.Errorf("target %s rejected %s staging rows", id, w.table.name)
-	}
-	var count int
-	if err := tx.QueryRow(ctx, compare, rows).Scan(&count); err != nil || count != len(rows) {
-		return fmt.Errorf("target %s changed historical %s rows", id, w.table.name)
-	}
-	delete(w.batches, id)
-	delete(w.batchBytes, id)
-	return nil
+	return w.writer.Add(ctx, id, row)
 }
 
 func (w *batchWriter) finish(ctx context.Context) (uint64, error) {
-	var count uint64
-	for id, primary := range w.primaries {
-		if err := w.flush(ctx, id); err != nil {
-			return 0, err
-		}
-		var actual uint64
-		if err := primary.tx.QueryRow(ctx, "SELECT count(*) FROM "+w.table.qualified()).Scan(&actual); err != nil || actual != w.expected[id] {
-			return 0, fmt.Errorf("target %s has unmatched %s rows", id, w.table.name)
-		}
-		count += actual
-	}
-	return count, nil
+	return w.writer.Finish(ctx)
 }
 
 func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, writer *batchWriter) error {

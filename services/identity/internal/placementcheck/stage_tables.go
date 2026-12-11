@@ -1,10 +1,9 @@
 package placementcheck
 
 import (
-	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
+	"memoryplanet/platform/shardstage"
 )
 
 type importTable struct {
@@ -19,33 +18,11 @@ func table(name, owner, key, columns string) importTable {
 	return importTable{schema: "app", name: name, owner: owner, key: strings.Fields(key), columns: strings.Fields(columns)}
 }
 
-func (t importTable) qualified() string {
-	return pgx.Identifier{t.schema, t.name}.Sanitize()
+func (t importTable) definition() shardstage.Table {
+	return shardstage.Table{Schema: t.schema, Name: t.name, Key: t.key, Columns: t.columns, OverrideIdentity: t.identity}
 }
 
-// A retry must match every transferred column, including null values. Only
-// fixed schema identifiers are interpolated; records are bound as JSONB.
-func (t importTable) statements() (insert, compare string) {
-	names := strings.Join(t.columns, ",")
-	input := "jsonb_populate_recordset(NULL::" + t.qualified() + ",$1::jsonb) AS source"
-	overriding := ""
-	if t.identity {
-		overriding = " OVERRIDING SYSTEM VALUE"
-	}
-	insert = fmt.Sprintf("INSERT INTO %s (%s)%s SELECT %s FROM %s ON CONFLICT DO NOTHING",
-		t.qualified(), names, overriding, names, input)
-	keys := make([]string, len(t.key))
-	for i, key := range t.key {
-		keys[i] = "target." + key + "=source." + key
-	}
-	actual, expected := make([]string, len(t.columns)), make([]string, len(t.columns))
-	for i, name := range t.columns {
-		actual[i], expected[i] = "target."+name, "source."+name
-	}
-	compare = fmt.Sprintf("SELECT count(*) FROM %s JOIN %s AS target ON %s WHERE (%s) IS NOT DISTINCT FROM (%s)",
-		input, t.qualified(), strings.Join(keys, " AND "), strings.Join(actual, ","), strings.Join(expected, ","))
-	return insert, compare
-}
+func (t importTable) qualified() string { return t.definition().Qualified() }
 
 var accountTables = []importTable{
 	table("users", "id", "id", `

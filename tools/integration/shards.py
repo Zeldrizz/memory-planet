@@ -37,6 +37,7 @@ MEMORIES_CASE_GROUPS = {
     "reads": (
         "TestRoutedMemoryReads",
         "TestRoutedLibraryReads",
+        "TestStageLegacyLibraryPreservesAuthorshipAndAccess",
         "TestRoutedSocialReads",
         "TestRoutedMapReads",
         "TestRoutedProjectionPages",
