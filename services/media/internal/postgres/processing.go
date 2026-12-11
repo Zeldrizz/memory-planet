@@ -165,10 +165,10 @@ func (s *Store) ReserveVariants(ctx context.Context, job jobs.Job, variants []pr
 		return nil
 	})
 }
-func settleQuota(ctx context.Context, tx pgx.Tx, asset processing.Asset) error {
+func settleQuota(ctx context.Context, tx pgx.Tx, owner, asset, uploadID string) error {
 	var settled bool
 	var reserved int64
-	if err := tx.QueryRow(ctx, `SELECT reservation_settled,reservation_bytes FROM app.upload_sessions WHERE id=$1 FOR UPDATE`, asset.UploadID).
+	if err := tx.QueryRow(ctx, `SELECT reservation_settled,reservation_bytes FROM app.upload_sessions WHERE id=$1 FOR UPDATE`, uploadID).
 		Scan(&settled, &reserved); err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func settleQuota(ctx context.Context, tx pgx.Tx, asset processing.Asset) error {
 	}
 	var charge int64
 	if err := tx.QueryRow(ctx, `WITH charged AS (UPDATE app.blob_objects SET accounted_bytes=coalesce(actual_bytes,expected_bytes)
-        WHERE asset_id=$1 AND state<>'DELETED' RETURNING accounted_bytes) SELECT coalesce(sum(accounted_bytes),0) FROM charged`, asset.ID).
+        WHERE asset_id=$1 AND state<>'DELETED' RETURNING accounted_bytes) SELECT coalesce(sum(accounted_bytes),0) FROM charged`, asset).
 		Scan(&charge); err != nil {
 		return err
 	}
@@ -188,7 +188,7 @@ func settleQuota(ctx context.Context, tx pgx.Tx, asset processing.Asset) error {
 		ctx,
 		`UPDATE app.storage_accounts SET committed_bytes=committed_bytes+$2,reserved_bytes=reserved_bytes-$3,
         version=version+1,updated_at=now() WHERE owner_id=$1`,
-		asset.OwnerID,
+		owner,
 		charge,
 		reserved,
 	); err != nil {
@@ -197,7 +197,7 @@ func settleQuota(ctx context.Context, tx pgx.Tx, asset processing.Asset) error {
 	_, err := tx.Exec(
 		ctx,
 		`UPDATE app.upload_sessions SET reservation_settled=true WHERE id=$1`,
-		asset.UploadID,
+		uploadID,
 	)
 	return err
 }
@@ -273,7 +273,7 @@ func (s *Store) PublishMedia(
 				return err
 			}
 		}
-		if err = settleQuota(ctx, tx, asset); err != nil {
+		if err = settleQuota(ctx, tx, asset.OwnerID, asset.ID, asset.UploadID); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(
@@ -302,7 +302,7 @@ func (s *Store) FailMedia(ctx context.Context, job jobs.Job, code string, verifi
 		if asset.State != "VERIFYING" && asset.State != "PROCESSING" {
 			return fault.New("state_conflict")
 		}
-		if err = settleQuota(ctx, tx, asset); err != nil {
+		if err = settleQuota(ctx, tx, asset.OwnerID, asset.ID, asset.UploadID); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(
