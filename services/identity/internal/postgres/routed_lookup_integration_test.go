@@ -8,22 +8,30 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	wire "memoryplanet/contracts/identity"
 	"memoryplanet/identity/internal/bootstrap"
 	"memoryplanet/identity/internal/identity"
 	"memoryplanet/identity/internal/postgres"
+	"memoryplanet/identity/internal/transport"
 	"memoryplanet/identity/migrations"
 	"memoryplanet/platform/database"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/identitytls"
 	security "memoryplanet/platform/securetoken"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
@@ -76,6 +84,125 @@ func identityRouterWithPoolSize(t *testing.T, fixture testkit.SQLShardFixture, c
 	}
 	t.Cleanup(router.Close)
 	return catalog, router
+}
+
+func verifyFullSubjectBatch(t *testing.T, catalog *shards.Catalog, router *shards.Router, admins []*pgx.Conn) {
+	t.Helper()
+	ctx := t.Context()
+	shardIDs := []string{"shard-a", "shard-b"}
+	fixtures := map[string][]string{}
+	for _, shard := range shardIDs {
+		fixtures[shard] = make([]string, 0, 100)
+	}
+	for len(fixtures["shard-a"])+len(fixtures["shard-b"]) < 200 {
+		id := uuid.NewString()
+		route, err := catalog.Owner(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fixtures[route.ShardID]) < 100 {
+			fixtures[route.ShardID] = append(fixtures[route.ShardID], id)
+		}
+	}
+	for index, shard := range shardIDs {
+		// Maximum JSON escape width for a valid 100-character display name.
+		if _, err := admins[index].Exec(ctx, `
+			INSERT INTO app.users(id, email_normalized, handle, display_name, avatar,
+				state, provisioned_at, email_verified_at, generation, auth_version, version)
+			SELECT id, id::text || '@example.test', replace(id::text, '-', ''),
+				repeat('<', 100), 'planet-lavender', 'ACTIVE', now(), now(),
+				9223372036854775807, 9223372036854775807, 9223372036854775807
+			FROM unnest($1::uuid[]) AS owners(id)
+		`, fixtures[shard]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	directory, err := postgres.NewRoutedRepository(router, routingKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := transport.Server{Directory: directory, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	server := httptest.NewUnstartedServer(api.Handler())
+	server.TLS, err = identitytls.Server(fixtureTLS("identity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := processClient(t, "memories")
+
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(router)
+	successfulRoots := func() map[string]float64 {
+		t.Helper()
+		families, err := registry.Gather()
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := make(map[string]float64)
+		for _, family := range families {
+			if family.GetName() != "memoryplanet_shard_transactions_total" {
+				continue
+			}
+			for _, metric := range family.Metric {
+				labels := map[string]string{}
+				for _, label := range metric.Label {
+					labels[label.GetName()] = label.GetValue()
+				}
+				if labels["outcome"] == "success" {
+					counts[labels["shard"]] = metric.GetCounter().GetValue()
+				}
+			}
+		}
+		return counts
+	}
+
+	for _, sizes := range [][2]int{{50, 51}, {100, 100}} {
+		want := append(slices.Clone(fixtures["shard-a"][:sizes[0]]), fixtures["shard-b"][:sizes[1]]...)
+		slices.Sort(want)
+		ids := slices.Clone(want)
+		if len(ids) == 101 {
+			ids = append(ids, ids[0], ids[len(ids)-1])
+		}
+		raw, err := json.Marshal(wire.IDsRequest{IDs: ids})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := successfulRoots()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/internal/v1/subjects/status:batch", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(io.LimitReader(response.Body, 262145))
+		response.Body.Close()
+		var batch wire.StatusBatch
+		if err != nil || len(body) > 262144 || response.StatusCode != 200 ||
+			json.Unmarshal(body, &batch) != nil || len(batch.Items) != len(want) {
+			t.Fatalf("batch of %d returned HTTP %d with %d entries", len(want), response.StatusCode, len(batch.Items))
+		}
+		for index, subject := range batch.Items {
+			if subject.ID != want[index] || subject.State != "ACTIVE" || !subject.Provisioned ||
+				subject.DisplayName != strings.Repeat("<", 100) || len(subject.Handle) != 32 {
+				t.Fatalf("missing or inconsistent profile at item %d", index)
+			}
+		}
+		if len(raw)+len(body) > 2000+1000*len(want) {
+			t.Fatal("status exchange exceeds the documented per-ID traffic budget")
+		}
+		after := successfulRoots()
+		for _, shard := range shardIDs {
+			if after[shard]-before[shard] != 1 {
+				t.Fatal("one status call must use exactly one transaction on each selected shard", shard, before, after)
+			}
+		}
+		t.Logf("%d unique subjects over mTLS, %d request bytes + %d response bytes, SQL batches A=1 B=1", len(want), len(raw), len(body))
+	}
 }
 
 func TestIdentityRoutedLookup(t *testing.T) {
@@ -174,6 +301,9 @@ func TestIdentityRoutedLookup(t *testing.T) {
 	if err != nil || len(batch.Items) != 3 || batch.Items[0].ID != routedOwners[0] || batch.Items[1].ID != routedOwners[2] || batch.Items[2].ID != routedOwners[1] {
 		t.Fatal("batch merge did not deduplicate/sort", batch, err)
 	}
+	t.Run("full_status_batches_over_mtls", func(t *testing.T) {
+		verifyFullSubjectBatch(t, catalog, router, admins)
+	})
 	profiles, err := lookup.ProfilesBatch(ctx, routedOwners)
 	if err != nil || len(profiles.Items) != 3 {
 		t.Fatal("cross-shard profile merge", profiles, err)

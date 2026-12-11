@@ -840,6 +840,19 @@ python3 tools/integration/system.py \
 
 [Проверки адаптера и mTLS-клиента](../../services/memories/internal/postgres/routed_map_candidates_integration_test.go) выполняются на двух PostgreSQL с управляемым HTTP-обработчиком индекса. Проверены успешное использование подсказки, ошибки и таймаут, изменение ревизии во время RPC, отзыв доступа, плотная карта и остановка соседнего primary. Запуск процесса Memories проверяется отдельно от этого набора.
 
+### Проверка статусов для карты
+
+[Identity по mTLS](../../services/identity/internal/postgres/routed_lookup_integration_test.go)
+одним запросом вернул полные профили для 101 и 200 уникальных аккаунтов.
+Повторяющиеся ID были удалены. Счётчики показали одну SQL-транзакцию на
+каждом из двух первичных узлов. Размеры тел учтены в [TRAFFIC](../2-architecture.md#traffic).
+
+Отдельный [сценарий карты](../../services/memories/internal/postgres/routed_map_candidates_integration_test.go)
+подменяет ответ Identity после того, как индекс уже сформировал список
+кандидатов. При ошибке Identity и при ответе с пропущенным
+аккаунтом Memories вернул технический отказ. Запроса за точками карты
+не было. В каждой проверке статусов участвовали только читатель и автор.
+
 ### Проверка кэша карты
 
 В [проверке через BFF](../../tools/integration/system.py) первый запрос

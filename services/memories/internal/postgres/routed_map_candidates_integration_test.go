@@ -278,6 +278,57 @@ func TestRoutedMapIndex(t *testing.T) {
 			t.Fatal("bound actor replaced", err)
 		}
 	})
+	t.Run("map_blocks_if_fresh_identity_facts_disappear_after_index_reply", func(t *testing.T) {
+		for _, partial := range []bool{false, true} {
+			mode := "identity_unavailable"
+			if partial {
+				mode = "incomplete_identity_batch"
+			}
+			t.Run(mode, func(t *testing.T) {
+				index.mu.Lock()
+				before := index.generated
+				index.mu.Unlock()
+				directory.mu.Lock()
+				requests := len(directory.calls)
+				directory.mu.Unlock()
+				index.configure("", func(context.Context) error {
+					directory.mu.Lock()
+					defer directory.mu.Unlock()
+					if partial {
+						directory.omit = f.b
+					} else {
+						directory.fail = f.b
+					}
+					return nil
+				})
+				t.Cleanup(func() {
+					index.configure("", nil)
+					directory.mu.Lock()
+					directory.fail, directory.omit = f.a, ""
+					directory.mu.Unlock()
+				})
+				call, roots := countMapRoots(ctx)
+				items, err := service.Read(call, f.actor, filter, bounds, 7)
+				if fault.Code(err) != "dependency_unavailable" || len(items) != 0 || roots.Load() != 1 {
+					t.Fatal("a completed index reply bypassed a missing Identity refresh", len(items), roots.Load(), err)
+				}
+				index.mu.Lock()
+				issued := index.generated - before
+				index.mu.Unlock()
+				directory.mu.Lock()
+				batches := slices.Clone(directory.calls[requests:])
+				directory.mu.Unlock()
+				if issued != 1 || len(batches) != 2 {
+					t.Fatal("expected one complete index reply and two Identity checks", issued, len(batches))
+				}
+				for _, batch := range batches {
+					if len(batch) != 2 || !slices.Contains(batch, f.actor) || !slices.Contains(batch, f.b) {
+						t.Fatal("an indexed map read requested unrelated owners", batch)
+					}
+				}
+			})
+		}
+	})
 	t.Run("primary_revision_advance_during_RPC_cannot_hide_new_points", func(t *testing.T) {
 		var changed atomic.Bool
 		index.configure("", func(ctx context.Context) error {
