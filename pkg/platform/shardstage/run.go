@@ -82,7 +82,8 @@ func run(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catal
 	if err := settings(ctx, sourceTx, sourceService); err != nil {
 		return nil, err
 	}
-	if err := checkSource(ctx, sourceTx, sourceSet, catalog.Epoch()); err != nil {
+	frozen, err := readFrozenSource(ctx, sourceTx, sourceSet, catalog.Epoch())
+	if err != nil {
 		return nil, err
 	}
 
@@ -122,6 +123,11 @@ func run(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catal
 	if plan.BeforeCopy != nil {
 		if err := plan.BeforeCopy(ctx, sourceTx, primaries); err != nil {
 			return nil, err
+		}
+	}
+	for _, endpoint := range catalog.Endpoints() {
+		if err := bindSource(ctx, primaries[endpoint.ID], frozen, readOnly); err != nil {
+			return nil, fmt.Errorf("target %s: %w", endpoint.ID, err)
 		}
 	}
 	counts := make(map[string]uint64, len(plan.Projections))
@@ -199,25 +205,25 @@ func settings(ctx context.Context, tx pgx.Tx, service string) error {
 	return nil
 }
 
-func checkSource(ctx context.Context, tx pgx.Tx, set, epoch string) error {
-	var frozen bool
-	err := tx.QueryRow(ctx, `SELECT b.phase='FROZEN' AND b.recovery_set_id=$1
-		AND c.recovery_epoch IS DISTINCT FROM $2::uuid
+func readFrozenSource(ctx context.Context, tx pgx.Tx, set, epoch string) (frozenSource, error) {
+	binding := frozenSource{setID: set}
+	err := tx.QueryRow(ctx, `SELECT b.database_id::text, b.epoch
 		FROM runtime.recovery_barrier b CROSS JOIN app.runtime_control c
-		WHERE b.singleton AND c.singleton`, set, epoch).Scan(&frozen)
-	if err != nil || !frozen {
-		return errors.New("source must match the frozen set and use a different epoch")
+		WHERE b.singleton AND c.singleton AND b.phase='FROZEN' AND b.recovery_set_id=$1
+			AND c.recovery_epoch IS DISTINCT FROM $2::uuid`, set, epoch).Scan(&binding.databaseID, &binding.epoch)
+	if err != nil {
+		return frozenSource{}, errors.New("source must match the frozen set and use a different epoch")
 	}
 	var sharded bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('runtime.shard_identity') IS NOT NULL`).Scan(&sharded); err != nil {
-		return errors.New("cannot inspect source layout")
+		return frozenSource{}, errors.New("cannot inspect source layout")
 	}
 	if sharded {
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM runtime.shard_identity)`).Scan(&sharded); err != nil || sharded {
-			return errors.New("source must contain the complete unsharded database")
+			return frozenSource{}, errors.New("source must contain the complete unsharded database")
 		}
 	}
-	return nil
+	return binding, nil
 }
 
 func checkTarget(ctx context.Context, tx pgx.Tx, epoch, id string, buckets []int32, plan Plan) error {

@@ -110,6 +110,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"app.object_replication_lineages",
 		"runtime.control_placement",
 		"runtime.shard_identity",
+		"runtime.legacy_stage_source",
 		"runtime.bucket_routes",
 		"runtime.restore_history",
 	},

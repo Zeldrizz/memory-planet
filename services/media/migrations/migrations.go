@@ -7,6 +7,7 @@ import (
 	"memoryplanet/platform/events"
 	migration "memoryplanet/platform/migrations"
 	"memoryplanet/platform/shards"
+	"memoryplanet/platform/shardstage"
 )
 
 //go:embed *.sql
@@ -39,6 +40,7 @@ func mediaMigrations() ([]migration.Migration, error) {
 		migration.Migration{Name: "900002_shard_batch.sql", SQL: shards.BatchSchema},
 		migration.Migration{Name: "900006_shard_control.sql", SQL: shards.ControlSchema},
 		migration.Migration{Name: "910000_transport_owners.sql", SQL: events.OwnerSchema},
+		migration.Migration{Name: "920000_stage_source.sql", SQL: shardstage.SourceSchema},
 	)
 	return steps, nil
 }
