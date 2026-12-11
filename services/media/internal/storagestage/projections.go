@@ -70,7 +70,7 @@ func projections(epoch string) []shardstage.Projection {
 			"app.import_budget_files t JOIN app.import_item_budgets b USING(workflow_id,item_key)"),
 		budgetEpochs(epoch),
 		importFileWrites(),
-		reprocessActions(epoch),
+		attachmentActions(epoch),
 		mediaJobs(),
 		mediaAttempts(),
 		mediaWrites(),

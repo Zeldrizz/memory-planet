@@ -134,7 +134,28 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 	if err := source.QueryRow(ctx, `SELECT usage_revision FROM app.storage_accounts WHERE owner_id=$1`, owner).Scan(&expectedRevision); err != nil {
 		t.Fatal(err)
 	}
-	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	// Media can complete cancellation before a physical asset or upload exists.
+	cancelled := storageStagePreparation(uuid.NewString(), uuid.NewString(), entry.memory, owner, entry.epoch, 23, "cancelled.jpg")
+	cancellation := attachments.Action{ID: uuid.NewString(), Fence: cancelled.Fence, Kind: "CANCEL_UPLOAD"}
+	oldStore := postgres.Store{Pool: source, Epoch: entry.epoch}
+	receipt, err := oldStore.ApplyAction(ctx, cancellation)
+	if err != nil || receipt.State != "COMPLETE" {
+		t.Fatal("could not establish source cancellation fence", receipt, err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.attachment_actions SET action_hash=sha256('wrong'::bytea) WHERE id=$1`, cancellation.ID)
+	wrongReceipt := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
+	if _, err := recovery.Change(ctx, source, wrongReceipt, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storagestage.Copy(ctx, sourceDSN, wrongReceipt.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "historical removal fingerprint differs") {
+		t.Fatal("staging accepted an altered removal receipt", err)
+	}
+	if _, err := recovery.Change(ctx, source, wrongReceipt, false); err != nil {
+		t.Fatal(err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.attachment_actions SET action_hash=decode($2,'hex') WHERE id=$1`, cancellation.ID, receipt.ActionHash)
+	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 4}
 	if _, err := recovery.Change(ctx, source, set, true); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +166,7 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		}
 		if counts["storage_accounts"] != 2 || counts["blob_objects"] != 6 ||
 			counts["physical_assets"] != 3 || counts["upload_sessions"] != 4 ||
-			counts["physical_variants"] != 1 || counts["binding_receipts"] != 1 ||
+			counts["physical_variants"] != 1 || counts["binding_receipts"] != 1 || counts["attachment_actions"] != 1 ||
 			counts["import_item_budgets"] != 1 || counts["upload_parts"] != 1 || counts["upload_commands"] != 1 || counts["jobs"] != 3 || counts["job_attempts"] != 2 || counts["storage_writes"] != 2 || counts["variant_retirements"] != 1 {
 			t.Fatal("missing or duplicate storage rows", counts)
 		}
@@ -178,6 +199,17 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 	newPreparation := storageStagePreparation(entry.upload, entry.asset, entry.memory, owner, fixture.Epoch, 70, "fixture.jpg")
 	store := postgres.Store{Pool: targets["shard-a"], Epoch: fixture.Epoch}
 	status := identity.AccountStatus{ID: owner, State: "ACTIVE", Generation: 1, Version: 1, Provisioned: true}
+	retained, err := store.ActionReceipt(ctx, owner, cancellation.ID)
+	if err != nil || retained != receipt {
+		t.Fatal("cancellation receipt changed during staging", retained, err)
+	}
+	if _, err := store.ApplyAction(ctx, cancellation); fault.Code(err) != "state_conflict" {
+		t.Fatal("staging restored permission to execute a previous-epoch action", err)
+	}
+	cancelled.Fence.RecoveryEpoch = fixture.Epoch
+	if _, err := store.PrepareUpload(ctx, cancelled, status); fault.Code(err) != "state_conflict" {
+		t.Fatal("staging dropped the fence on a cancelled upload", err)
+	}
 	prepared, err := store.PrepareUpload(ctx, newPreparation, status)
 	if err != nil || !upload.SameReceipt(newPreparation, prepared) {
 		t.Fatal("staged upload reservation cannot be reused in the new epoch", err)
