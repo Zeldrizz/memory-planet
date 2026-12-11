@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -127,19 +128,27 @@ func TestRoutedMediaUploads(t *testing.T) {
 	}
 	input := preparation(&postgres.Store{Epoch: fixture.Epoch}, mediaStatus(b), 128)
 	t.Run("preparation_replays_once_on_its_owner_primary", func(t *testing.T) {
-		for range 2 {
+		const replays = 100
+		for i := range replays + 1 {
 			out, err := repository.PrepareUpload(ctx, input, mediaStatus(b))
-			if err != nil || out.Fence != input.Fence {
-				t.Fatal(out, err)
+			if err != nil || out.Fence != input.Fence || !bytes.Equal(out.RequestHash, input.RequestHash) {
+				t.Fatalf("preparation attempt %d changed the receipt: %+v, %v", i+1, out, err)
 			}
 		}
 		for i, db := range admins {
-			var reserved, count int64
-			if err := db.QueryRow(ctx, `SELECT coalesce((SELECT reserved_bytes FROM app.storage_accounts WHERE owner_id=$1),0),(SELECT count(*) FROM app.upload_sessions WHERE id=$2)`, b, input.Fence.UploadID).Scan(&reserved, &count); err != nil {
+			var reserved, sessions, blobs, jobs int64
+			err := db.QueryRow(ctx, `SELECT
+				coalesce((SELECT reserved_bytes FROM app.storage_accounts WHERE owner_id=$1),0),
+				(SELECT count(*) FROM app.upload_sessions WHERE id=$2),
+				(SELECT count(*) FROM app.blob_objects WHERE asset_id=$3),
+				(SELECT count(*) FROM app.jobs WHERE aggregate_id=$2 AND kind='UPLOAD_INIT')`,
+				b, input.Fence.UploadID, input.Fence.AssetID).Scan(&reserved, &sessions, &blobs, &jobs)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if i == 0 && (reserved != 0 || count != 0) || i == 1 && (reserved != 128 || count != 1) {
-				t.Fatal("wrong physical owner placement", i, reserved, count)
+			if i == 0 && (reserved != 0 || sessions != 0 || blobs != 0 || jobs != 0) ||
+				i == 1 && (reserved != 128 || sessions != 1 || blobs != 1 || jobs != 1) {
+				t.Fatal("preparation did not stay unique on the owner primary", i, reserved, sessions, blobs, jobs)
 			}
 		}
 		changed := input
