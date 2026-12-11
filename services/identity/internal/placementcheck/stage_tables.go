@@ -8,19 +8,19 @@ import (
 )
 
 type importTable struct {
-	name, owner  string
-	key, columns []string
-	projection   string
-	bucket       bool
-	identity     bool
+	schema, name, owner string
+	key, columns        []string
+	projection          string
+	bucket              bool
+	identity            bool
 }
 
 func table(name, owner, key, columns string) importTable {
-	return importTable{name: name, owner: owner, key: strings.Fields(key), columns: strings.Fields(columns)}
+	return importTable{schema: "app", name: name, owner: owner, key: strings.Fields(key), columns: strings.Fields(columns)}
 }
 
 func (t importTable) qualified() string {
-	return pgx.Identifier{"app", t.name}.Sanitize()
+	return pgx.Identifier{t.schema, t.name}.Sanitize()
 }
 
 // A retry must match every transferred column, including null values. Only

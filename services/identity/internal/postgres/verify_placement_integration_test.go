@@ -280,21 +280,37 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 	execPlacementFixture(t, ctx, source, `INSERT INTO app.users(id,display_name,state,deleted_at)
 		VALUES($1,'Deleted fixture','DELETED','2025-01-01T00:00:00Z')`, tombstone)
 	historical := seedPlacementHistory(t, ctx, source, row, tombstone, fixture.Epoch)
+	transport := seedPlacementTransport(t, ctx, source, row.owner, tombstone, historical.workflow)
 
 	set := uuid.NewString()
-	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil {
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, nil); err == nil {
 		t.Fatal("unfrozen source accepted")
 	}
 	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 1}, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := placementcheck.Stage(ctx, sourceDSN, uuid.NewString(), catalog, dir); err == nil {
+	if _, err := placementcheck.Stage(ctx, sourceDSN, uuid.NewString(), catalog, dir, nil); err == nil {
 		t.Fatal("different source cut accepted")
 	}
 
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, nil); err == nil ||
+		!strings.Contains(err.Error(), "original envelope is required") {
+		t.Fatal("an ownerless inbox marker was accepted without evidence", err)
+	}
+	wrong := bytes.Replace(transport.inbox, []byte(`"v":1`), []byte(`"v":2`), 1)
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(wrong)); err == nil ||
+		!strings.Contains(err.Error(), "does not match the retained marker") {
+		t.Fatal("an altered envelope was accepted as proof", err)
+	}
+	for _, primary := range targets {
+		var n int
+		if err := primary.QueryRow(ctx, "SELECT count(*) FROM app.users").Scan(&n); err != nil || n != 0 {
+			t.Fatal("rejected evidence left partially staged users", err)
+		}
+	}
 	stage := func() {
 		t.Helper()
-		result, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir)
+		result, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(transport.inbox))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,7 +320,9 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 			result.Rows["admin_commands"] != 1 || result.Rows["account_admin_audit"] != 1 ||
 			result.Rows["audit_events"] != 1 || result.Rows["jobs"] != 1 || result.Rows["job_attempts"] != 1 ||
 			result.Rows["privacy_intents"] != 1 || result.Rows["account_deletions"] != 1 ||
-			result.Rows["account_deletion_participants"] != 1 || result.Rows["rate_limits"] != 1 {
+			result.Rows["account_deletion_participants"] != 1 || result.Rows["rate_limits"] != 1 ||
+			result.Rows["outbox"] != 1 || result.Rows["inbox"] != 1 || result.Rows["quarantine"] != 1 ||
+			result.Rows["rejected_messages"] != 1 || result.Rows["privacy_replays"] != 1 {
 			t.Fatal("unexpected staging totals", result.Rows)
 		}
 		if _, err := placementcheck.Compare(ctx, sourceDSN, catalog, dir); err != nil {
@@ -347,14 +365,15 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		bytes.Repeat([]byte{0xff}, 32)).Scan(&rateKept); err != nil || !rateKept {
 		t.Fatal("rate limit moved to the wrong bucket", err)
 	}
+	assertPlacementTransport(t, ctx, catalog, targets, transport, historical.workflow)
 	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=repeat('a',64) WHERE owner_id=$1`, row.owner)
-	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(transport.inbox)); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
 		t.Fatal("retry accepted a changed registration receipt", err)
 	}
 }
 
 type historyFixture struct {
-	audit, command string
+	audit, command, workflow string
 }
 
 func seedPlacementHistory(t *testing.T, ctx context.Context, conn *pgx.Conn, row fixtureAccount, tombstone, epoch string) historyFixture {
@@ -376,8 +395,9 @@ func seedPlacementHistory(t *testing.T, ctx context.Context, conn *pgx.Conn, row
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role,started_at,finished_at,outcome)
 		VALUES($1,1,gen_random_uuid(),'fixture',now(),now(),'SUCCEEDED')`, job)
 	workflow := uuid.NewString()
+	h.workflow = workflow
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.privacy_intents(id,owner_id,action,targets,payload_digest,state,journal_reference)
-		VALUES($1,$2,'ACCOUNT_DELETE','{}',repeat('1',64),'DURABLE','fixture-journal-reference')`, workflow, tombstone)
+		VALUES($1,$2,'ACCOUNT_DELETE','{}',repeat('1',64),'DURABLE',repeat('f',64))`, workflow, tombstone)
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.account_deletions(id,owner_id,generation,recovery_epoch,state,completed_at)
 		VALUES($1,$2,1,$3,'SUCCEEDED',now())`, workflow, tombstone, epoch)
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.account_deletion_participants(workflow_id,participant,fenced,complete)
