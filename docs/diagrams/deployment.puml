@@ -1,0 +1,123 @@
+@startuml deployment
+!pragma layout smetana
+!include <C4/C4_Deployment>
+
+LAYOUT_LEFT_RIGHT()
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 12
+skinparam wrapWidth 230
+skinparam maxMessageSize 100
+UpdateElementStyle("container", $bgColor="#255b85", $fontColor="#FFFFFF")
+AddElementTag("external-input", $bgColor="#fff3d6", $borderColor="#a36b18", $fontColor="#4a3415", $legendText="Отдельное размещение требует конфигурации")
+
+title Memory Planet · prod · размещение в Selectel
+
+Deployment_Node(client, "Устройство пользователя", "Браузер") {
+  Container(browser, "Web", "TypeScript · MapLibre", "Глобус, библиотека, публикация, доступ")
+}
+Deployment_Node(selectel, "Selectel", "Облачная платформа") {
+  Deployment_Node(primary, "Рабочий регион ru-6", "ru-6a · ru-6b · ru-6c") {
+    Container(lb, "72 публичных IP и балансировщика", "OpenStack LoadBalancer · Advanced HA", "Один адрес на Service; все направляют в общий пул Istio")
+    Deployment_Node(mks, "MKS memoryplanet-prod", "Managed Kubernetes · Calico", "Control plane HIGH_AVAILABILITY_MULTI_AZ; приватный API") {
+      Deployment_Node(ingressns, "Пул входных шлюзов · 111 узлов", "37 узлов в каждой из трёх зон") {
+        Container(ingress, "istio-ingressgateway ×108", "Envoy · Istio", "HTTPS; 36 реплик на зону, по одной на узел")
+      }
+      Deployment_Node(appnodes, "Пул приложений · 234 узла", "78 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; Cinder boot 150 ГБ") {
+        Container(bff, "Web BFF · 132–165", "Go · HTTPS · Istio sidecar", "Публичный API; вход, маршрутизация и выдача Web")
+        Container(identity, "Identity · 330–414", "Go · mTLS · Istio sidecar", "Аккаунты, сеансы, факты статуса и делегирование")
+        Container(memories, "Memories · 378–474", "Go · mTLS · Istio sidecar", "Записи, библиотека и актуальные права")
+        Container(discovery, "Discovery · 126–159", "Go · mTLS · Istio sidecar", "Индекс кандидатов карты и справочник мест")
+        Container(media, "Media API · 3–6", "Go · mTLS · Istio sidecar", "Загрузка, файлы и квота")
+        Container(archives, "Archives API · 3–6", "Go · mTLS · Istio sidecar", "Импорт, экспорт и состояние операций")
+        Container(workers, "Постоянные обработчики", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 6–9; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
+      }
+      Deployment_Node(datanodes, "Пул данных · 138 узлов", "46 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; отдельные Cinder PVC") {
+        ContainerDb(postgres, "PostgreSQL · 97 шардов ×3", "CloudNativePG · PostGIS", "Identity 64, Media 16, Discovery 16, Archives 1; копии по зонам")
+        Container(poolers, "PgBouncer · 97 ×3", "Transaction pooling · TLS 1.3 · SCRAM", "Отдельный пул на шард; миграции идут напрямую")
+        ContainerQueue(nats, "NATS JetStream ×3", "NATS · TLS · explicit ACK", "Outbox/inbox; ограниченные потоки и постоянные pull-consumer")
+        Container(journal, "Privacy Journal · 3–6", "Go · mTLS · Istio sidecar", "Координатор подтверждения региональных копий и независимого свидетеля")
+      }
+      Deployment_Node(redispool, "Пул Redis · 111 узлов", "37 узлов в каждой зоне") {
+        ContainerDb(redis, "Redis Cluster · 36 шардов ×3", "Redis · TLS · ACL", "Кандидаты карты; primary и две копии")
+      }
+      Deployment_Node(memoriesdbpool, "Пул PostgreSQL Memories · 195 узлов", "65 узлов на зону · порты 10 Гбит/с") {
+        ContainerDb(memoriesdb, "PostgreSQL Memories · 64 шарда ×3", "CloudNativePG", "Синхронные копии по зонам; отдельный порт на pod")
+      }
+      Deployment_Node(memoriespoolerpool, "Пул PgBouncer Memories · 195 узлов", "65 узлов на зону · порты 10 Гбит/с") {
+        Container(memoriespooler, "PgBouncer Memories · 64 ×3", "TLS 1.3 · SCRAM", "Один пул на шард; реплики разнесены по зонам")
+      }
+      Deployment_Node(opsns, "Мониторинг и операторы", "Pod на тех же узлах data-pool") {
+        Container(monitoring, "Prometheus и операторы", "Prometheus Operator · ServiceMonitor", "Служебные метрики; Istio CNI и istiod; оператор PostgreSQL")
+        Container(prober, "Journey Prober ×1", "Go · публичный HTTPS · PVC", "S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup")
+      }
+    }
+    Container(router, "Частный маршрут к S3", "Selectel Global Router", "40 Гбит/с ru-6 · 30 между регионами · 70 в ru-1", $tags="external-input")
+    ContainerDb(maporigin, "Релизы открытой карты", "Managed S3 ru-6 · 64 одинаковых origin", "Отдельный издатель и доступ CDN только на чтение")
+    ContainerDb(objects, "Оригиналы и производные файлы", "Managed S3 ru-6 · 8 бакетов", "Подписанные PUT; выдача приватного файла через свежую проверку прав")
+  }
+  Deployment_Node(backupregion, "Резервный регион ru-1", "Независимая площадка") {
+    ContainerDb(backups, "Копии PostgreSQL и WAL", "Managed S3 ru-1 · backup bucket", "Префикс postgres/; отдельный ключ резервного копирования")
+    ContainerDb(mediareplica, "Тёплая копия файлов", "Managed S3 ru-1 · 8 бакетов", "Сохраняются версия объекта и SHA-256")
+    ContainerDb(witnessobjects, "Независимая история ограничений", "Managed S3 ru-1 · journal-witness bucket", "Разные ключи рабочих подтверждений и управления эпохой")
+    ContainerDb(annualobjects, "Годовые суммы проверок", "Managed S3 ru-1 · journey-annual bucket", "Пробер только создает снимки; чтение отдельной ролью восстановления")
+    Deployment_Node(regionalmks, "MKS memoryplanet-prod-regional", "ru-1a · HIGH_AVAILABILITY в одной зоне", "Отдельные сеть и приватный API; журнал и закрытое восстановление") {
+      ContainerDb(recoverydb, "Закрытые копии PostgreSQL · 161", "CloudNativePG · ru-1a", "Отдельный пул 48 узлов по 24 vCPU / 96 ГиБ", $tags="external-input")
+      ContainerDb(jru1, "Региональная копия журнала ru-1", "Go · mTLS · StatefulSet ×1", "Retain PVC 8 ТиБ fast.ru-1; отдельный балансировщик TCP 443")
+      Container(regionalmonitoring, "Prometheus ru-1 ×2", "Prometheus Operator · ServiceMonitor", "Разные worker-ноды; локальная диагностика реплики")
+    }
+  }
+  Deployment_Node(offsite, "Независимая площадка ru-8", "Новосибирск · ru-8a") {
+    Deployment_Node(journalvm, "ВМ реплики журнала", "OpenStack · 8 vCPU · 32 ГиБ", "Systemd + Docker; закрытая диагностика") {
+      ContainerDb(jru8, "Файловая реплика журнала ru-8", "Go · mTLS · fsync", "8 ТиБ на отдельном Cinder-томе; mTLS 443")
+    }
+  }
+  Container(edge, "CDN для открытой карты", "Managed Selectel CDN · отдельный домен", "Кэш тайлов, стилей, шрифтов и спрайтов", $tags="external-input")
+}
+System_Ext(publisher, "Издатель открытой карты", "Подготавливает и проверяет выпуски")
+System_Ext(photon, "Поиск мест", "Photon")
+System_Ext(smtp, "Почтовый сервер", "SMTP TLS")
+System_Ext(dns, "Публичный DNS", "Route 53 Multivalue · проверка TCP 443")
+
+Rel(browser, dns, "Разрешение имени API", "DNS")
+Rel(dns, lb, "Проверка адресов", "TCP :443")
+Rel_R(browser, lb, "Пользовательские запросы", "HTTPS :443")
+Rel_R(lb, ingress, "Service LoadBalancer", "TCP :443")
+Rel_R(ingress, bff, "Публичный маршрут", "Istio mTLS + HTTPS")
+Rel(bff, identity, "Сеанс и выдача делегирования", "mTLS 1.3")
+Rel(bff, memories, "Записи и права", "mTLS 1.3")
+Rel(bff, media, "Загрузка и выдача вложений", "mTLS 1.3")
+Rel(bff, archives, "Запуск и статус архива", "mTLS 1.3")
+Rel(memories, discovery, "Кандидаты карты", "mTLS 1.3")
+Rel(appnodes, poolers, "Внутренние API и workers → свой primary", "SQL / TLS 1.3")
+Rel(poolers, postgres, "Транзакции", "SQL / TLS 1.3")
+Rel(memories, memoriespooler, "Свой шард по владельцу", "SQL / TLS 1.3")
+Rel(memoriespooler, memoriesdb, "Транзакции", "SQL / TLS 1.3")
+Rel(appnodes, nats, "Outbox и inbox обработчиков", "NATS / TLS")
+Rel(appnodes, journal, "Ограничения Identity, Memories, Media", "mTLS 1.3")
+Rel(discovery, redis, "Восстанавливаемый кэш", "RESP / TLS")
+Rel(journal, jru8, "Совпадающая fsync-квитанция", "mTLS 1.3 / 443")
+Rel(journal, jru1, "Совпадающая fsync-квитанция", "mTLS 1.3 / 443")
+Rel(regionalmonitoring, jru1, "Метрики реплики", "HTTP 9090 внутри кластера")
+Rel(journal, witnessobjects, "Свидетельство устойчивого подтверждения", "S3 / TLS 1.3")
+Rel(appnodes, router, "Серверные запросы S3", "HTTPS :443 · приватный DNS")
+Rel(router, objects, "Media, codec и archives работают с файлами", "S3 / HTTPS")
+Rel(browser, objects, "Передача частей оригинала", "Подписанный HTTPS PUT")
+Rel(router, mediareplica, "Копия с проверкой содержимого", "S3 / TLS 1.3")
+Rel(postgres, router, "WAL и базовые копии", "HTTPS")
+Rel(memoriesdb, router, "WAL и базовые копии", "HTTPS")
+Rel(recoverydb, router, "Базовая копия и WAL при восстановлении", "HTTPS")
+Rel(router, backups, "Копии PostgreSQL и WAL", "S3 / HTTPS")
+prober -[norank,dashed]-> lb : Шесть сценариев через публичный HTTPS
+Rel(prober, annualobjects, "Независимая копия годовых сумм", "S3 / TLS 1.3")
+monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
+monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
+Rel(browser, edge, "Публичные тайлы", "HTTPS")
+Rel(edge, maporigin, "Чтение при промахе", "S3 / HTTPS · подписанный GET")
+Rel(publisher, maporigin, "Публикует выпуск в releases/", "S3 PUT · If-None-Match: *")
+Rel(discovery, photon, "Поиск заведения", "HTTPS")
+Rel(identity, smtp, "Письма аккаунтов", "SMTP / TLS")
+
+SHOW_LEGEND()
+
+footer Числа реплик указаны для всего кластера. Источник: Helm values-prod.yaml и Terraform prod.tfvars.
+@enduml
