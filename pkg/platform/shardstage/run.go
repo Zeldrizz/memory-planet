@@ -195,17 +195,8 @@ func checkTarget(ctx context.Context, tx pgx.Tx, epoch, id string, buckets []int
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('memoryplanet/shard-bootstrap',0))`); err != nil {
 		return errors.New("cannot lock target placement")
 	}
-	var closed bool
-	err := tx.QueryRow(ctx, `SELECT s.service=$5 AND s.shard_id=$1 AND s.recovery_epoch=$2
-		AND c.recovery_epoch=$2 AND b.phase='OPEN' AND b.restore_id IS NULL
-		AND NOT has_database_privilege($6,current_database(),'CONNECT')
-		AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename=$6)
-		AND (SELECT count(*)=$3 AND bool_and(bucket=ANY($4) AND shard_id=$1 AND recovery_epoch=$2
-			AND generation=1 AND state='ACTIVE') FROM runtime.bucket_routes)
-		FROM runtime.shard_identity s CROSS JOIN app.runtime_control c CROSS JOIN runtime.recovery_barrier b
-		WHERE s.singleton AND c.singleton AND b.singleton FOR SHARE OF s,c,b`, id, epoch, len(buckets), buckets, plan.Service, "mp_"+plan.Service+"_runtime").Scan(&closed)
-	if err != nil || !closed {
-		return errors.New("staging requires the expected placement with runtime sessions and CONNECT closed")
+	if err := verifyClosedPlacement(ctx, tx, epoch, id, plan.Service, buckets, true); err != nil {
+		return err
 	}
 	tables := make([]string, 0, len(plan.Projections)+len(plan.ExtraLocks))
 	for _, p := range plan.Projections {
@@ -216,6 +207,26 @@ func checkTarget(ctx context.Context, tx pgx.Tx, epoch, id string, buckets []int
 	}
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+strings.Join(tables, ",")+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return errors.New("staging tables are in use")
+	}
+	return nil
+}
+
+func verifyClosedPlacement(ctx context.Context, tx pgx.Tx, epoch, id, service string, buckets []int32, lock bool) error {
+	var closed bool
+	query := `SELECT s.service=$5 AND s.shard_id=$1 AND s.recovery_epoch=$2
+		AND c.recovery_epoch=$2 AND b.phase='OPEN' AND b.restore_id IS NULL
+		AND NOT has_database_privilege($6,current_database(),'CONNECT')
+		AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND usename=$6)
+		AND (SELECT count(*)=$3 AND bool_and(bucket=ANY($4) AND shard_id=$1 AND recovery_epoch=$2
+			AND generation=1 AND state='ACTIVE') FROM runtime.bucket_routes)
+		FROM runtime.shard_identity s CROSS JOIN app.runtime_control c CROSS JOIN runtime.recovery_barrier b
+		WHERE s.singleton AND c.singleton AND b.singleton`
+	if lock {
+		query += " FOR SHARE OF s,c,b"
+	}
+	err := tx.QueryRow(ctx, query, id, epoch, len(buckets), buckets, service, "mp_"+service+"_runtime").Scan(&closed)
+	if err != nil || !closed {
+		return errors.New("staging requires the expected placement with runtime sessions and CONNECT closed")
 	}
 	return nil
 }
