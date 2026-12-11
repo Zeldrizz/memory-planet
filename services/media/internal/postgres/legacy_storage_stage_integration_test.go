@@ -74,8 +74,13 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		t.Fatal("fixture requires owners on both primaries")
 	}
 	entry := seedStorageStage(t, ctx, source, owner, importer)
+	var legacyMultipart string
 	if os.Getenv("MP_TEST_OBJECT_STORE") != "" {
 		objects := inventoryObjectStore(t)
+		legacyMultipart, err = objects.CreateMultipart(ctx, "fixture/pending", "application/octet-stream")
+		if err != nil {
+			t.Fatal(err)
+		}
 		for key, data := range map[string]string{"fixture/original": strings.Repeat("a", 70), "fixture/variant": strings.Repeat("b", 30)} {
 			if err := objects.Put(ctx, key, "image/jpeg", strings.NewReader(data), int64(len(data))); err != nil {
 				t.Fatal(err)
@@ -130,9 +135,20 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		if counts["storage_accounts"] != 2 || counts["blob_objects"] != 4 ||
 			counts["physical_assets"] != 2 || counts["upload_sessions"] != 3 ||
 			counts["physical_variants"] != 1 || counts["binding_receipts"] != 1 ||
-			counts["import_item_budgets"] != 1 || counts["upload_parts"] != 1 {
+			counts["import_item_budgets"] != 1 || counts["upload_parts"] != 1 || counts["upload_commands"] != 1 || counts["jobs"] != 1 || counts["job_attempts"] != 1 || counts["storage_writes"] != 1 {
 			t.Fatal("missing or duplicate storage rows", counts)
 		}
+	}
+	var pendingOK bool
+	err = targets["shard-a"].QueryRow(ctx, `SELECT
+		j.state='RETRY_WAIT' AND j.attempt_count=1 AND j.lease_token IS NULL
+		AND a.outcome='RETRY_WAIT' AND a.finished_at IS NOT NULL
+		AND w.state='UNCERTAIN' AND w.finished_at IS NOT NULL AND w.recovery_epoch=$2
+		AND j.available_at=w.not_before
+		FROM app.jobs j JOIN app.job_attempts a ON a.job_id=j.id JOIN app.storage_writes w ON w.job_id=j.id
+		WHERE j.aggregate_id=$1`, entry.pendingUpload, entry.epoch).Scan(&pendingOK)
+	if err != nil || !pendingOK {
+		t.Fatal("transfer lease and its wait horizon were not preserved", err)
 	}
 	var files bool
 	err = targets["shard-a"].QueryRow(ctx, `SELECT q.committed_bytes=100 AND q.reserved_bytes=37 AND q.usage_revision=$6
@@ -159,6 +175,15 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 	if err := targets["shard-a"].QueryRow(ctx, `SELECT reserved_bytes FROM app.storage_accounts WHERE owner_id=$1`, owner).
 		Scan(&reserved); err != nil || reserved != 37 {
 		t.Fatal("replaying the staged upload changed its quota", err)
+	}
+
+	renewal := wire.Access{Mutable: true, Fence: newPreparation.Fence}
+	renewed, err := store.RenewUpload(ctx, status, renewal, "renew-before-cut")
+	if err != nil || renewed.State != "STORED" {
+		t.Fatal("retry of historical renewal lost its receipt", err)
+	}
+	if _, err := store.RenewUpload(ctx, status, renewal, "different-command"); fault.Code(err) != "operation_expired" {
+		t.Fatal("uncorrelated renewal was treated as a replay", err)
 	}
 
 	var budgets bool
@@ -196,6 +221,51 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		!strings.Contains(err.Error(), "changed historical blob_objects") {
 		t.Fatal("retry accepted a changed object", err)
 	}
+	if legacyMultipart != "" {
+		t.Run("adopts_original_multipart", func(t *testing.T) {
+			objects := inventoryObjectStore(t)
+			job, err := store.Claim(ctx, []string{"UPLOAD_INIT"}, "migration-fixture")
+			if err != nil || job == nil || job.AggregateID != entry.pendingUpload || job.Attempt != 2 {
+				t.Fatal("staged transfer job was not resumed", job, err)
+			}
+			proof := storageStagePreparation(entry.pendingUpload, entry.pendingAsset, entry.memory, owner, fixture.Epoch, 37, "pending.jpg")
+			authority := stageUploadAuthority{proof: proof, status: status}
+			worker := upload.Worker{Repository: &store, Blobs: objects, Identity: authority, Memories: authority}
+			if err := worker.Handlers()["UPLOAD_INIT"](ctx, *job); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Finish(ctx, *job, "SUCCEEDED"); err != nil {
+				t.Fatal(err)
+			}
+			result, err := store.Upload(ctx, owner, entry.pendingUpload)
+			if err != nil || result.StorageID != legacyMultipart || result.State != "UPLOADING" {
+				t.Fatal("existing multipart was not reused", err)
+			}
+			if err := targets["shard-a"].QueryRow(ctx, `SELECT reserved_bytes FROM app.storage_accounts WHERE owner_id=$1`, owner).
+				Scan(&reserved); err != nil || reserved != 37 {
+				t.Fatal("transfer replay changed the reserved byte count", err)
+			}
+		})
+	}
+}
+
+type stageUploadAuthority struct {
+	proof  wire.Preparation
+	status identity.AccountStatus
+}
+
+func (a stageUploadAuthority) Status(_ context.Context, id string) (identity.AccountStatus, error) {
+	if id != a.status.ID {
+		return identity.AccountStatus{}, fault.New("resource_not_found")
+	}
+	return a.status, nil
+}
+
+func (a stageUploadAuthority) Preparation(_ context.Context, id, owner string) (wire.Preparation, error) {
+	if id != a.proof.Fence.UploadID || owner != a.proof.Fence.OwnerID {
+		return wire.Preparation{}, fault.New("resource_not_found")
+	}
+	return a.proof, nil
 }
 
 func storageStageHash(data string) string {
@@ -257,6 +327,7 @@ func storageStagePreparation(id, asset, memory, owner, epoch string, bytes int64
 type stagedStorageFixture struct {
 	memory, variant, variantBlob, epoch, archive, archiveUpload string
 	asset, upload, manifest                                     string
+	pendingAsset, pendingUpload                                 string
 }
 
 func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, importer string) stagedStorageFixture {
@@ -296,7 +367,11 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 		reservation_bytes,reservation_settled,part_count,state)
 		VALUES($1,$2,$3,$4,$5,$6,70,70,true,1,'STORED')`, uploadID, owner, asset, original, prepared, hash[:])
 
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_commands(owner_id,upload_id,action,key_hash,request_hash)
+		VALUES($1,$2,'renew',sha256('renew-before-cut'),sha256('"renew"'))`, owner, uploadID)
+
 	pendingBlob, pendingAsset, pendingUpload := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	out.pendingAsset, out.pendingUpload = pendingAsset, pendingUpload
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,expected_bytes,recovery_epoch,asset_id)
 		VALUES($1,$2,'ORIGINAL','fixture/pending',37,$3,$4)`, pendingBlob, owner, out.epoch, pendingAsset)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
@@ -307,6 +382,14 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,asset_id,blob_id,preparation,preparation_hash,expected_bytes,
 		reservation_bytes,part_count) VALUES($1,$2,$3,$4,$5,$6,37,37,1)`, pendingUpload, owner, pendingAsset, pendingBlob, pendingPrepared, pendingHash[:])
 
+	oldJob, oldLease := uuid.NewString(), uuid.NewString()
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.jobs(id,owner_id,kind,aggregate_type,aggregate_id,dedupe_key,state,attempt_count,
+		lease_token,lease_until,available_at) VALUES($1,$2,'UPLOAD_INIT','upload',$3,$4,'RUNNING',1,$5,
+		now()+interval '1 minute',now()-interval '1 minute')`, oldJob, owner, pendingUpload, "upload-init:"+pendingUpload, oldLease)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role)
+		VALUES($1,1,$2,'previous-worker')`, oldJob, oldLease)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.storage_writes(id,owner_id,blob_id,job_id,lease_token,recovery_epoch,not_before)
+		VALUES(gen_random_uuid(),$1,$2,$3,$4,$5,now()-interval '30 seconds')`, owner, pendingBlob, oldJob, oldLease, out.epoch)
 	archiveBlob, item := uuid.NewString(), uuid.NewString()
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.archive_workflows(id,owner_id,kind,generation,owner_generation,recovery_epoch,state,requested_bytes,reserved_bytes)
 		VALUES($1,$2,'IMPORT',1,1,$3,'ACTIVE',99,99)`, out.archive, importer, out.epoch)

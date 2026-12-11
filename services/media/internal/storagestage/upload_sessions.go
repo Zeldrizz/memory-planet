@@ -39,7 +39,8 @@ func rewriteMediaHash(row shardstage.UploadRow, preparation wire.Preparation) er
 		return errors.New("Media upload has invalid stored input")
 	}
 	previous := upload.Digest(row.Preparation)
-	if stored != "\\x"+hex.EncodeToString(previous[:]) || preparation.Input.Bytes != bytes || preparation.Input.SHA256 != digest {
+	if stored != "\\x"+hex.EncodeToString(previous[:]) || preparation.Input.Bytes != bytes ||
+		(preparation.Input.SHA256 != "" && preparation.Input.SHA256 != digest) || (digest != "" && !upload.ValidHash(digest)) {
 		return errors.New("Media upload fingerprint does not match the stored preparation")
 	}
 	if err := upload.ValidatePreparation(preparation, preparation.Fence.RecoveryEpoch, wire.MaxBytes); err != nil {

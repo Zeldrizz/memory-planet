@@ -95,8 +95,8 @@ func projections(epoch string) []shardstage.Projection {
 		owned("privacy_intents", "owner_id", "id",
 			"id owner_id action targets payload_digest state journal_reference created_at acknowledged_at envelope envelope_hash"),
 		commandReceipts(),
-		privacyJobs(),
-		privacyAttempts(),
+		workflowJobs(),
+		workflowAttempts(),
 		owned("audit_events", "owner_id", "id", `
 		id owner_id actor_id action entity_type entity_id entity_version safe_details created_at correlation_id memory_id`),
 	}

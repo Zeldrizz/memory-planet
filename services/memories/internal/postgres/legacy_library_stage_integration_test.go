@@ -70,6 +70,7 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		t.Fatal("fixture requires separate storage owner and author primaries")
 	}
 	entry := seedLegacyLibrary(t, ctx, source, owner, author)
+	pendingUpload := seedPendingLibraryUpload(t, ctx, source, entry.memory, owner, author)
 	pending, envelopeHash := seedStagePrivacy(t, ctx, source, owner, entry.memory)
 	stageExec(t, ctx, source, `INSERT INTO app.idempotency_records
 		(actor_id,route_scope,key_hash,request_hash,resource_id,result_status,safe_result,state,expires_at)
@@ -116,13 +117,32 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		if counts["memories"] != 1 || counts["subjects"] != 4 || counts["friendships"] != 2 ||
-			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 ||
-			counts["resource_owners"] != 3 || counts["privacy_intents"] != 1 || counts["jobs"] != 1 ||
-			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 3 || counts["upload_sagas"] != 1 {
+			counts["collection_members"] != 1 || counts["attachment_slots"] != 2 || counts["memory_tags"] != 1 ||
+			counts["resource_owners"] != 4 || counts["privacy_intents"] != 1 || counts["jobs"] != 2 ||
+			counts["job_attempts"] != 2 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 4 || counts["upload_sagas"] != 2 {
 			t.Fatal("incomplete or duplicated library staging", counts)
 		}
 	}
 	verifyStagedPrivacy(t, ctx, targets["shard-a"], pending, envelopeHash, owner)
+	var pendingOK bool
+	err = targets["shard-a"].QueryRow(ctx, `SELECT u.state='PENDING' AND u.actor_id=$2
+		AND u.preparation#>>'{fence,recovery_epoch}'=$3 AND j.state='RETRY_WAIT'
+		AND j.owner_id=$4 AND j.lease_token IS NULL
+		AND j.attempt_count=1 AND a.finished_at IS NOT NULL AND a.outcome='RETRY_WAIT'
+		FROM app.upload_sagas u JOIN app.jobs j ON j.aggregate_id=u.id AND j.kind='UPLOAD_SAGA'
+		JOIN app.job_attempts a ON a.job_id=j.id WHERE u.id=$1`,
+		pendingUpload, author, catalog.Epoch(), owner).Scan(&pendingOK)
+	if err != nil || !pendingOK {
+		t.Fatal("pending Memories upload lost its job or participant", err)
+	}
+	var pendingReplay bool
+	err = targets["shard-b"].QueryRow(ctx, `SELECT replayable AND target_id=$2
+		FROM app.legacy_command_receipts WHERE actor_id=$1 AND resource_id=$3`,
+		author, owner, pendingUpload).Scan(&pendingReplay)
+	if err != nil || !pendingReplay {
+		t.Fatal("retry would not resume the pending admission", err)
+	}
+
 	var matched int
 	err = targets["shard-b"].QueryRow(ctx, `SELECT count(*) FROM app.legacy_command_receipts
 		WHERE actor_id=$1 AND target_id=$2 AND resource_id=$3 AND replayable AND (
@@ -144,7 +164,7 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	}
 	var uploadReplay bool
 	err = targets["shard-b"].QueryRow(ctx, `SELECT target_id=$2 AND resource_id=$3 AND replayable
-		FROM app.legacy_command_receipts WHERE actor_id=$1 AND route_scope=$4`,
+		FROM app.legacy_command_receipts WHERE actor_id=$1 AND resource_id=$3 AND route_scope=$4`,
 		author, owner, entry.upload, "POST /api/v1/memories/"+entry.memory+"/uploads").Scan(&uploadReplay)
 	if err != nil || !uploadReplay {
 		t.Fatal("completed upload receipt cannot be served by its owner", err)
@@ -269,6 +289,31 @@ func verifyStagedPrivacy(t *testing.T, ctx context.Context, db *pgx.Conn, id, ha
 	if err != nil || intent.ID != id || intent.OwnerID != owner {
 		t.Fatal("staged envelope cannot be replayed", err)
 	}
+}
+
+func seedPendingLibraryUpload(t *testing.T, ctx context.Context, db *pgx.Conn, memory, owner, actor string) string {
+	t.Helper()
+	id, asset, job, lease := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	var epoch string
+	if err := db.QueryRow(ctx, `SELECT recovery_epoch::text FROM app.runtime_control WHERE singleton`).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
+	input := uploadwire.Preparation{Kind: "IMAGE", Input: uploadwire.Input{Filename: "awaiting.jpg", MIME: "image/jpeg", Bytes: 31},
+		RequestHash: make([]byte, 32), Fence: attachments.Fence{
+			AssetID: asset, UploadID: id, MemoryID: memory, OwnerID: owner,
+			AssetGeneration: 1, MemoryGeneration: 1, OwnerGeneration: 1, RecoveryEpoch: epoch}}
+	stageExec(t, ctx, db, `INSERT INTO app.attachment_slots(id,owner_id,memory_id,state,kind,display_name,position,
+		memory_generation,owner_generation,upload_session_id) VALUES($1,$2,$3,'RESERVED','IMAGE','Pending',2,1,1,$4)`, asset, owner, memory, id)
+	stageExec(t, ctx, db, `INSERT INTO app.upload_sagas(id,owner_id,asset_id,preparation,actor_id)
+		VALUES($1,$2,$3,$4,$5)`, id, owner, asset, input, actor)
+	stageExec(t, ctx, db, `INSERT INTO app.jobs(id,owner_id,kind,aggregate_type,aggregate_id,dedupe_key,state,attempt_count,
+		lease_token,lease_until) VALUES($1,$2,'UPLOAD_SAGA','upload_saga',$3,$4,'RUNNING',1,$5,now()+interval '1 minute')`, job, owner, id, "upload-saga:"+id, lease)
+	stageExec(t, ctx, db, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role)
+		VALUES($1,1,$2,'legacy-upload')`, job, lease)
+	stageExec(t, ctx, db, `INSERT INTO app.idempotency_records(actor_id,route_scope,key_hash,request_hash,resource_id,
+		result_status,safe_result,state) VALUES($1,$2,sha256('paused-upload'::bytea),$3,$4,201,jsonb_build_object('id',$4::uuid),'PENDING')`,
+		actor, "POST /api/v1/memories/"+memory+"/uploads", input.RequestHash, id)
+	return id
 }
 
 type legacyLibraryFixture struct{ memory, album, attachment, upload string }

@@ -57,6 +57,9 @@ func projections(epoch string) []shardstage.Projection {
 		mediaUploadSessions(epoch),
 		project("upload_parts", "upload_id part_number", "upload_id part_number expected_bytes expected_sha256 reported_etag",
 			"u.owner_id", "app.upload_parts t JOIN app.upload_sessions u ON u.id=t.upload_id"),
+		project("upload_commands", "owner_id upload_id action key_hash",
+			"owner_id upload_id action key_hash request_hash created_at",
+			"u.owner_id", "app.upload_commands t JOIN app.upload_sessions u ON u.id=t.upload_id"),
 		owned("pin_workflows", "id", "id caller owner_id recovery_epoch request_hash state created_at released_at"),
 		project("blob_pins", "workflow_id blob_id", "workflow_id blob_id", "w.owner_id",
 			"app.blob_pins t JOIN app.pin_workflows w ON w.id=t.workflow_id"),
@@ -66,6 +69,9 @@ func projections(epoch string) []shardstage.Projection {
 		project("import_budget_files", "workflow_id item_key file_key", `
 		workflow_id item_key file_key input reservation_bytes upload_id`, "b.owner_id",
 			"app.import_budget_files t JOIN app.import_item_budgets b USING(workflow_id,item_key)"),
+		transferJobs(),
+		transferAttempts(),
+		transferWrites(),
 		bindings(epoch),
 	}
 }

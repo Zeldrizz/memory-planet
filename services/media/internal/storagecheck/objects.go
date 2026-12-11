@@ -17,6 +17,8 @@ import (
 
 type ObjectReader interface {
 	Read(context.Context, string, string) (io.ReadCloser, blob.Info, error)
+	Head(context.Context, string) (blob.Info, error)
+	ListParts(context.Context, string, string) ([]blob.Part, error)
 }
 
 func checkObjects(ctx context.Context, tx pgx.Tx, store ObjectReader, buffer []byte, result *Result) error {
