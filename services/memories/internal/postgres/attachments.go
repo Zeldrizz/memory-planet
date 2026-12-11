@@ -225,7 +225,7 @@ func (s *Store) ApplyAttachment(
 			}
 			return nil
 		}
-		if !attachment.AcceptTransition(current.State, in.State) {
+		if !in.Follows(current.State) {
 			return fault.New("state_conflict")
 		}
 		if in.State == "READY" && current.State == "READY" &&

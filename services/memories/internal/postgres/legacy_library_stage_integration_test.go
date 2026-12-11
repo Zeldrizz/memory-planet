@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -18,9 +19,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"memoryplanet/contracts/attachments"
+	"memoryplanet/contracts/identity"
 	privacy "memoryplanet/contracts/privacy"
 	uploadwire "memoryplanet/contracts/uploads"
 	"memoryplanet/memories/internal/librarystage"
+	"memoryplanet/memories/internal/postgres"
 	"memoryplanet/memories/migrations"
 	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/recovery"
@@ -161,6 +164,13 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		prepared.Fence.MemoryID != entry.memory || prepared.Input.Bytes != 70 ||
 		len(prepared.RequestHash) != 32 {
 		t.Fatal("completed upload lost its preparation", err)
+	}
+	result := entry.result
+	result.Fence.RecoveryEpoch = catalog.Epoch()
+	store := postgres.Store{Pool: targets["shard-a"], Epoch: catalog.Epoch()}
+	receipt, err := store.ApplyAttachment(ctx, result, identity.AccountStatus{ID: owner, State: "ACTIVE", Provisioned: true, Generation: 1, Version: 1})
+	if err != nil || receipt.Revision != result.Revision || receipt.Terminal {
+		t.Fatal("same-revision physical result could not be acknowledged after epoch change", err)
 	}
 	var uploadReplay bool
 	err = targets["shard-b"].QueryRow(ctx, `SELECT target_id=$2 AND resource_id=$3 AND replayable
@@ -316,7 +326,10 @@ func seedPendingLibraryUpload(t *testing.T, ctx context.Context, db *pgx.Conn, m
 	return id
 }
 
-type legacyLibraryFixture struct{ memory, album, attachment, upload string }
+type legacyLibraryFixture struct {
+	memory, album, attachment, upload string
+	result                            attachments.Result
+}
 
 func seedLegacyLibrary(t *testing.T, ctx context.Context, db *pgx.Conn, owner, author string) legacyLibraryFixture {
 	t.Helper()
@@ -344,6 +357,18 @@ func seedLegacyLibrary(t *testing.T, ctx context.Context, db *pgx.Conn, owner, a
 		RequestHash: make([]byte, 32), Fence: attachments.Fence{
 			AssetID: entry.attachment, UploadID: entry.upload, OwnerID: owner, MemoryID: entry.memory,
 			OwnerGeneration: 1, MemoryGeneration: 1, AssetGeneration: 1, RecoveryEpoch: epoch}}
+	entry.result = attachments.Result{Fence: proof.Fence, Revision: 1, State: "READY", Descriptor: attachments.Descriptor{
+		ManifestID: uuid.NewString(), SourceQuality: "ORIGINAL", OriginalAvailable: true, Retryable: true,
+		Variants: []attachments.Variant{{ID: uuid.NewString(), BlobID: uuid.NewString(), SHA256: strings.Repeat("a", 64),
+			Role: "DISPLAY", Bytes: 70, MIME: "image/png", MetadataSanitized: true}},
+	}}
+	resultBytes, err := json.Marshal(entry.result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptHash := sha256.Sum256(resultBytes)
+	stageExec(t, ctx, tx, `UPDATE app.attachment_slots SET descriptor=$2,physical_hash=$3 WHERE id=$1`,
+		entry.attachment, entry.result.Descriptor, receiptHash[:])
 	stageExec(t, ctx, tx, `INSERT INTO app.upload_sagas(id,owner_id,asset_id,preparation,state,completed_at,actor_id)
 		VALUES($1,$2,$3,$4,'BOUND',now(),$5)`, entry.upload, owner, entry.attachment, proof, author)
 	stageExec(t, ctx, tx, `INSERT INTO app.idempotency_records

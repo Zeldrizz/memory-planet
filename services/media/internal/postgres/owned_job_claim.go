@@ -11,6 +11,16 @@ import (
 	"memoryplanet/platform/jobs"
 )
 
+// Older derivative allocations stay charged until confirmed absent. Hold the
+// migrated job without spending attempts while the control worker cleans up.
+const codecCleanupComplete = `(
+	j.aggregate_type<>'asset'
+	OR NOT EXISTS(SELECT FROM app.blob_objects b
+	  WHERE b.retirement_id=j.id AND b.owner_id=j.owner_id AND b.asset_id=j.aggregate_id
+	    AND b.purpose='VARIANT' AND b.state IN ('RETIRED','DELETE_CLAIMED')
+	)
+)`
+
 func (s *Store) claimOwnedMediaJob(ctx context.Context, owner, id string, kinds []string, role string) (*jobs.Job, error) {
 	var job jobs.Job
 	err := s.InTx(ctx, func(tx pgx.Tx) error {
@@ -23,10 +33,10 @@ func (s *Store) claimOwnedMediaJob(ctx context.Context, owner, id string, kinds 
 			return err
 		}
 		err := tx.QueryRow(ctx, `WITH candidate AS (
-            SELECT id FROM app.jobs WHERE id=$1 AND owner_id=$2 AND kind=ANY($3::text[])
-              AND attempt_count<max_attempts
-              AND ((state IN ('PENDING','RETRY_WAIT') AND available_at<=now()) OR (state='RUNNING' AND lease_until<clock_timestamp()))
-            FOR UPDATE SKIP LOCKED
+            SELECT j.id FROM app.jobs j WHERE j.id=$1 AND j.owner_id=$2 AND j.kind=ANY($3::text[])
+              AND j.attempt_count<j.max_attempts AND `+codecCleanupComplete+`
+              AND ((j.state IN ('PENDING','RETRY_WAIT') AND j.available_at<=now()) OR (j.state='RUNNING' AND j.lease_until<clock_timestamp()))
+            FOR UPDATE OF j SKIP LOCKED
           ) UPDATE app.jobs j SET state='RUNNING',attempt_count=attempt_count+1,lease_token=$4::uuid,
             lease_until=clock_timestamp()+interval '90 seconds',heartbeat_at=clock_timestamp(),updated_at=now()
           FROM candidate c WHERE j.id=c.id

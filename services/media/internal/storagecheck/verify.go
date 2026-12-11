@@ -21,6 +21,7 @@ type Target struct {
 type Result struct {
 	Attachments    uint64 `json:"attachments"`
 	PendingUploads uint64 `json:"pending_uploads,omitempty"`
+	Processing     uint64 `json:"processing,omitempty"`
 	Objects        uint64 `json:"objects"`
 	Bytes          uint64 `json:"bytes"`
 }
@@ -53,9 +54,7 @@ func Verify(ctx context.Context, memories, media Target, store ObjectReader) (Re
 				if err := comparePending(ctx, logical, physical, buckets[pair], epoch, store, &result); err != nil {
 					return err
 				}
-				total, err := compareAttachments(ctx, logical, physical, buckets[pair], epoch)
-				result.Attachments += total
-				return err
+				return compareAttachments(ctx, logical, physical, buckets[pair], epoch, store, &result)
 			})
 		})
 		if err != nil {

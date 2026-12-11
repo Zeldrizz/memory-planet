@@ -87,9 +87,7 @@ func projections(epoch string) []shardstage.Projection {
 		lifecycle_generation created_at updated_at trashed_at purge_after purged_at created_by`),
 		owned("memory_tags", "owner_id", "memory_id tag_id", "owner_id memory_id tag_id"),
 		owned("collection_memories", "owner_id", "collection_id memory_id", "owner_id collection_id memory_id position"),
-		owned("attachment_slots", "owner_id", "id", `
-		id owner_id memory_id upload_session_id state kind display_name caption position generation memory_generation
-		owner_generation version physical_revision descriptor failure_code created_at updated_at request_hash physical_hash terminal`),
+		attachmentSlots(epoch),
 		uploadSagas(epoch),
 		owned("projection_changes", "owner_id", "owner_id revision", "owner_id revision memory_id requires_snapshot"),
 		owned("privacy_intents", "owner_id", "id",

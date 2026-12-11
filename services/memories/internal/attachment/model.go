@@ -87,18 +87,3 @@ func ValidateResult(in wire.Result) error {
 	}
 	return nil
 }
-func AcceptTransition(current, next string) bool {
-	switch current {
-	case "AWAITING_UPLOAD":
-		return next == "VERIFYING" || next == "PROCESSING" || next == "READY" || next == "FAILED"
-	case "VERIFYING":
-		return next == "VERIFYING" || next == "PROCESSING" || next == "READY" || next == "FAILED"
-	case "PROCESSING":
-		return next == "PROCESSING" || next == "READY" || next == "FAILED"
-	case "READY":
-		return next == "READY"
-	case "FAILED":
-		return next == "FAILED"
-	}
-	return false
-}

@@ -120,7 +120,7 @@ func (r *RoutedJobs) lead(ctx context.Context, window shards.BucketWindow, kinds
           FROM runtime.current_buckets('media',$1,$2,$3,$4) AS active
           CROSS JOIN LATERAL (
             SELECT j.owner_id,j.id,j.available_at FROM app.jobs j
-            WHERE j.owner_bucket=active.bucket AND j.kind=ANY($5::text[])
+            WHERE j.owner_bucket=active.bucket AND j.kind=ANY($5::text[]) AND `+codecCleanupComplete+`
               AND ((j.state IN ('PENDING','RETRY_WAIT') AND j.available_at<=now())
                 OR (j.state='RUNNING' AND j.lease_until<clock_timestamp()))
             ORDER BY j.available_at,j.id LIMIT 1

@@ -19,7 +19,7 @@ import (
 )
 
 const pendingMemories = `
-SELECT a.id::text, a.state, coalesce(u.state,''), u.preparation,
+SELECT a.id::text, a.state, u.preparation,
        NOT a.terminal AND NOT s.tombstoned AND s.state='ACTIVE' AND s.provisioned
        AND a.owner_generation=s.generation AND a.memory_generation=m.lifecycle_generation
        AND m.state IN ('DRAFT','PUBLISHED') AND u.actor_id IS NOT NULL AND (
@@ -118,10 +118,10 @@ func comparePending(ctx context.Context, memories, media pgx.Tx, buckets []int32
 		return errors.New("invalid staged Media transfer row")
 	}
 	for left.Next() {
-		var id, state, saga string
+		var id, state string
 		var p *wire.Preparation
 		var integrity *bool
-		if left.Scan(&id, &state, &saga, &p, &integrity) != nil {
+		if left.Scan(&id, &state, &p, &integrity) != nil {
 			return errors.New("invalid staged Memories reservation")
 		}
 		if integrity == nil || !*integrity || p == nil || upload.ValidatePreparation(*p, epoch, wire.MaxBytes) != nil {
@@ -131,10 +131,11 @@ func comparePending(ctx context.Context, memories, media pgx.Tx, buckets []int32
 			return fmt.Errorf("pending Media attachment %s has no Memories reservation", current.asset)
 		}
 		if !found || current.asset > id {
-			if state != "RESERVED" || saga != "PENDING" {
-				return fmt.Errorf("bound upload for attachment %s is missing from Media", id)
+			// A bound upload may have progressed to the codec. The attachment
+			// comparison must then find its physical row and delivery job.
+			if state == "RESERVED" {
+				result.PendingUploads++
 			}
-			result.PendingUploads++
 			continue
 		}
 		if state == "RESERVED" && current.upload.State == "FINALIZING" {
