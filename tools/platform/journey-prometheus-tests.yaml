@@ -1,0 +1,61 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 15s
+
+tests:
+  - name: Hourly objectives and annual availability
+    interval: 15s
+    input_series:
+      - series: 'up{job="journey-prober",instance="old"}'
+        values: '1+0x240 0'
+      - series: 'up{job="journey-prober",instance="new"}'
+        values: '1+0x240 0'
+      # Both series start at zero on the first scrape within (0, 1h].
+      # The old process resets once: 1190 + 1190 successes.
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="old",scenario="S1",outcome="success"}'
+        values: '0 0+10x119 0+10x119'
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="old",scenario="S1",outcome="failure"}'
+        values: '0+0x240'
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="new",scenario="S1",outcome="success"}'
+        values: '0 0+20x239'
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="new",scenario="S1",outcome="failure"}'
+        values: '0 0+2x239'
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="new",scenario="S5",outcome="success"}'
+        values: '0+0x240'
+      - series: 'memoryplanet_journey_actions_total{job="journey-prober",instance="new",scenario="S5",outcome="failure"}'
+        values: '0+0x240'
+      - series: 'memoryplanet_journey_seconds_bucket{job="journey-prober",instance="new",scenario="S4",le="8"}'
+        values: '0 0+95x239'
+      - series: 'memoryplanet_journey_seconds_bucket{job="journey-prober",instance="new",scenario="S4",le="12"}'
+        values: '0 0+98x239'
+      - series: 'memoryplanet_journey_seconds_count{job="journey-prober",instance="new",scenario="S4"}'
+        values: '0 0+100x239'
+      - series: 'memoryplanet_journey_seconds_bucket{job="journey-prober",instance="new",scenario="S5",le="2.5"}'
+        values: '0+0x240'
+      - series: 'memoryplanet_journey_seconds_count{job="journey-prober",instance="new",scenario="S5"}'
+        values: '0+0x240'
+      - series: 'memoryplanet_journey_probe_good_slots_total{job="journey-prober",instance="new",scenario="S1",year="2026"}'
+        values: '2+0x240'
+      - series: 'memoryplanet_journey_probe_expected_slots_total{job="journey-prober",instance="new",scenario="S1",year="2026"}'
+        values: '4+0x240'
+    promql_expr_test:
+      - expr: 'abs(memoryplanet:journey_error:ratio1h - (478 / (2380 + 4780 + 478))) < bool 1e-12'
+        eval_time: 1h
+        exp_samples:
+          - labels: '{scenario="S1"}'
+            value: 1
+      - expr: memoryplanet:journey_latency_within_target:ratio1h
+        eval_time: 1h
+        exp_samples:
+          - labels: 'memoryplanet:journey_latency_within_target:ratio1h{scenario="S4",quantile="0.95",threshold_seconds="8"}'
+            value: 0.95
+          - labels: 'memoryplanet:journey_latency_within_target:ratio1h{scenario="S4",quantile="0.99",threshold_seconds="12"}'
+            value: 0.98
+      - expr: memoryplanet:journey_annual_availability:ratio
+        eval_time: 1h
+        exp_samples:
+          - labels: 'memoryplanet:journey_annual_availability:ratio{scenario="S1",year="2026"}'
+            value: 0.5
+      - expr: '{__name__=~"memoryplanet:journey_(error|latency_within_target):ratio1h"}'
+        eval_time: 1h15s
+        exp_samples: []
