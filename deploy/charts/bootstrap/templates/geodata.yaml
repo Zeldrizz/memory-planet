@@ -1,0 +1,79 @@
+{{- if eq .Values.phase "geodata" }}
+{{- $fingerprint := dict "values" .Values | toJson | sha256sum | trunc 12 }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" .Release.Name $fingerprint }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    app.kubernetes.io/component: bootstrap
+    memoryplanet.io/owner: discovery
+spec:
+  parallelism: 1
+  completions: 1
+  podReplacementPolicy: Failed
+  backoffLimit: 3
+  activeDeadlineSeconds: 2400
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bootstrap-geodata
+        app.kubernetes.io/part-of: memoryplanet
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      restartPolicy: OnFailure
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-public-catalogue
+          image: {{ .Values.owners.discovery.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - fetch-catalog
+            - {{ .Values.geodata.url | quote }}
+            - {{ .Values.geodata.sha256 | quote }}
+            - /tmp/cities500.zip
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: work
+              mountPath: /tmp
+      containers:
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "import-every-primary" "image" .Values.owners.discovery.image "args" (list "import-catalog-shards" "/tmp/cities500.zip" .Values.geodata.sha256)) | nindent 10 | trim }}
+      volumes:
+        - name: migration
+          secret:
+            secretName: {{ .Values.owners.discovery.existingMigrationSecret }}
+            defaultMode: 0440
+        - name: database-ca
+          secret:
+            secretName: {{ .Values.databaseCASecret }}
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+        - name: work
+          emptyDir:
+            sizeLimit: 128Mi
+{{- end }}

@@ -1,0 +1,120 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels: {app.kubernetes.io/name: journey-prober}
+  endpoints:
+    - port: metrics
+      interval: 15s
+      scrapeTimeout: 5s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+    - name: memoryplanet-journey-annual
+      interval: 15s
+      rules:
+        - record: memoryplanet:journey_annual_availability:ratio
+          expr: >-
+            max by (scenario, year) (
+              memoryplanet_journey_probe_good_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1))
+            / (max by (scenario, year) (
+              memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)) > 0)
+        - record: memoryplanet:journey_annual_error_budget:slots
+          expr: >-
+            (max by (scenario, year) (
+              memoryplanet_journey_probe_good_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1))
+            - max by (scenario, year) (
+              memoryplanet_journey_probe_expected_slots_total{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)))
+            + on(year) group_left floor(max by(year) (
+              memoryplanet_journey_calendar_slots{job="journey-prober"}
+              and on(job, instance) (up{job="journey-prober"} == 1)) / 1000)
+    - name: memoryplanet-journey-latency
+      interval: 15s
+      rules:
+        {{- range $quantile := list "0.5" "0.95" "0.99" }}
+        - record: memoryplanet:journey_latency:quantile
+          labels: {quantile: {{ $quantile | quote }}}
+          expr: histogram_quantile({{ $quantile }}, sum by (le, scenario) (rate(memoryplanet_journey_seconds_bucket{job="journey-prober"}[15m])))
+        {{- end }}
+    - name: memoryplanet-journey-hourly
+      interval: 15s
+      rules:
+        - record: memoryplanet:journey_error:ratio1h
+          expr: >-
+            (sum by (scenario) (increase(memoryplanet_journey_actions_total{job="journey-prober",outcome="failure"}[1h]))
+            / (sum by (scenario) (increase(memoryplanet_journey_actions_total{job="journey-prober",outcome=~"success|failure"}[1h])) > 0))
+            and on() (max(up{job="journey-prober"}) == 1)
+        {{- /* The thresholds in docs/2-architecture.md must be exact histogram boundaries. */}}
+        {{- $thresholds := dict
+          "S1"  (list "0.3" "0.7" "1.5")
+          "S2L" (list "0.3" "0.7" "1.5")
+          "S2C" (list "0.15" "0.35" "0.7")
+          "S3"  (list "0.4" "0.9" "1.5")
+          "S4"  (list "4.5" "8" "12")
+          "S5"  (list "0.8" "1.5" "2.5") }}
+        {{- $quantiles := list "0.5" "0.95" "0.99" }}
+        {{- range $scenario, $limits := $thresholds }}
+        {{- range $index, $limit := $limits }}
+        - record: memoryplanet:journey_latency_within_target:ratio1h
+          labels: {quantile: {{ index $quantiles $index | quote }}, threshold_seconds: {{ $limit | quote }}}
+          expr: >-
+            (sum by (scenario) (increase(memoryplanet_journey_seconds_bucket{job="journey-prober",scenario={{ $scenario | quote }},le={{ $limit | quote }}}[1h]))
+            / (sum by (scenario) (increase(memoryplanet_journey_seconds_count{job="journey-prober",scenario={{ $scenario | quote }}}[1h])) > 0))
+            and on() (max(up{job="journey-prober"}) == 1)
+        {{- end }}
+        {{- end }}
+    - name: memoryplanet-journey-health
+      interval: 15s
+      rules:
+        - alert: MemoryPlanetJourneyProberUnavailable
+          expr: up{job="journey-prober"} == 0 or absent(up{job="journey-prober"})
+          for: 1m
+          labels: {severity: critical, service: journey-prober}
+          annotations:
+            summary: Не собираются результаты пользовательских проверок
+            description: Проверьте Pod пробера, его том и ServiceMonitor. Пропущенные интервалы продолжают учитываться как недоступные.
+        - alert: MemoryPlanetJourneyObservationsStale
+          expr: >-
+            ((count(memoryplanet_journey_probe_slot_timestamp_seconds{job="journey-prober"}) or vector(0)) < 6)
+            or (time() - min(memoryplanet_journey_probe_slot_timestamp_seconds{job="journey-prober"}) > 45)
+          for: 2m
+          labels: {severity: critical, service: journey-prober}
+          annotations:
+            summary: Пробер не обновляет все шесть сценариев
+            description: Сбор метрик не подтверждает работу планировщика. Проверьте ошибки записи истории и незавершённые действия.
+        - alert: MemoryPlanetUserJourneyFailed
+          expr: memoryplanet_journey_probe_success{job="journey-prober"} == 0
+          for: 1m
+          labels: {severity: critical, service: journey-prober}
+          annotations:
+            summary: Пользовательский сценарий не проходит проверки
+            description: Проверьте публичный HTTPS-вход и зависимые сервисы. Подготовка данных и фоновые повторы не превращают неуспешный интервал в успешный.
+        - alert: MemoryPlanetJourneyCleanupBlocked
+          expr: memoryplanet_journey_cleanup_age_seconds{job="journey-prober"} > 120
+          for: 1m
+          labels: {severity: warning, service: journey-prober}
+          annotations:
+            summary: Не завершается очистка контрольного изменения
+            description: Проверьте операции удаления, отзыв доступа и квоту контрольного аккаунта. Состояние намерения сохраняется для восстановления.
+        - alert: MemoryPlanetAnnualHistoryBackupStale
+          expr: >-
+            memoryplanet_journey_backup_configured{job="journey-prober"} == 0
+            or (time() - memoryplanet_journey_backup_timestamp_seconds{job="journey-prober"} > 7200)
+          for: 5m
+          labels: {severity: warning, service: journey-prober}
+          annotations:
+            summary: Годовая история не сохраняется в независимое хранилище
+            description: Проверьте S3-доступ и ошибки резервирования. Чтение и запись пользовательских проверок продолжаются независимо от резервирования.

@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: memoryplanet-security-profiles
+  labels:
+    app.kubernetes.io/name: memoryplanet-security-profiles
+    app.kubernetes.io/part-of: memoryplanet
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: memoryplanet-security-profiles
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: memoryplanet-security-profiles
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: install
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            appArmorProfile:
+              type: Unconfined
+            capabilities:
+              drop: ["ALL"]
+              add: ["MAC_ADMIN", "DAC_OVERRIDE"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/profiles-ready"]
+            periodSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: seccomp
+              mountPath: /host/seccomp
+            - name: apparmor
+              mountPath: /sys/kernel/security
+            - name: scratch
+              mountPath: /tmp
+      volumes:
+        - name: seccomp
+          hostPath:
+            path: /var/lib/kubelet/seccomp
+            type: DirectoryOrCreate
+        - name: apparmor
+          hostPath:
+            path: /sys/kernel/security
+            type: Directory
+        - name: scratch
+          emptyDir:
+            sizeLimit: 64Mi

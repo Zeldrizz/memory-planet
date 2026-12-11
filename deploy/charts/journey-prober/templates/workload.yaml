@@ -1,0 +1,154 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: journey-history
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ .Values.storage.storageClassName | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 2
+  progressDeadlineSeconds: 900
+  selector:
+    matchLabels: {app.kubernetes.io/name: journey-prober}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: journey-prober}
+      annotations:
+        memoryplanet.io/revision: {{ .Values.deploymentRevision | quote }}
+        # The probe uses the public HTTPS path as an ordinary client, outside
+        # the service mesh. Its metrics port is private and policy restricted.
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: journey-prober
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: prepare-control-records
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - prepare
+            - --config=/run/secrets/prober.json
+            - --namespace={{ .Values.controlNamespace }}
+            - --work=/data/preparation/steps.db
+            - --fixture=/data/preparation/fixture.json
+          resources:
+            {{- toYaml .Values.preparationResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /run/secrets, readOnly: true}
+            - {name: history, mountPath: /data}
+      containers:
+        - name: prober
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - run
+            - --require-backup
+            - --config=/run/secrets/prober.json
+            - --fixture=/data/preparation/fixture.json
+            - --state=/data/history
+          ports:
+            - {name: metrics, containerPort: 9090}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /run/secrets, readOnly: true}
+            - {name: history, mountPath: /data}
+          startupProbe:
+            httpGet: {path: /livez, port: metrics}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /livez, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 5
+            timeoutSeconds: 2
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ .Values.configSecret | quote }}
+            defaultMode: 0440
+        - name: history
+          persistentVolumeClaim:
+            claimName: journey-history
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+  labels: {app.kubernetes.io/name: journey-prober}
+spec:
+  selector: {app.kubernetes.io/name: journey-prober}
+  ports:
+    - {name: metrics, port: 9090, targetPort: metrics}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: journey-prober
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: journey-prober}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 9090}]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports: [{protocol: TCP, port: 443}]

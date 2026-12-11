@@ -1,0 +1,6 @@
+apiVersion: v2
+name: memoryplanet-service
+description: HTTP-сервис или фоновый обработчик Memory Planet.
+version: 0.1.0
+appVersion: 1.0.0
+type: application

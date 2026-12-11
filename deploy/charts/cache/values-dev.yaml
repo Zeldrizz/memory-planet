@@ -1,0 +1,13 @@
+environment: dev
+mode: single
+zone: ru-6b
+zones: [ru-6b]
+shards: 1
+server:
+  maxMemoryBytes: 268435456
+  backlogBytes: 16777216
+  ioThreads: 1
+  storage: 1Gi
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: '1', memory: 768Mi}

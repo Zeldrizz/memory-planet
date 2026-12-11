@@ -1,0 +1,232 @@
+{{- $recovery := .Values.postgresql.recovery -}}
+{{- $rendered := dict -}}
+{{- if $recovery }}
+{{- $namespace := printf "mp-restore-%s" (replace "-" "" $recovery.setID) }}
+{{- if ne .Release.Namespace $namespace }}
+{{- fail (printf "restore values require namespace %s" $namespace) }}
+{{- end }}
+{{- if or .Values.postgresql.backup.enabled .Values.postgresql.synchronous (ne (int .Values.postgresql.instances) 1) }}
+{{- fail "isolated recovery requires one instance per primary and no scheduled backups" }}
+{{- end }}
+{{- end }}
+{{- range $owner, $database := .Values.postgresql.owners }}
+{{- range $shard := until (int $database.shards) }}
+{{- $name := printf "pg-%s-%02d" $owner $shard }}
+{{- $networkPool := printf "%s-db" $owner }}
+{{- $isolatedHost := and $database.isolatedNetwork (not $recovery) }}
+{{- $restore := dict }}
+{{- if $recovery }}
+{{- $restore = required (printf "missing restore evidence for %s" $name) (index $recovery.clusters $name) }}
+{{- $_ := set $rendered $name true }}
+{{- if or (ne $restore.originPrefix (printf "postgres/%s" $restore.sourceServer)) (ne $restore.targetName (printf "mp_set_%s" (replace "-" "" $recovery.setID))) }}
+{{- fail (printf "restore target differs from the selected set for %s" $name) }}
+{{- end }}
+{{- end }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $name }}
+  {{- if $restore }}
+  annotations:
+    memoryplanet.io/recovery-set: {{ $recovery.setID | quote }}
+    memoryplanet.io/target-epoch: {{ $recovery.targetEpoch | quote }}
+    memoryplanet.io/source-db-id: {{ $restore.databaseID | quote }}
+    memoryplanet.io/source-pg-system-id: {{ $restore.systemID | quote }}
+  {{- end }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    memoryplanet.io/owner: {{ $owner }}
+    memoryplanet.io/shard: {{ $shard | quote }}
+spec:
+  instances: {{ $.Values.postgresql.instances }}
+  {{- with $.Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  imageName: {{ $.Values.postgresql.image | quote }}
+  enableSuperuserAccess: true
+  superuserSecret:
+    name: db-{{ $owner }}-admin
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  startDelay: 120
+  stopDelay: 60
+  smartShutdownTimeout: 30
+  switchoverDelay: 30
+  failoverDelay: 0
+  enablePDB: true
+  storage:
+    size: {{ $database.storage }}
+    storageClass: {{ $.Values.postgresql.storageClass }}
+    resizeInUseVolumes: true
+  resources:
+    {{- toYaml $database.resources | nindent 4 }}
+  affinity:
+    nodeSelector:
+      {{- if $isolatedHost }}
+      memoryplanet.io/workload: {{ $networkPool }}
+      {{- else }}
+      {{- toYaml $.Values.nodeSelector | nindent 6 }}
+      {{- end }}
+    {{- if $isolatedHost }}
+    additionalPodAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              memoryplanet.io/sql-network-role: {{ $networkPool }}
+    {{- end }}
+    enablePodAntiAffinity: {{ $.Values.postgresql.antiAffinity }}
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+  {{- if $isolatedHost }}
+  inheritedMetadata:
+    labels:
+      memoryplanet.io/sql-network-role: {{ $networkPool }}
+  {{- end }}
+  certificates:
+    serverCASecret: {{ $.Values.postgresql.certificates.serverCASecret }}
+    serverTLSSecret: {{ $.Values.postgresql.certificates.serverTLSSecret }}
+  postgresql:
+    shared_preload_libraries: [pg_stat_statements]
+    parameters:
+      shared_buffers: {{ $database.sharedBuffers | quote }}
+      max_connections: "300"
+      max_prepared_transactions: "64"
+      idle_in_transaction_session_timeout: 30s
+      statement_timeout: 5s
+      archive_timeout: 60s
+      password_encryption: scram-sha-256
+      ssl_min_protocol_version: TLSv1.3
+      ssl_max_protocol_version: TLSv1.3
+      wal_compression: "on"
+      log_statement: none
+      log_min_duration_statement: "-1"
+    pg_hba:
+      - hostnossl all all all reject
+      {{- if $restore }}
+      - host all mp_{{ $owner }}_runtime all reject
+      {{- end }}
+    {{- if $.Values.postgresql.synchronous }}
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+    {{- end }}
+  {{- if $restore }}
+  bootstrap:
+    recovery:
+      source: origin
+      recoveryTarget:
+        backupID: {{ $restore.backupID | quote }}
+        targetName: {{ $restore.targetName | quote }}
+        targetTLI: {{ $restore.targetTLI | int | quote }}
+  externalClusters:
+    - name: origin
+      barmanObjectStore:
+        serverName: {{ $restore.sourceServer | quote }}
+        destinationPath: {{ printf "s3://%s/%s" $recovery.backupBucket $restore.originPrefix | quote }}
+        endpointURL: https://s3.ru-1.storage.selcloud.ru
+        s3Credentials:
+          accessKeyId:
+            name: postgres-restore-s3
+            key: AWS_ACCESS_KEY_ID
+          secretAccessKey:
+            name: postgres-restore-s3
+            key: AWS_SECRET_ACCESS_KEY
+          region:
+            name: postgres-restore-s3
+            key: AWS_REGION
+        wal:
+          maxParallel: 4
+  {{- else }}
+  bootstrap:
+    initdb:
+      database: mp_{{ $owner }}
+      owner: mp_{{ $owner }}_owner
+      dataChecksums: true
+      {{- if $database.spatial }}
+      postInitTemplateSQL:
+        - CREATE EXTENSION IF NOT EXISTS postgis;
+      {{- end }}
+      postInitSQL:
+        - REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+        - REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
+      postInitApplicationSQL:
+        - GRANT EXECUTE ON FUNCTION pg_catalog.pg_create_restore_point(text), pg_catalog.pg_switch_wal(), pg_catalog.pg_control_system() TO mp_{{ $owner }}_owner;
+        - CREATE ROLE mp_{{ $owner }}_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+        - CREATE ROLE mp_{{ $owner }}_migration NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+        - REVOKE ALL ON DATABASE mp_{{ $owner }} FROM PUBLIC;
+        - GRANT CONNECT ON DATABASE mp_{{ $owner }} TO mp_{{ $owner }}_runtime, mp_{{ $owner }}_migration;
+        - REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+        - CREATE SCHEMA app AUTHORIZATION mp_{{ $owner }}_owner;
+        - CREATE SCHEMA runtime AUTHORIZATION mp_{{ $owner }}_owner;
+        - GRANT USAGE ON SCHEMA app, runtime TO mp_{{ $owner }}_runtime;
+  {{- end }}
+  managed:
+    roles:
+      - name: mp_{{ $owner }}_owner
+        ensure: present
+        login: false
+        superuser: false
+        disablePassword: true
+      - name: mp_{{ $owner }}_runtime
+        ensure: present
+        login: {{ not $restore }}
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 256
+        {{- if $restore }}
+        disablePassword: true
+        {{- else }}
+        passwordSecret:
+          name: db-{{ $owner }}-runtime
+        {{- end }}
+      - name: mp_{{ $owner }}_migration
+        ensure: present
+        login: true
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        inRoles: [mp_{{ $owner }}_owner]
+        connectionLimit: 8
+        passwordSecret:
+          name: db-{{ $owner }}-migration
+  {{- if $restore }}
+  monitoring:
+    enablePodMonitor: true
+  {{- end }}
+  {{- if $.Values.postgresql.backup.enabled }}
+  backup:
+    target: prefer-standby
+    retentionPolicy: {{ $.Values.postgresql.backup.retention | quote }}
+    barmanObjectStore:
+      destinationPath: {{ printf "s3://%s/postgres/%s" $.Values.postgresql.backup.bucket $name | quote }}
+      endpointURL: {{ $.Values.postgresql.backup.endpoint | quote }}
+      s3Credentials:
+        accessKeyId:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_SECRET_ACCESS_KEY
+        region:
+          name: {{ $.Values.postgresql.backup.credentialSecret }}
+          key: AWS_REGION
+      wal:
+        compression: gzip
+        maxParallel: 4
+      data:
+        compression: gzip
+        jobs: 2
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- if and $recovery (ne (len $rendered) (len $recovery.clusters)) }}
+{{- fail "restore values and chart differ in their set of PostgreSQL primaries" }}
+{{- end }}

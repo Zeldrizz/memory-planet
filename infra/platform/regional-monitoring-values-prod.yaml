@@ -1,0 +1,107 @@
+crds:
+  enabled: true
+grafana:
+  enabled: false
+alertmanager:
+  enabled: false
+nodeExporter:
+  enabled: false
+kubeStateMetrics:
+  enabled: true
+prometheusOperator:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  admissionWebhooks:
+    patch:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi
+      nodeSelector:
+        memoryplanet.io/workload: data
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  nodeSelector:
+    memoryplanet.io/workload: data
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  nodeSelector:
+    memoryplanet.io/workload: data
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 2
+    retention: 7d
+    walCompression: true
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 300m
+        memory: 768Mi
+      limits:
+        cpu: '2'
+        memory: 1Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes:
+          - ReadWriteOnce
+          storageClassName: fast-retain
+          resources:
+            requests:
+              storage: 10Gi
+    nodeSelector:
+      memoryplanet.io/workload: data
+    externalLabels:
+      region: ru-1
+      cluster: memoryplanet-prod-regional
+    scrapeInterval: 15s
+    scrapeTimeout: 5s
+    retentionSize: 8GB
+    podAntiAffinity: hard
+    podAntiAffinityTopologyKey: kubernetes.io/hostname
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  create: false
+kubelet:
+  serviceMonitor:
+    interval: 15s
+    cAdvisorMetricRelabelings:
+    - sourceLabels:
+      - __name__
+      action: keep
+      regex: container_(cpu_usage_seconds_total|cpu_cfs_periods_total|cpu_cfs_throttled_periods_total|memory_working_set_bytes|memory_rss|memory_cache|fs_usage_bytes|fs_limit_bytes|network_receive_bytes_total|network_transmit_bytes_total)
+    - sourceLabels:
+      - container
+      action: drop
+      regex: POD

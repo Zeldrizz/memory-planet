@@ -1,0 +1,3 @@
+{{ include "memoryplanet.name" . }} установлен в {{ .Release.Namespace }}.
+Проверить готовность:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "memoryplanet.name" . }}

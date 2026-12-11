@@ -1,0 +1,2 @@
+nodeSelector:
+  memoryplanet.io/workload: application

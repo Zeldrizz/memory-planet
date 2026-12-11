@@ -1,0 +1,63 @@
+apiVersion: v2
+name: memoryplanet
+description: Прикладные сервисы и обработчики Memory Planet.
+type: application
+version: 0.1.0
+appVersion: 1.0.0
+dependencies:
+- name: memoryplanet-service
+  alias: web-bff
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: identity
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: memories
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: media
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: discovery
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: archives
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: privacy-journal
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: identity-worker
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: memories-worker
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: discovery-projector
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: media-control
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: media-transfer
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: media-codec
+  version: 0.1.0
+  repository: file://../charts/service
+- name: memoryplanet-service
+  alias: archives-worker
+  version: 0.1.0
+  repository: file://../charts/service

@@ -1,0 +1,21 @@
+{{- if .Values.postgresql.backup.enabled }}
+{{- range $owner, $database := .Values.postgresql.owners }}
+{{- range $shard := until (int $database.shards) }}
+{{- $name := printf "pg-%s-%02d" $owner $shard }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $name }}-daily
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+spec:
+  schedule: {{ printf "0 %d %d * * *" (mod $shard 60) (mod (add (int $database.backupHour) (div $shard 60)) 24) | quote }}
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: {{ $name }}
+  method: barmanObjectStore
+{{- end }}
+{{- end }}
+{{- end }}

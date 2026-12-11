@@ -1,0 +1,99 @@
+{{- if .Values.journalCheckpoint.enabled }}
+{{- $journal := index .Values "privacy-journal" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: privacy-journal-checkpoint
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: privacy-journal-checkpoint
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+spec:
+  schedule: {{ .Values.journalCheckpoint.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      parallelism: 1
+      completions: 1
+      podReplacementPolicy: Failed
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: privacy-journal-checkpoint
+            app.kubernetes.io/part-of: memoryplanet
+          annotations:
+            sidecar.istio.io/inject: "false"
+        spec:
+          serviceAccountName: privacy-journal-checkpoint
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 30
+          {{- with $journal.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          nodeSelector:
+            memoryplanet.io/workload: data
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: checkpointer
+              image: {{ printf "%s:%s" $journal.image.repository $journal.image.tag | quote }}
+              imagePullPolicy: {{ $journal.image.pullPolicy }}
+              args: [witness-checkpoint, --config, /run/keys/witness.json]
+              env:
+                - name: GOMAXPROCS
+                  value: {{ .Values.journalCheckpoint.goMaxProcs | quote }}
+              resources:
+                {{- toYaml .Values.journalCheckpoint.resources | nindent 16 }}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: keys
+                  mountPath: /run/keys
+                  readOnly: true
+                - name: work
+                  mountPath: /tmp
+          volumes:
+            - name: keys
+              secret:
+                secretName: {{ required "journal witness control Secret is required" .Values.journalCheckpoint.existingConfigSecret }}
+                defaultMode: 0440
+                items:
+                  - {key: witness.json, path: witness.json}
+                  - {key: witness-credentials.json, path: witness-credentials.json}
+            - name: work
+              ephemeral:
+                volumeClaimTemplate:
+                  spec:
+                    accessModes: [ReadWriteOnce]
+                    volumeMode: Filesystem
+                    storageClassName: scratch-delete
+                    resources:
+                      requests:
+                        storage: {{ .Values.journalCheckpoint.workspace | quote }}
+{{- end }}

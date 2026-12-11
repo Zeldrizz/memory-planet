@@ -1,0 +1,6 @@
+apiVersion: v2
+name: memoryplanet-journey-prober
+description: Календарная доступность шести пользовательских сценариев.
+type: application
+version: 0.1.0
+appVersion: 1.0.0
