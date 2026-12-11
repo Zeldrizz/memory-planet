@@ -88,6 +88,11 @@ var projections = []shardstage.Projection{
 	owned("attachment_slots", "owner_id", "id", `
 		id owner_id memory_id upload_session_id state kind display_name caption position generation memory_generation
 		owner_generation version physical_revision descriptor failure_code created_at updated_at request_hash physical_hash terminal`),
+	owned("projection_changes", "owner_id", "owner_id revision", "owner_id revision memory_id requires_snapshot"),
+	owned("privacy_intents", "owner_id", "id",
+		"id owner_id action targets payload_digest state journal_reference created_at acknowledged_at envelope envelope_hash"),
+	privacyJobs(),
+	privacyAttempts(),
 	owned("audit_events", "owner_id", "id", `
 		id owner_id actor_id action entity_type entity_id entity_version safe_details created_at correlation_id memory_id`),
 }

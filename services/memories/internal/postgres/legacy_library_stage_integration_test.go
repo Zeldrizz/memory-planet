@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,8 +17,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	privacy "memoryplanet/contracts/privacy"
 	"memoryplanet/memories/internal/librarystage"
 	"memoryplanet/memories/migrations"
+	"memoryplanet/platform/privacysink"
 	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
@@ -65,6 +68,10 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		t.Fatal("fixture requires separate storage owner and author primaries")
 	}
 	entry := seedLegacyLibrary(t, ctx, source, owner, author)
+	pending, envelopeHash := seedStagePrivacy(t, ctx, source, owner, entry.memory)
+	stageExec(t, ctx, source, `INSERT INTO app.projection_changes(owner_id,revision,memory_id,requires_snapshot)
+		VALUES($1,1,$2,true)`, owner, entry.memory)
+	stageExec(t, ctx, source, `UPDATE app.privacy_intents SET envelope_hash=repeat('0',64) WHERE id=$1`, pending)
 	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 1}
 	if _, err := recovery.Change(ctx, source, set, true); err != nil {
 		t.Fatal(err)
@@ -80,16 +87,31 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		}
 		stageExec(t, ctx, target, "REVOKE CONNECT ON DATABASE "+pgx.Identifier{name}.Sanitize()+" FROM mp_memories_runtime")
 	}
+	if _, err := librarystage.Copy(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "no matching encrypted envelope") {
+		t.Fatal("staging accepted inconsistent encrypted bytes", err)
+	}
+	if _, err := recovery.Change(ctx, source, set, false); err != nil {
+		t.Fatal(err)
+	}
+	stageExec(t, ctx, source, `UPDATE app.privacy_intents SET envelope_hash=$2 WHERE id=$1`, pending, envelopeHash)
+	set = recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	if _, err := recovery.Change(ctx, source, set, true); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		counts, err := librarystage.Copy(ctx, sourceDSN, set.SetID, catalog, directory)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if counts["memories"] != 1 || counts["subjects"] != 4 || counts["friendships"] != 2 ||
-			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 || counts["resource_owners"] != 3 {
+			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 ||
+			counts["resource_owners"] != 3 || counts["privacy_intents"] != 1 || counts["jobs"] != 1 ||
+			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 {
 			t.Fatal("incomplete or duplicated library staging", counts)
 		}
 	}
+	verifyStagedPrivacy(t, ctx, targets["shard-a"], pending, envelopeHash, owner)
 	for kind, id := range map[string]string{"memory": entry.memory, "collection": entry.album, "asset": entry.attachment} {
 		route, err := catalog.Owner(id)
 		if err != nil {
@@ -151,13 +173,64 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	stageExec(t, ctx, source, `INSERT INTO app.collections(id,owner_id,title) VALUES($1,$2,'Foreign fixture')`, foreign, author)
 	stageExec(t, ctx, source, `INSERT INTO app.collection_memories(owner_id,collection_id,memory_id,position)
 		VALUES($1,$2,$3,20)`, owner, foreign, entry.memory)
-	newSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	newSet := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
 	if _, err := recovery.Change(ctx, source, newSet, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := librarystage.Copy(ctx, sourceDSN, newSet.SetID, catalog, directory); err == nil ||
 		!strings.Contains(err.Error(), "cross-owner album links") {
 		t.Fatal("staging accepted an unresolved album ownership conflict", err)
+	}
+}
+
+func seedStagePrivacy(t *testing.T, ctx context.Context, db *pgx.Conn, owner, memory string) (string, string) {
+	t.Helper()
+	id, job, lease := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	target, err := json.Marshal(map[string]string{"memory_id": memory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := privacysink.Encrypt(memoryReadKeys(), privacy.Intent{ID: id, Producer: "memories", OwnerID: owner,
+		Generation: 1, Action: "MEMORY_PRIVATE", Targets: target, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := envelope.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := privacy.HexHash(raw)
+	stageExec(t, ctx, db, `INSERT INTO app.privacy_intents(id,owner_id,action,targets,payload_digest,envelope,envelope_hash)
+		VALUES($1,$2,'MEMORY_PRIVATE',$3,$4,$5,$6)`, id, owner, target, envelope.Digest, raw, hash)
+	stageExec(t, ctx, db, `INSERT INTO app.jobs(id,owner_id,kind,aggregate_type,aggregate_id,dedupe_key,state,attempt_count,
+		lease_token,lease_until,heartbeat_at) VALUES($1,$2,'PRIVACY_JOURNAL','privacy_intent',$3,$4,'RUNNING',1,
+		$5,clock_timestamp()+interval '1 minute',clock_timestamp())`, job, owner, id, "privacy:"+id, lease)
+	stageExec(t, ctx, db, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role)
+		VALUES($1,1,$2,'fixture')`, job, lease)
+	return id, hash
+}
+
+func verifyStagedPrivacy(t *testing.T, ctx context.Context, db *pgx.Conn, id, hash, owner string) {
+	t.Helper()
+	var raw []byte
+	var valid bool
+	err := db.QueryRow(ctx, `SELECT p.envelope, p.owner_id=$2 AND p.state='PENDING' AND p.envelope_hash=$3
+		AND j.owner_id=$2 AND j.state='RETRY_WAIT' AND j.attempt_count=1
+		AND j.lease_token IS NULL AND j.lease_until IS NULL AND j.heartbeat_at IS NULL
+		AND a.finished_at IS NOT NULL AND a.outcome='RETRY_WAIT' AND a.error_code='migration_interrupted'
+		FROM app.privacy_intents p
+		JOIN app.jobs j ON j.aggregate_id=p.id
+		JOIN app.job_attempts a ON a.job_id=j.id WHERE p.id=$1`, id, owner, hash).Scan(&raw, &valid)
+	if err != nil || !valid || privacy.HexHash(raw) != hash {
+		t.Fatal("staging changed the journal envelope or retained a stale lease", err)
+	}
+	var envelope privacy.Envelope
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := privacysink.Decrypt(memoryReadKeys(), envelope)
+	if err != nil || intent.ID != id || intent.OwnerID != owner {
+		t.Fatal("staged envelope cannot be replayed", err)
 	}
 }
 
