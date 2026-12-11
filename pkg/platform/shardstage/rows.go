@@ -47,6 +47,15 @@ func (t Table) statements() (insert, compare string) {
 	return insert, compare
 }
 
+// Mismatch identifies a difference without including source values or SQL errors.
+type Mismatch struct {
+	primary, table, problem string
+}
+
+func (m *Mismatch) Error() string {
+	return fmt.Sprintf("target %s %s %s rows", m.primary, m.problem, m.table)
+}
+
 type batch struct {
 	rows     []json.RawMessage
 	bytes    int
@@ -61,7 +70,14 @@ type Writer struct {
 }
 
 func NewWriter(table Table, primaries map[string]pgx.Tx) *Writer {
+	return newWriter(table, primaries, false)
+}
+
+func newWriter(table Table, primaries map[string]pgx.Tx, readOnly bool) *Writer {
 	insert, compare := table.statements()
+	if readOnly {
+		insert = ""
+	}
 	return &Writer{table: table, primaries: primaries, batches: make(map[string]*batch, len(primaries)), insert: insert, compare: compare}
 }
 
@@ -88,12 +104,17 @@ func (w *Writer) flush(ctx context.Context, id string, piece *batch) error {
 		return nil
 	}
 	tx := w.primaries[id]
-	if _, err := tx.Exec(ctx, w.insert, piece.rows); err != nil {
-		return fmt.Errorf("target %s rejected %s staging rows", id, w.table.Name)
+	if w.insert != "" {
+		if _, err := tx.Exec(ctx, w.insert, piece.rows); err != nil {
+			return fmt.Errorf("target %s rejected %s staging rows", id, w.table.Name)
+		}
 	}
 	var count int
-	if err := tx.QueryRow(ctx, w.compare, piece.rows).Scan(&count); err != nil || count != len(piece.rows) {
-		return fmt.Errorf("target %s changed historical %s rows", id, w.table.Name)
+	if err := tx.QueryRow(ctx, w.compare, piece.rows).Scan(&count); err != nil {
+		return fmt.Errorf("target %s cannot compare %s rows", id, w.table.Name)
+	}
+	if count != len(piece.rows) {
+		return &Mismatch{primary: id, table: w.table.Name, problem: "changed historical"}
 	}
 	piece.rows = nil
 	piece.bytes = 0
@@ -114,8 +135,11 @@ func (w *Writer) Finish(ctx context.Context) (uint64, error) {
 			expected = piece.expected
 		}
 		var actual uint64
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+w.table.Qualified()).Scan(&actual); err != nil || actual != expected {
-			return 0, fmt.Errorf("target %s has unmatched %s rows", id, w.table.Name)
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+w.table.Qualified()).Scan(&actual); err != nil {
+			return 0, fmt.Errorf("target %s cannot count %s rows", id, w.table.Name)
+		}
+		if actual != expected {
+			return 0, &Mismatch{primary: id, table: w.table.Name, problem: "has unmatched"}
 		}
 		count += actual
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -114,6 +115,11 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	if _, err := recovery.Change(ctx, source, set, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "changed historical resource_owners") {
+		t.Fatal("verification accepted missing staged data", err)
+	}
+	var staged map[string]uint64
 	for range 2 {
 		counts, err := librarystage.Copy(ctx, sourceDSN, set.SetID, catalog, directory)
 		if err != nil {
@@ -125,6 +131,11 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 			counts["job_attempts"] != 2 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 4 || counts["upload_sagas"] != 2 {
 			t.Fatal("incomplete or duplicated library staging", counts)
 		}
+		staged = counts
+	}
+	verified, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory)
+	if err != nil || !maps.Equal(staged, verified) {
+		t.Fatal("read-only verification did not match staging counts", verified, err)
 	}
 	verifyStagedPrivacy(t, ctx, targets["shard-a"], pending, envelopeHash, owner)
 	var pendingOK bool
@@ -227,7 +238,18 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	if err != nil || !mirrored {
 		t.Fatal("relationship mirror missing or memory exists on the author's shard", err)
 	}
+	extraLink := uuid.NewString()
+	stageExec(t, ctx, targets["shard-b"], `INSERT INTO app.resource_owners(kind,resource_id,owner_id) VALUES('memory',$1,$2)`, extraLink, owner)
+	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "unmatched resource_owners") {
+		t.Fatal("verification accepted an extra resource owner", err)
+	}
+	stageExec(t, ctx, targets["shard-b"], `DELETE FROM app.resource_owners WHERE kind='memory' AND resource_id=$1`, extraLink)
 	stageExec(t, ctx, targets["shard-a"], `UPDATE app.collection_members SET role='viewer' WHERE collection_id=$1 AND user_id=$2`, entry.album, author)
+	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "changed historical collection_members") {
+		t.Fatal("verification accepted a changed album grant", err)
+	}
 	if _, err := librarystage.Copy(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
 		!strings.Contains(err.Error(), "changed historical collection_members") {
 		t.Fatal("retry accepted a changed album grant", err)

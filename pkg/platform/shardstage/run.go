@@ -36,6 +36,17 @@ type Plan struct {
 // to the service's runtime login. All participants are verified before any
 // commit. A retry compares existing rows and adds rows still missing.
 func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string, plan Plan) (map[string]uint64, error) {
+	return run(ctx, sourceDSN, sourceSet, catalog, directory, plan, false)
+}
+
+// Verify compares the projection of a frozen source with staged primaries.
+// Both sides use read-only snapshots. Keep staging and runtime writers stopped
+// until all participants have been verified and the cutover begins.
+func Verify(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string, plan Plan) (map[string]uint64, error) {
+	return run(ctx, sourceDSN, sourceSet, catalog, directory, plan, true)
+}
+
+func run(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string, plan Plan, readOnly bool) (map[string]uint64, error) {
 	set, err := uuid.Parse(sourceSet)
 	if err != nil || set == uuid.Nil || set.String() != sourceSet || catalog == nil ||
 		catalog.Service() != plan.Service || catalog.Version() != 1 || len(plan.Projections) == 0 {
@@ -86,14 +97,23 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 			return nil, fmt.Errorf("cannot connect to target %s", endpoint.ID)
 		}
 		defer closeConnection(ctx, target)
-		tx, err := target.Begin(ctx)
+		var options pgx.TxOptions
+		if readOnly {
+			options = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+		}
+		tx, err := target.BeginTx(ctx, options)
 		if err != nil {
 			return nil, fmt.Errorf("cannot start staging on target %s", endpoint.ID)
 		}
 		if err := settings(ctx, tx, plan.Service); err != nil {
 			return nil, err
 		}
-		if err := checkTarget(ctx, tx, catalog.Epoch(), endpoint.ID, buckets[endpoint.ID], plan); err != nil {
+		if readOnly {
+			err = verifyClosedPlacement(ctx, tx, catalog.Epoch(), endpoint.ID, plan.Service, buckets[endpoint.ID], false)
+		} else {
+			err = checkTarget(ctx, tx, catalog.Epoch(), endpoint.ID, buckets[endpoint.ID], plan)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("target %s: %w", endpoint.ID, err)
 		}
 		primaries[endpoint.ID] = tx
@@ -106,7 +126,7 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 	}
 	counts := make(map[string]uint64, len(plan.Projections))
 	for _, projection := range plan.Projections {
-		writer := NewWriter(projection.Table, primaries)
+		writer := newWriter(projection.Table, primaries, readOnly)
 		if err := copyProjection(ctx, sourceTx, projection, placement, writer); err != nil {
 			return nil, err
 		}
@@ -121,9 +141,11 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 			return nil, err
 		}
 	}
-	for _, endpoint := range catalog.Endpoints() {
-		if _, err := primaries[endpoint.ID].Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
-			return nil, fmt.Errorf("target %s failed deferred constraints", endpoint.ID)
+	if !readOnly {
+		for _, endpoint := range catalog.Endpoints() {
+			if _, err := primaries[endpoint.ID].Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+				return nil, fmt.Errorf("target %s failed deferred constraints", endpoint.ID)
+			}
 		}
 	}
 	if err := sourceTx.Commit(ctx); err != nil {

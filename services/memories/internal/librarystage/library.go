@@ -14,9 +14,16 @@ import (
 // Copy preserves object identities and participant records. Media payloads,
 // workflow admission and reopening runtime access are separate operations.
 func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (map[string]uint64, error) {
-	return shardstage.Copy(ctx, sourceDSN, sourceSet, catalog, directory, shardstage.Plan{
-		Service: "memories", Projections: projections(catalog.Epoch()), BeforeCopy: checkLibrary,
-	})
+	return shardstage.Copy(ctx, sourceDSN, sourceSet, catalog, directory, plan(catalog.Epoch()))
+}
+
+// Verify checks that all projected rows still match the frozen source.
+func Verify(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (map[string]uint64, error) {
+	return shardstage.Verify(ctx, sourceDSN, sourceSet, catalog, directory, plan(catalog.Epoch()))
+}
+
+func plan(epoch string) shardstage.Plan {
+	return shardstage.Plan{Service: "memories", Projections: projections(epoch), BeforeCopy: checkLibrary}
 }
 
 func checkLibrary(ctx context.Context, tx pgx.Tx, _ map[string]pgx.Tx) error {
