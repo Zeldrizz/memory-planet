@@ -36,13 +36,10 @@ func TransactionUntilDeadline(
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, cfg.DSN)
+	conn, err := cfg.openDatabase(ctx)
 	if err != nil {
 		return errors.New("restore database unavailable")
 	}
 	defer conn.Close(context.Background())
-	if _, err = conn.Exec(ctx, "SET ROLE "+pgx.Identifier{"mp_" + owner + "_owner"}.Sanitize()); err != nil {
-		return err
-	}
 	return recovery.InRestoreTx(ctx, conn, cfg.Target, func(tx pgx.Tx) error { return apply(tx, cfg.Target) })
 }

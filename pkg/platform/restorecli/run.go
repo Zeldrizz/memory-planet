@@ -54,14 +54,11 @@ func Run(
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("journal redirect denied") },
 	}}
 	stage = "database_connection"
-	conn, err := pgx.Connect(ctx, cfg.DSN)
+	conn, err := cfg.openDatabase(ctx)
 	if err != nil {
 		return out, errors.New("restore database unavailable")
 	}
 	defer conn.Close(context.Background())
-	if _, err = conn.Exec(ctx, "SET ROLE "+pgx.Identifier{"mp_" + owner + "_owner"}.Sanitize()); err != nil {
-		return out, err
-	}
 	stage = "restore_fence"
 	if err = recovery.PrepareRestore(ctx, conn, cfg.Target); err != nil {
 		return out, err

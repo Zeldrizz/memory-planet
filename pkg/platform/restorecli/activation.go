@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/recovery"
-	"memoryplanet/platform/database"
 	"memoryplanet/platform/events"
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/privacysink"
@@ -45,19 +44,11 @@ func Activate(
 			return out, err
 		}
 	}
-	var conn *pgx.Conn
-	if in.Plan.Layout == nil {
-		conn, err = pgx.Connect(ctx, cfg.DSN)
-	} else {
-		conn, err = database.OpenMigration(ctx, cfg.DSN, owner)
-	}
+	conn, err := cfg.openDatabase(ctx)
 	if err != nil {
 		return out, errors.New("restore database unavailable")
 	}
 	defer conn.Close(context.Background())
-	if _, err = conn.Exec(ctx, "SET ROLE "+pgx.Identifier{"mp_" + owner + "_owner"}.Sanitize()); err != nil {
-		return out, err
-	}
 	if in.Action == "confirm" {
 		receipt, err := recovery.ActivateRestore(ctx, conn, cfg.Target, in, nil)
 		if err != nil {

@@ -34,3 +34,39 @@ func TestRestoreConfigAcceptsPostgresURLDialectsAndKeepsOwnerBinding(t *testing.
 		}
 	}
 }
+
+func TestRestoreConfigRejectsInsecureOrOverriddenDatabase(t *testing.T) {
+	config := Config{
+		Target: recovery.RestoreTarget{
+			ID: uuid.NewString(), Epoch: uuid.NewString(), Owner: "identity",
+			SourceDatabase: "mp_identity", TargetDatabase: "mp_identity_restore",
+			DatabaseID: uuid.NewString(), Snapshot: recovery.Fence{SetID: uuid.NewString(), Epoch: 1},
+		},
+		JournalURL: "https://journal.example.test",
+		Keys: map[string]securetoken.Keyring{
+			"identity": {Current: "fixture", Keys: map[string][]byte{"fixture": make([]byte, 32)}},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "restore.json")
+	for _, options := range []string{
+		"sslmode=disable",
+		"sslmode=prefer",
+		"sslmode=require",
+		"sslmode=verify-ca",
+		"sslmode=verify-full&dbname=wrong_database",
+	} {
+		t.Run(options, func(t *testing.T) {
+			config.DSN = "postgresql://mp_identity_migration:fixture-only@db.example.test/mp_identity_restore?" + options
+			raw, err := json.Marshal(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = load(path, "identity"); err == nil {
+				t.Fatal("invalid restore connection accepted")
+			}
+		})
+	}
+}
