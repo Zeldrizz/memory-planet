@@ -44,6 +44,9 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 }
 
 func prepareMedia(ctx context.Context, source pgx.Tx, primaries map[string]pgx.Tx) error {
+	if err := checkPendingRemoval(ctx, source); err != nil {
+		return err
+	}
 	if err := verifyLedger(ctx, source); err != nil {
 		return fmt.Errorf("source: %w", err)
 	}

@@ -40,6 +40,9 @@ SELECT EXISTS (
 	if mismatchedUpload {
 		return errors.New("upload saga has no matching attachment slot")
 	}
+	if err := checkPendingRemoval(ctx, tx); err != nil {
+		return err
+	}
 	if err := checkPrivacy(ctx, tx); err != nil {
 		return err
 	}
