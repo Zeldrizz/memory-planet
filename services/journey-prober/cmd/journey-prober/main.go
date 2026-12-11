@@ -26,6 +26,7 @@ func run(args []string) int {
 	flags := flag.NewFlagSet("journey-prober "+command, flag.ContinueOnError)
 	config := flags.String("config", "", "Private JSON configuration with two verified control accounts")
 	fixture := flags.String("fixture", "", "Prepared fixture JSON; output for prepare, immutable input for run, verify-recovery or restore-annual")
+	revoked := flags.String("revoked-fixture", "", "Saved revoked record and display variant; required for verify-recovery")
 	state := flags.String("state", "", "Private persistent state directory for run or verify-recovery")
 	work := flags.String("work", "", "Durable preparation journal file")
 	requiredBackup := flags.Bool("require-backup", false, "Require independent annual-history backup in run mode")
@@ -39,6 +40,10 @@ func run(args []string) int {
 		return 2
 	}
 	if flags.NArg() != 0 || *config == "" || *fixture == "" {
+		return 2
+	}
+	if (command == "verify-recovery") != (*revoked != "") {
+		log.Error("revoked-fixture is required for verify-recovery only")
 		return 2
 	}
 	if command != "restore-annual" && (*object != "" || *destination != "") || command != "run" && *requiredBackup {
@@ -97,9 +102,14 @@ func run(args []string) int {
 		return 0
 	}
 	if command == "verify-recovery" {
+		access, err := application.LoadRevokedFixture(*revoked)
+		if err != nil {
+			log.Error("cannot load saved revocation fixture")
+			return 2
+		}
 		check, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
-		if err := application.VerifyRecovery(check, c, f, *state, log); err != nil {
+		if err := application.VerifyRecovery(check, c, f, access, *state, log); err != nil {
 			log.Error("recovery verification did not pass")
 			return 1
 		}

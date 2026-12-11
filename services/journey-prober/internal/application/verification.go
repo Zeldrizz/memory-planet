@@ -20,9 +20,8 @@ var ErrVerification = errors.New("one or more recovery journeys failed")
 // VerifyRecovery runs each journey once against the configured HTTPS origin.
 // Pending mutations use a dedicated journal so interruption remains recoverable.
 // This command never imports observations into the annual availability ledger.
-func VerifyRecovery(ctx context.Context, c Config, f Fixture, state string, log *slog.Logger) error {
-	path, err := verificationJournal(state)
-	if err != nil {
+func VerifyRecovery(ctx context.Context, c Config, f Fixture, revoked RevokedFixture, state string, log *slog.Logger) error {
+	if err := revoked.validate(c, f); err != nil {
 		return err
 	}
 	owner, reader, err := Clients(c)
@@ -33,6 +32,19 @@ func VerifyRecovery(ctx context.Context, c Config, f Fixture, state string, log 
 	defer reader.Close()
 
 	reads, err := scenario.NewReads(owner, f.Baseline)
+	if err != nil {
+		return err
+	}
+	access, cancel := context.WithTimeout(ctx, journey.Interval)
+	err = checkRestoredRevocation(access, owner, reader, revoked)
+	cancel()
+	if err != nil {
+		log.Error("saved revocation check failed")
+		return err
+	}
+	log.Info("saved revocation verified")
+
+	path, err := verificationJournal(state)
 	if err != nil {
 		return err
 	}
