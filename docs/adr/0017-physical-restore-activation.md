@@ -80,7 +80,10 @@ recovery-set activate --config /secure/recovery/activate.json --confirm-only
 до снимка. Проверка должна найти эти записи на восстановленной площадке.
 
 ```bash
-journey-prober verify-recovery   --config /secure/recovery/prober.json   --fixture /secure/recovery/prober-fixture.json   --state /secure/recovery/prober-check
+journey-prober verify-recovery \
+  --config /secure/recovery/prober.json \
+  --fixture /secure/recovery/prober-fixture.json \
+  --state /secure/recovery/prober-check
 ```
 
 Команда один раз выполняет S1, S2L, S2C, S3, S4 и S5. В выводе для
