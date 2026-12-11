@@ -23,6 +23,9 @@ import (
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	if len(os.Args) >= 2 && os.Args[1] == "stage-legacy-library" {
+		return stageLibrary(ctx, os.Args[2:], os.Stdout)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "probe" {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
 	}
