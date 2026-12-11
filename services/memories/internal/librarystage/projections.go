@@ -6,30 +6,18 @@ import (
 	"memoryplanet/platform/shardstage"
 )
 
-type projection struct {
-	table  shardstage.Table
-	source string
-}
-
 func table(name, key, columns string) shardstage.Table {
 	return shardstage.Table{Schema: "app", Name: name, Key: strings.Fields(key), Columns: strings.Fields(columns)}
 }
 
-func destination(owner string) string {
-	// Same formula as runtime.owner_bucket. The legacy database has no shard
-	// functions, so bind the entire validated map to the read-only projection.
-	digest := "sha256(uuid_send(" + owner + "))"
-	return "($1::text[])[1+get_byte(" + digest + ",0)*16+get_byte(" + digest + ",1)/16]"
-}
-
-func owned(name, owner, key, columns string) projection {
+func owned(name, owner, key, columns string) shardstage.Projection {
 	t := table(name, key, columns)
-	return projection{table: t, source: "SELECT " + destination("t."+owner) + ",to_jsonb(t) FROM " + t.Qualified() + " AS t"}
+	return shardstage.Projection{Table: t, Source: "SELECT " + shardstage.Destination("t."+owner) + ",to_jsonb(t) FROM " + t.Qualified() + " AS t"}
 }
 
-func subjects() projection {
+func subjects() shardstage.Projection {
 	t := table("subjects", "id", "id handle display_name avatar state generation version provisioned updated_at profile_version tombstoned")
-	return projection{table: t, source: `WITH references_to_copy (destination_owner,subject) AS (
+	return shardstage.Projection{Table: t, Source: `WITH references_to_copy (destination_owner,subject) AS (
 		SELECT id,id FROM app.subjects
 		UNION ALL SELECT user_low_id,user_high_id FROM app.friendships
 		UNION ALL SELECT user_high_id,user_low_id FROM app.friendships
@@ -40,27 +28,27 @@ func subjects() projection {
 		UNION ALL SELECT owner_id,created_by FROM app.memories WHERE created_by IS NOT NULL
 		UNION ALL SELECT owner_id,actor_id FROM app.audit_events WHERE actor_id IS NOT NULL
 	), copies AS (
-		SELECT DISTINCT ` + destination("destination_owner") + ` AS shard,subject FROM references_to_copy
+		SELECT DISTINCT ` + shardstage.Destination("destination_owner") + ` AS shard,subject FROM references_to_copy
 	)
 	SELECT copies.shard,to_jsonb(s) FROM copies JOIN app.subjects s ON s.id=copies.subject`}
 }
 
-func mirrored(name, first, second, key, columns string) projection {
+func mirrored(name, first, second, key, columns string) shardstage.Projection {
 	t := table(name, key, columns)
 	// Preserve the same committed relationship on both participant primaries.
 	// DISTINCT collapses the two destinations when both users share a primary.
-	return projection{table: t, source: "SELECT d.shard,to_jsonb(t) FROM " + t.Qualified() + " AS t " +
-		"CROSS JOIN LATERAL (SELECT " + destination("t."+first) + " AS shard UNION SELECT " +
-		destination("t."+second) + ") AS d"}
+	return shardstage.Projection{Table: t, Source: "SELECT d.shard,to_jsonb(t) FROM " + t.Qualified() + " AS t " +
+		"CROSS JOIN LATERAL (SELECT " + shardstage.Destination("t."+first) + " AS shard UNION SELECT " +
+		shardstage.Destination("t."+second) + ") AS d"}
 }
 
-func collectionMembers() projection {
+func collectionMembers() shardstage.Projection {
 	t := table("collection_members", "collection_id user_id", "collection_id user_id role")
-	return projection{table: t, source: `SELECT ` + destination("c.owner_id") + `,to_jsonb(m)
+	return shardstage.Projection{Table: t, Source: `SELECT ` + shardstage.Destination("c.owner_id") + `,to_jsonb(m)
 		FROM app.collection_members m JOIN app.collections c ON c.id=m.collection_id`}
 }
 
-var projections = []projection{
+var projections = []shardstage.Projection{
 	subjects(),
 	owned("owner_revisions", "owner_id", "owner_id", "owner_id spatial_revision"),
 	owned("account_provisioning", "owner_id", "workflow_id", "workflow_id owner_id generation recovery_epoch completed_at"),

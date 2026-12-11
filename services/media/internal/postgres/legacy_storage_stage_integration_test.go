@@ -1,0 +1,273 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"memoryplanet/media/internal/storagestage"
+	"memoryplanet/media/migrations"
+	"memoryplanet/platform/recovery"
+	"memoryplanet/platform/shards"
+	"memoryplanet/platform/testkit"
+)
+
+func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
+	fixture := testkit.SQLShards(t, "mp_media")
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	catalog, err := shards.NewCatalog(shards.Spec{
+		Format: 1, MapVersion: 1, Service: "media", RecoveryEpoch: fixture.Epoch, ControlShard: "shard-a",
+		Shards: []shards.Endpoint{{ID: "shard-a", DSNFile: "a.dsn"}, {ID: "shard-b", DSNFile: "b.dsn"}},
+		Placements: []shards.Placement{
+			{First: 0, Last: 2047, ShardID: "shard-a", Generation: 1},
+			{First: 2048, Last: 4095, ShardID: "shard-b", Generation: 1},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	targets := make(map[string]*pgx.Conn)
+	for i, endpoint := range catalog.Endpoints() {
+		dsn, db := newStorageStageDatabase(t, ctx, fixture.Nodes[i])
+		if err := shards.Initialize(ctx, dsn, catalog, endpoint.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, endpoint.DSNFile), []byte(dsn), 0600); err != nil {
+			t.Fatal(err)
+		}
+		targets[endpoint.ID] = db
+	}
+	sourceDSN, source := newStorageStageDatabase(t, ctx, fixture.Nodes[0])
+	owners := make(map[string]string)
+	for i := 1; i <= 32 && len(owners) < 2; i++ {
+		id := fmt.Sprintf("10000000-0000-0000-0000-%012d", i)
+		route, err := catalog.Owner(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owners[route.ShardID] = id
+	}
+	owner, importer := owners["shard-a"], owners["shard-b"]
+	if owner == "" || importer == "" {
+		t.Fatal("fixture requires owners on both primaries")
+	}
+	entry := seedStorageStage(t, ctx, source, owner, importer)
+	mediaStageExec(t, ctx, source, `UPDATE app.storage_accounts SET committed_bytes=99 WHERE owner_id=$1`, owner)
+	wrongCut := recovery.Fence{SetID: uuid.NewString(), Epoch: 1}
+	if _, err := recovery.Change(ctx, source, wrongCut, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storagestage.Copy(ctx, sourceDSN, wrongCut.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "quota counters differ") {
+		t.Fatal("inconsistent source quota was accepted", err)
+	}
+	for _, target := range targets {
+		var n int
+		if err := target.QueryRow(ctx, `SELECT count(*) FROM app.storage_accounts`).Scan(&n); err != nil || n != 0 {
+			t.Fatal("inconsistent source changed target accounts", err)
+		}
+	}
+	if _, err := recovery.Change(ctx, source, wrongCut, false); err != nil {
+		t.Fatal(err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.storage_accounts SET committed_bytes=100 WHERE owner_id=$1`, owner)
+	var expectedRevision int64
+	if err := source.QueryRow(ctx, `SELECT usage_revision FROM app.storage_accounts WHERE owner_id=$1`, owner).Scan(&expectedRevision); err != nil {
+		t.Fatal(err)
+	}
+	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	if _, err := recovery.Change(ctx, source, set, true); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		counts, err := storagestage.Copy(ctx, sourceDSN, set.SetID, catalog, directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts["storage_accounts"] != 2 || counts["blob_objects"] != 4 ||
+			counts["physical_assets"] != 2 || counts["upload_sessions"] != 3 ||
+			counts["physical_variants"] != 1 || counts["binding_receipts"] != 1 ||
+			counts["import_item_budgets"] != 1 || counts["upload_parts"] != 1 {
+			t.Fatal("missing or duplicate storage rows", counts)
+		}
+	}
+	var files bool
+	err = targets["shard-a"].QueryRow(ctx, `SELECT q.committed_bytes=100 AND q.reserved_bytes=37 AND q.usage_revision=$6
+		AND q.override_bytes=500 AND a.memory_id=$2 AND a.economy_variant_id=$3 AND a.recovery_epoch=$4
+		AND b.object_key='fixture/original' AND b.accounted_bytes=70 AND b.sha256=repeat('a',64)
+		AND v.blob_id=$5 AND v.bytes=30
+		AND EXISTS(SELECT FROM app.binding_receipts r WHERE r.asset_id=a.id AND r.memory_id=a.memory_id AND r.owner_id=q.owner_id)
+		AND EXISTS(SELECT FROM app.upload_sessions u WHERE u.owner_id=q.owner_id AND NOT u.reservation_settled AND u.reservation_bytes=37)
+		FROM app.storage_accounts q JOIN app.physical_assets a ON a.owner_id=q.owner_id
+		JOIN app.blob_objects b ON b.id=a.original_blob_id JOIN app.physical_variants v ON v.id=a.economy_variant_id
+		WHERE q.owner_id=$1`, owner, entry.memory, entry.variant, entry.epoch, entry.variantBlob, expectedRevision).Scan(&files)
+	if err != nil || !files {
+		t.Fatal("physical attachment, retained variant or ordinary quota changed", err)
+	}
+	var budgets bool
+	err = targets["shard-b"].QueryRow(ctx, `SELECT q.committed_bytes=0 AND q.reserved_bytes=28
+		AND w.reserved_bytes=99 AND NOT w.released AND r.remaining_bytes=28 AND w.recovery_epoch=$4
+		AND EXISTS(SELECT FROM app.archive_admission_receipts a WHERE a.id=w.id AND a.owner_id=w.owner_id
+			AND a.recovery_epoch=$4 AND a.requested_bytes=99)
+		AND EXISTS(SELECT FROM app.upload_sessions u WHERE u.id=$3 AND u.reservation_bytes=0 AND u.archive_workflow_id=w.id)
+		AND EXISTS(SELECT FROM app.upload_parts p WHERE p.upload_id=$3 AND p.part_number=1)
+		AND (SELECT version=4 AND default_limit_bytes=2147483648 FROM app.storage_policy)
+		AND NOT has_database_privilege('mp_media_runtime',current_database(),'CONNECT')
+		FROM app.storage_accounts q JOIN app.archive_workflows w ON w.owner_id=q.owner_id
+		JOIN app.import_item_budgets r ON r.workflow_id=w.id WHERE q.owner_id=$1 AND w.id=$2`,
+		importer, entry.archive, entry.archiveUpload, fixture.Epoch).Scan(&budgets)
+	if err != nil || !budgets {
+		t.Fatal("import/temporary storage accounting or the closed runtime gate changed", err)
+	}
+	var globalCharge bool
+	err = targets[catalog.ControlShard()].QueryRow(ctx, `SELECT c.reserved_bytes=99 AND r.charged_bytes=99
+		AND r.owner_id=$2 AND r.recovery_epoch=$3 AND r.state='HELD' AND NOT p.ready
+		FROM app.archive_global_capacity c CROSS JOIN runtime.control_placement p
+		JOIN app.archive_global_reservations r ON r.id=$1 WHERE c.singleton AND p.singleton`,
+		entry.archive, importer, fixture.Epoch).Scan(&globalCharge)
+	if err != nil || !globalCharge {
+		t.Fatal("global charge does not match the owner admission or control is active", err)
+	}
+	mediaStageExec(t, ctx, targets["shard-a"], `UPDATE app.storage_accounts SET usage_revision=usage_revision+1 WHERE owner_id=$1`, owner)
+	if _, err := storagestage.Copy(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "changed historical usage revisions") {
+		t.Fatal("retry accepted a changed usage revision", err)
+	}
+	mediaStageExec(t, ctx, targets["shard-a"], `UPDATE app.storage_accounts SET usage_revision=$2 WHERE owner_id=$1`, owner, expectedRevision)
+	mediaStageExec(t, ctx, targets["shard-a"], `UPDATE app.blob_objects SET sha256=repeat('f',64) WHERE object_key='fixture/original'`)
+	if _, err := storagestage.Copy(ctx, sourceDSN, set.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "changed historical blob_objects") {
+		t.Fatal("retry accepted a changed object", err)
+	}
+}
+
+type stagedStorageFixture struct {
+	memory, variant, variantBlob, epoch, archive, archiveUpload string
+}
+
+func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, importer string) stagedStorageFixture {
+	t.Helper()
+	out := stagedStorageFixture{
+		memory: uuid.NewString(), variant: uuid.NewString(), variantBlob: uuid.NewString(), epoch: uuid.NewString(),
+		archive: uuid.NewString(), archiveUpload: uuid.NewString(),
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	mediaStageExec(t, ctx, tx, `UPDATE app.storage_policy SET version=4,default_limit_bytes=2147483648 WHERE singleton`)
+	mediaStageExec(t, ctx, tx, `UPDATE app.runtime_control SET recovery_epoch=$1 WHERE singleton`, out.epoch)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.storage_accounts(owner_id,generation,identity_version,limit_bytes,override_bytes,
+		committed_bytes,reserved_bytes,version,usage_revision)
+		VALUES($1,1,1,500,500,100,37,5,7),($2,1,1,2147483648,NULL,0,28,2,4)`, owner, importer)
+	original, asset, upload := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	manifest := uuid.NewString()
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,state,expected_bytes,actual_bytes,sha256,accounted_bytes,recovery_epoch,asset_id)
+		VALUES($1,$2,'ORIGINAL','fixture/original','AVAILABLE',70,70,repeat('a',64),70,$3,$4),
+			  ($5,$2,'VARIANT','fixture/variant','AVAILABLE',30,30,repeat('b',64),30,$3,$4)`,
+		original, owner, out.epoch, asset, out.variantBlob)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
+		recovery_epoch,kind,filename,original_blob_id,state,manifest_id,original_available)
+		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','fixture.jpg',$6,'READY',$7,true)`, asset, owner, out.memory, upload, out.epoch, original, manifest)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_variants(id,asset_id,generation,manifest_id,blob_id,role,mime,bytes,sha256,metadata_sanitized)
+		VALUES($1,$2,1,$3,$4,'DOWNLOAD','image/jpeg',30,repeat('b',64),true)`, out.variant, asset, manifest, out.variantBlob)
+	mediaStageExec(t, ctx, tx, `UPDATE app.physical_assets SET economy_variant_id=$1 WHERE id=$2`, out.variant, asset)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.binding_receipts(asset_id,memory_id,owner_id,generation,logical_revision,last_event_id,recovery_epoch)
+		VALUES($1,$2,$3,1,3,gen_random_uuid(),$4)`, asset, out.memory, owner, out.epoch)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,asset_id,blob_id,preparation,preparation_hash,expected_bytes,
+		reservation_bytes,reservation_settled,part_count,state)
+		VALUES($1,$2,$3,$4,'{}',sha256('input'),70,70,true,1,'STORED')`, upload, owner, asset, original)
+
+	pendingBlob, pendingAsset, pendingUpload := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,expected_bytes,recovery_epoch,asset_id)
+		VALUES($1,$2,'ORIGINAL','fixture/pending',37,$3,$4)`, pendingBlob, owner, out.epoch, pendingAsset)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
+		recovery_epoch,kind,filename,original_blob_id)
+		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','pending.jpg',$6)`, pendingAsset, owner, out.memory, pendingUpload, out.epoch, pendingBlob)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,asset_id,blob_id,preparation,preparation_hash,expected_bytes,
+		reservation_bytes,part_count) VALUES($1,$2,$3,$4,'{}',sha256('pending'),37,37,1)`, pendingUpload, owner, pendingAsset, pendingBlob)
+
+	archiveBlob, item := uuid.NewString(), uuid.NewString()
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.archive_workflows(id,owner_id,kind,generation,owner_generation,recovery_epoch,state,requested_bytes,reserved_bytes)
+		VALUES($1,$2,'IMPORT',1,1,$3,'ACTIVE',99,99)`, out.archive, importer, out.epoch)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,expected_bytes,recovery_epoch,archive_workflow_id)
+		VALUES($1,$2,'IMPORT','fixture/import',40,$3,$4)`, archiveBlob, importer, out.epoch, out.archive)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,blob_id,preparation,preparation_hash,expected_bytes,
+		reservation_bytes,part_count,archive_workflow_id)
+		VALUES($1,$2,$3,'{}',sha256('archive'),40,0,1,$4)`, out.archiveUpload, importer, archiveBlob, out.archive)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_parts(upload_id,part_number,expected_bytes,expected_sha256)
+		VALUES($1,1,40,repeat('c',64))`, out.archiveUpload)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.import_item_budgets(workflow_id,item_key,owner_id,request_hash,reserved_bytes,remaining_bytes)
+		VALUES($1,$2,$3,sha256('item'),28,28)`, out.archive, item, importer)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.import_budget_files(workflow_id,item_key,file_key,input,reservation_bytes)
+		VALUES($1,$2,gen_random_uuid(),'{}',28)`, out.archive, item)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func newStorageStageDatabase(t *testing.T, ctx context.Context, node testkit.SQLShardNode) (string, *pgx.Conn) {
+	t.Helper()
+	admin, err := pgx.Connect(ctx, node.AdminDSN)
+	if err != nil {
+		t.Fatal("isolated PostgreSQL admin unavailable")
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+	name := "media_stage_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	quoted := pgx.Identifier{name}.Sanitize()
+	mediaStageExec(t, ctx, admin, "CREATE DATABASE "+quoted+" OWNER mp_media_owner")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+quoted); err != nil {
+			t.Error("could not clean up storage staging fixture")
+		}
+	})
+	mediaStageExec(t, ctx, admin, "REVOKE CONNECT ON DATABASE "+quoted+" FROM PUBLIC")
+	mediaStageExec(t, ctx, admin, "GRANT CONNECT ON DATABASE "+quoted+" TO mp_media_migration")
+	address, err := url.Parse(node.MigrationDSN)
+	if err != nil {
+		t.Fatal("invalid fixture migration endpoint")
+	}
+	address.Path = "/" + name
+	dsn := address.String()
+	db, err := shards.OpenMigration(ctx, dsn, "media")
+	if err != nil {
+		t.Fatal("isolated Media migration connection unavailable")
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	mediaStageExec(t, ctx, db, `SET ROLE mp_media_owner;
+		CREATE SCHEMA app;
+		CREATE SCHEMA runtime;
+		GRANT USAGE ON SCHEMA app,runtime TO mp_media_runtime`)
+	if err := migrations.Apply(ctx, dsn); err != nil {
+		t.Fatal(err)
+	}
+	return dsn, db
+}
+
+type mediaStageExecutor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func mediaStageExec(t *testing.T, ctx context.Context, db mediaStageExecutor, stmt string, args ...any) {
+	t.Helper()
+	if _, err := db.Exec(ctx, stmt, args...); err != nil {
+		t.Fatal(err)
+	}
+}
