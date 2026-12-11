@@ -86,6 +86,11 @@ func replayMemory(ctx context.Context, tx pgx.Tx, event privacysink.Verified, t 
 	if err != nil {
 		return err
 	}
+	if i.Action == "MEMORY_PURGE" && updated.RowsAffected() > 0 {
+		if err := retainReplayedMemoryPurge(ctx, tx, event); err != nil {
+			return err
+		}
+	}
 	// A stale album grant bypasses the private category, even for a draft.
 	if i.Action == "MEMORY_PRIVATE" && updated.RowsAffected() > 0 {
 		if err := detachMemoryFromCollections(ctx, tx, i.OwnerID, t.MemoryID); err != nil {

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -107,11 +108,12 @@ func runOutbox(ctx context.Context, relay events.Relay, logger *slog.Logger) err
 
 func runTrashExpiry(ctx context.Context, repo *app.Repositories, logger *slog.Logger) error {
 	for ctx.Err() == nil {
-		expired, err := repo.Trash.Expire(ctx)
-		if err != nil && ctx.Err() == nil {
-			logger.With(diagnostics.Cause(err)).Warn("trash expiry will retry")
+		expired, expiryErr := repo.Trash.Expire(ctx)
+		finished, finishErr := repo.Trash.Finalize(ctx)
+		if err := errors.Join(expiryErr, finishErr); err != nil && ctx.Err() == nil {
+			logger.With(diagnostics.Cause(err)).Warn("trash cleanup will retry")
 		}
-		if expired {
+		if expired || finished {
 			continue
 		}
 		timer := time.NewTimer(time.Minute)

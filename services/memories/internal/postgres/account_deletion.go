@@ -206,11 +206,7 @@ func (s *Store) deleteAccountBatch(ctx context.Context, tx pgx.Tx, owner, intent
 	}
 	tag, err := tx.Exec(
 		ctx,
-		`UPDATE app.memories SET state='PURGED',state_before_trash=NULL,title='',body_markdown='',
-  approved_location=NULL,location_source=NULL,location_accuracy_m=NULL,place_label=NULL,place_provider=NULL,
-  place_provider_reference=NULL,capture_local=NULL,capture_utc=NULL,capture_timezone=NULL,capture_offset_minutes=NULL,
-  capture_timezone_status='NOT_SET',capture_precision='UNKNOWN',capture_source=NULL,
-  lifecycle_generation=lifecycle_generation+1,version=version+1,purged_at=now(),updated_at=now()
+		`UPDATE app.memories SET `+purgedMemoryFields+`
   WHERE id IN(SELECT id FROM app.memories WHERE owner_id=$1 AND (`+unerasedMemoryData+`) ORDER BY id LIMIT 100)`,
 		owner,
 	)
