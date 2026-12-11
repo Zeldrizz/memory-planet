@@ -1203,7 +1203,10 @@ def run(
     defer_callbacks=False,
     journeys=False,
     journeys_only=False,
+    purge_only=False,
 ):
+    if purge_only and (browser or defer_callbacks or journeys or journeys_only):
+        raise RuntimeError("purge-only mode requires an independent fixture run")
     if journeys_only and (browser or defer_callbacks):
         raise RuntimeError(
             "journey-only mode cannot defer callbacks or run browser scenarios"
@@ -1285,6 +1288,15 @@ def run(
 
         try:
             origin = "http://" + addresses["web-bff"]
+            if purge_only:
+                from system_purge import verify_purge
+
+                verify_purge(origin, dependencies, processes.check)
+                verify_journal_copies(state, dependencies)
+                processes.check()
+                processes.close()
+                emit("selected_purge_scenario_passed")
+                return
             if journeys_only:
                 from system_journey import verify_mutations
 
@@ -1434,6 +1446,11 @@ def main():
         action="store_true",
         help="Only the six real journey actions and restart/cleanup; omit unrelated legacy scenarios",
     )
+    parser.add_argument(
+        "--purge-only",
+        action="store_true",
+        help="Exercise trash expiry, journal acknowledgement and object deletion on the local stand",
+    )
     args = parser.parse_args()
     if args.journeys_only and (args.browser or args.defer_result_callbacks):
         parser.error(
@@ -1449,6 +1466,7 @@ def main():
             defer_callbacks=args.defer_result_callbacks,
             journeys=args.journeys,
             journeys_only=args.journeys_only,
+            purge_only=args.purge_only,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)
