@@ -179,9 +179,14 @@ func TestRoutedPublicHTTPRequests(t *testing.T) {
 		if json.Unmarshal(created.body, &record) != nil || created.status != 201 || record.OwnerID != f.b || record.ID == "" {
 			t.Fatal(created.status, string(created.body))
 		}
+		location := created.headers.Get("Location")
+		if want := "/api/v1/memories/" + record.ID + "?owner_id=" + f.b; location != want {
+			t.Fatalf("Location %q, want %q", location, want)
+		}
 		replay := publicMemoryHTTP(t, client, api.URL, f.b, "POST", "/api/v1/memories", input, keys)
 		var repeated memory.Record
-		if json.Unmarshal(replay.body, &repeated) != nil || replay.status != 201 || repeated.ID != record.ID {
+		if json.Unmarshal(replay.body, &repeated) != nil || replay.status != 201 || repeated.ID != record.ID ||
+			replay.headers.Get("Location") != location {
 			t.Fatal("public replay changed resource", replay.status, string(replay.body))
 		}
 		updated := publicMemoryHTTP(t, client, api.URL, f.b, "PATCH", "/api/v1/memories/"+record.ID, map[string]string{"title": "Changed through HTTP"}, http.Header{"Idempotency-Key": []string{uuid.NewString()}, "If-Match": []string{created.headers.Get("ETag")}})

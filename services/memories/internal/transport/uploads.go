@@ -156,7 +156,7 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 				public.MemoryID != preparation.Fence.MemoryID {
 				return fault.New("dependency_unavailable")
 			}
-			w.Header().Set("Location", "/api/v1/uploads/"+public.ID)
+			w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/uploads/"+public.ID, access.Fence.OwnerID))
 			return writeJSON(w, result.Status, public)
 		}),
 	)

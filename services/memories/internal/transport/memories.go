@@ -14,6 +14,7 @@ import (
 	"memoryplanet/memories/internal/observability"
 	"memoryplanet/platform/fault"
 	security "memoryplanet/platform/securetoken"
+	"memoryplanet/platform/servicehttp"
 )
 
 func resourceID(value string) (string, error) {
@@ -143,7 +144,7 @@ func (s *Server) memoryResult(
 	}
 	etag(w, "memory", record.ID, record.Version)
 	if out.Status == 201 {
-		w.Header().Set("Location", "/api/v1/memories/"+record.ID)
+		w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/memories/"+record.ID, record.OwnerID))
 	}
 	return writeJSON(w, out.Status, record)
 }
