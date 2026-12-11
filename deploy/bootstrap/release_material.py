@@ -30,10 +30,11 @@ def encoded(value: object) -> str:
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
 
-def s3_environment(store: dict) -> dict[str, str]:
+def s3_environment(store: dict, environment: str) -> dict[str, str]:
     return {
         "MP_S3_REGION": store["region"],
         "MP_S3_BUCKET": store["bucket"],
+        "MP_S3_BUCKET_SLOTS": "8" if environment == "prod" else "1",
         "MP_S3_ENDPOINT": store["endpoint"],
         "MP_S3_PUBLIC_ENDPOINT": store["endpoint"],
         "MP_S3_ACCESS_KEY": store["accessKey"],
@@ -69,7 +70,7 @@ def application_environments(inputs: Inputs, metadata: dict) -> list[dict]:
                 MP_MAIL_FROM=smtp["from"],
             )
         if role == "media":
-            env.update(s3_environment(values["storage"]["media"]))
+            env.update(s3_environment(values["storage"]["media"], metadata["environment"]))
         if role == "discovery":
             env.update(
                 MP_MAP_STYLE_URL=values["mapStyleURL"],
@@ -148,7 +149,7 @@ def primary_secrets(inputs: Inputs, metadata: dict, base: list[dict]) -> list[di
         object_secret(
             "media-cors-s3",
             APP_NAMESPACE,
-            s3_environment(data["storage"]["cors"]),
+            s3_environment(data["storage"]["cors"], metadata["environment"]),
             metadata,
         )
     )

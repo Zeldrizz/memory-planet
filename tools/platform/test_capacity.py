@@ -419,6 +419,14 @@ class PlacementTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot place"):
             place([(workload, "a")] * 3, nodes)
 
+    def test_hostname_spread_balances_multiple_pods_per_node(self):
+        nodes = [Node(str(i), "a", "application", Resources(4000, 4096)) for i in range(3)]
+        workload = Workload(
+            "api", "Deployment", Resources(100, 256), 7, balance_hosts=True
+        )
+        place([(workload, "a")] * 7, nodes)
+        self.assertEqual(sorted(node.pods[workload.key] for node in nodes), [2, 2, 3])
+
     def test_hard_zone_anti_affinity_has_a_real_domain_limit(self):
         with self.assertRaisesRegex(ValueError, "anti-affinity"):
             placement(

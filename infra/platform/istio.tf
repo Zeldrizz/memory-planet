@@ -58,3 +58,19 @@ resource "helm_release" "gateway" {
 
   depends_on = [helm_release.istiod]
 }
+
+resource "helm_release" "ingress_endpoints" {
+  count     = var.environment == "prod" ? 1 : 0
+  name      = "memoryplanet-ingress-endpoints"
+  chart     = "${path.module}/../../deploy/charts/ingress-endpoints"
+  namespace = helm_release.gateway.namespace
+  wait      = true
+  timeout   = 1800
+
+  values = [
+    file("${path.module}/gateway-values-prod.yaml"),
+    file("${path.module}/../../deploy/charts/ingress-endpoints/values-prod.yaml"),
+    yamlencode({ addresses = var.additional_ingress_ips })
+  ]
+  depends_on = [helm_release.gateway]
+}

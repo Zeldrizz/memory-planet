@@ -5,6 +5,7 @@ mock_provider "openstack" {}
 mock_provider "openstack" { alias = "regional" }
 mock_provider "aws" { alias = "primary" }
 mock_provider "aws" { alias = "backup" }
+mock_provider "aws" { alias = "dns" }
 variables {
   project_id        = "00000000000000000000000000000000"
   cloud_account     = "offline"
@@ -173,5 +174,37 @@ run "old_storage_writers_can_be_fenced" {
         if rule.Sid == "DenySourceWriter" && contains(try(tolist(rule.Principal.AWS), []), var.s3_user_ids.recovery)
     ]) == 0])
     error_message = "Fencing a retired writer must preserve the separate read-only recovery identity."
+  }
+}
+
+run "capacity_buckets_have_independent_space_and_the_same_policy" {
+  command = plan
+  plan_options { target = [aws_s3_bucket_policy.media_slot, aws_s3_bucket_policy.replica_slot, aws_s3_bucket_policy.map_origin_slot] }
+  variables {
+    media_bucket_slots = 8
+    map_origin_slots   = 64
+    map_cdn_domain     = "tiles.example.test"
+    map_origin_users = {
+      cdn       = "00000000000000000000000000000010"
+      publisher = "00000000000000000000000000000011"
+    }
+    fence_source_storage = true
+  }
+  assert {
+    condition = (
+      length(output.s3_traffic_layout.media) == 8 &&
+      length(output.s3_traffic_layout.replica) == 8 &&
+      length(output.s3_traffic_layout.map_origins) == 64 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.media_slot["07"].policy).Statement : rule
+        if rule.Sid == "DenySourceWriter" && endswith(rule.Resource[1], "-media-07/*")
+      ]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.replica_slot["07"].policy).Statement : rule
+        if rule.Sid == "DenyWarmReplicaErase" && endswith(rule.Resource[0], "-media-replica-07/*")
+      ]) == 1 &&
+      length([for rule in jsondecode(aws_s3_bucket_policy.map_origin_slot["63"].policy).Statement : rule
+        if rule.Sid == "ReadPublishedMap" && endswith(rule.Resource[0], "-map-origin-63/releases/*")
+      ]) == 1
+    )
+    error_message = "Every physical slot needs its own ARN and inherited policy constraints."
   }
 }

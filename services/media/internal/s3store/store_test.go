@@ -67,3 +67,32 @@ func signatureWindow(t *testing.T, rawURL string) (time.Duration, time.Time) {
 	lifetime := time.Duration(seconds) * time.Second
 	return lifetime, signedAt.Add(lifetime)
 }
+
+func TestSignedPartUsesTheKeyBucket(t *testing.T) {
+	store := New(Config{
+		S3Region: "fixture", S3AccessKey: "fixture-key", S3SecretKey: "fixture-secret",
+		S3Endpoint: "https://objects.example.test", S3PublicEndpoint: "https://uploads.example.test",
+		S3Bucket: "fixture", S3BucketSlots: 8,
+	})
+	part := blob.Part{Number: 1, Bytes: 5 << 20, SHA256: strings.Repeat("a", 64)}
+	seen := map[string]bool{}
+	for i := range 128 {
+		key := "originals/owner/" + strconv.Itoa(i)
+		link, err := store.PresignPart(t.Context(), key, "multipart", part, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := url.Parse(link.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bucket := *store.bucketFor(key)
+		if target.Path != "/"+bucket+"/"+key || target.Query().Get("uploadId") != "multipart" {
+			t.Fatalf("signed path does not address the stable bucket for %s", key)
+		}
+		seen[bucket] = true
+	}
+	if len(seen) != 8 {
+		t.Fatalf("only %d planned buckets received a key", len(seen))
+	}
+}

@@ -24,34 +24,31 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-type Config struct{ S3Region, S3AccessKey, S3SecretKey, S3Endpoint, S3PublicEndpoint, S3Bucket string }
+type Config struct {
+	S3Region, S3AccessKey, S3SecretKey, S3Endpoint, S3PublicEndpoint, S3Bucket string
+	S3BucketSlots                                                              int
+}
 
 type Store struct {
 	client *s3.Client
 	signer *s3.PresignClient
 	bucket string
+	slots  int
 }
 
 func (s *Store) Multiparts(ctx context.Context, prefix string) ([]blob.Multipart, error) {
 	items := []blob.Multipart{}
-	pager := s3.NewListMultipartUploadsPaginator(
-		s.client,
-		&s3.ListMultipartUploadsInput{Bucket: &s.bucket, Prefix: &prefix},
-	)
-	for pager.HasMorePages() {
-		page, e := pager.NextPage(ctx)
-		if e != nil {
-			return nil, translate(e)
-		}
-		for _, u := range page.Uploads {
-			items = append(
-				items,
-				blob.Multipart{
-					Key:       aws.ToString(u.Key),
-					ID:        aws.ToString(u.UploadId),
-					Initiated: aws.ToTime(u.Initiated),
-				},
-			)
+	for slot := range max(1, s.slots) {
+		bucket := bucketAt(s.bucket, slot)
+		pager := s3.NewListMultipartUploadsPaginator(s.client, &s3.ListMultipartUploadsInput{Bucket: &bucket, Prefix: &prefix})
+		for pager.HasMorePages() {
+			page, err := pager.NextPage(ctx)
+			if err != nil {
+				return nil, translate(err)
+			}
+			for _, upload := range page.Uploads {
+				items = append(items, blob.Multipart{Key: aws.ToString(upload.Key), ID: aws.ToString(upload.UploadId), Initiated: aws.ToTime(upload.Initiated)})
+			}
 		}
 	}
 	return items, nil
@@ -88,7 +85,7 @@ func New(c Config) *Store {
 		cfg,
 		func(o *s3.Options) { o.BaseEndpoint = aws.String(c.S3PublicEndpoint); o.UsePathStyle = true },
 	)
-	return &Store{client: client, signer: s3.NewPresignClient(public), bucket: c.S3Bucket}
+	return &Store{client: client, signer: s3.NewPresignClient(public), bucket: c.S3Bucket, slots: c.S3BucketSlots}
 }
 
 func translate(err error) error {
@@ -114,34 +111,40 @@ func (s *Store) ConfigureCORS(ctx context.Context, origin string) error {
 		return fault.New("invalid_request")
 	}
 
-	_, e := s.client.PutBucketCors(
-		ctx,
-		&s3.PutBucketCorsInput{
-			Bucket: &s.bucket,
-			CORSConfiguration: &types.CORSConfiguration{
-				CORSRules: []types.CORSRule{
-					{
-						AllowedOrigins: []string{origin},
-						AllowedMethods: []string{"PUT"},
-						AllowedHeaders: []string{
-							"content-type",
-							"x-amz-checksum-sha256",
-							"x-amz-content-sha256",
+	for slot := range max(1, s.slots) {
+		bucket := bucketAt(s.bucket, slot)
+		_, e := s.client.PutBucketCors(
+			ctx,
+			&s3.PutBucketCorsInput{
+				Bucket: &bucket,
+				CORSConfiguration: &types.CORSConfiguration{
+					CORSRules: []types.CORSRule{
+						{
+							AllowedOrigins: []string{origin},
+							AllowedMethods: []string{"PUT"},
+							AllowedHeaders: []string{
+								"content-type",
+								"x-amz-checksum-sha256",
+								"x-amz-content-sha256",
+							},
+							ExposeHeaders: []string{"ETag", "x-amz-checksum-sha256"},
+							MaxAgeSeconds: aws.Int32(300),
 						},
-						ExposeHeaders: []string{"ETag", "x-amz-checksum-sha256"},
-						MaxAgeSeconds: aws.Int32(300),
 					},
 				},
 			},
-		},
-	)
-	return translate(e)
+		)
+		if e != nil {
+			return translate(e)
+		}
+	}
+	return nil
 }
 
 func (s *Store) CreateMultipart(ctx context.Context, key, mime string) (string, error) {
 	v, e := s.client.CreateMultipartUpload(
 		ctx,
-		&s3.CreateMultipartUploadInput{Bucket: &s.bucket, Key: &key, ContentType: &mime},
+		&s3.CreateMultipartUploadInput{Bucket: s.bucketFor(key), Key: &key, ContentType: &mime},
 	)
 	if e != nil {
 		return "", translate(e)
@@ -167,7 +170,7 @@ func (s *Store) PresignPart(ctx context.Context, key, id string, p blob.Part, up
 	v, e := s.signer.PresignUploadPart(
 		ctx,
 		&s3.UploadPartInput{
-			Bucket:         &s.bucket,
+			Bucket:         s.bucketFor(key),
 			Key:            &key,
 			UploadId:       &id,
 			PartNumber:     &p.Number,
@@ -212,7 +215,7 @@ func (s *Store) ListParts(ctx context.Context, key, id string) ([]blob.Part, err
 	out := []blob.Part{}
 	pager := s3.NewListPartsPaginator(
 		s.client,
-		&s3.ListPartsInput{Bucket: &s.bucket, Key: &key, UploadId: &id},
+		&s3.ListPartsInput{Bucket: s.bucketFor(key), Key: &key, UploadId: &id},
 	)
 	for pager.HasMorePages() {
 		page, e := pager.NextPage(ctx)
@@ -241,7 +244,7 @@ func (s *Store) Complete(ctx context.Context, key, id string, parts []blob.Part)
 	_, e := s.client.CompleteMultipartUpload(
 		ctx,
 		&s3.CompleteMultipartUploadInput{
-			Bucket:          &s.bucket,
+			Bucket:          s.bucketFor(key),
 			Key:             &key,
 			UploadId:        &id,
 			MultipartUpload: &types.CompletedMultipartUpload{Parts: p},
@@ -253,7 +256,7 @@ func (s *Store) Complete(ctx context.Context, key, id string, parts []blob.Part)
 func (s *Store) Abort(ctx context.Context, key, id string) error {
 	_, e := s.client.AbortMultipartUpload(
 		ctx,
-		&s3.AbortMultipartUploadInput{Bucket: &s.bucket, Key: &key, UploadId: &id},
+		&s3.AbortMultipartUploadInput{Bucket: s.bucketFor(key), Key: &key, UploadId: &id},
 	)
 	if fault.Code(translate(e)) == "resource_not_found" {
 		return nil
@@ -266,7 +269,7 @@ func (s *Store) Head(ctx context.Context, key string) (blob.Info, error) {
 	if err != nil {
 		return blob.Info{}, err
 	}
-	v, e := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version})
+	v, e := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: s.bucketFor(key), Key: &key, VersionId: version})
 	if e != nil {
 		return blob.Info{}, translate(e)
 	}
@@ -285,7 +288,7 @@ func (s *Store) Read(ctx context.Context, key, rng string) (io.ReadCloser, blob.
 	if err != nil {
 		return nil, blob.Info{}, err
 	}
-	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version}
+	in := &s3.GetObjectInput{Bucket: s.bucketFor(key), Key: &key, VersionId: version}
 	if rng != "" {
 		in.Range = &rng
 	}
@@ -326,7 +329,7 @@ func (s *Store) Put(ctx context.Context, key, mime string, r io.ReadSeeker, size
 	_, e := s.client.PutObject(
 		ctx,
 		&s3.PutObjectInput{
-			Bucket:         &s.bucket,
+			Bucket:         s.bucketFor(key),
 			Key:            &key,
 			Body:           r,
 			ContentLength:  &size,
@@ -342,7 +345,7 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	_, e := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &key, VersionId: version})
+	_, e := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: s.bucketFor(key), Key: &key, VersionId: version})
 	return translate(e)
 }
 

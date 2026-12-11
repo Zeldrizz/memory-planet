@@ -70,9 +70,15 @@ run "production_uses_one_epoch" {
   command = plan
   variables {
     environment            = "prod"
+    additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
     monitoring_values_file = "monitoring-values-prod.yaml"
     deploy_workloads       = true
     initialize_placement   = false
+    private_s3_dns = {
+      "s3.ru-6.storage.selcloud.ru" = "10.90.10.10"
+      "s3.ru-1.storage.selcloud.ru" = "10.90.10.11"
+    }
+    regional_private_s3_dns = { "s3.ru-1.storage.selcloud.ru" = "10.90.10.11" }
   }
   assert {
     condition = (
@@ -82,6 +88,14 @@ run "production_uses_one_epoch" {
       yamldecode(helm_release.application[0].values[1])["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch
     )
     error_message = "Production runtime and migration preparation must share an epoch without reinitializing bucket placement."
+  }
+  assert {
+    condition = (
+      yamldecode(helm_release.foundation.values[1]).privateS3DNS["s3.ru-6.storage.selcloud.ru"] == "10.90.10.10" &&
+      yamldecode(helm_release.regional_foundation.values[1]).privateS3DNS["s3.ru-1.storage.selcloud.ru"] == "10.90.10.11" &&
+      toset(yamldecode(helm_release.application[0].values[1]).privateS3IPv4) == toset(["10.90.10.10", "10.90.10.11"])
+    )
+    error_message = "The private S3 names and allowed network addresses must agree with the network outputs."
   }
 }
 
@@ -156,6 +170,7 @@ run "private_backup_names_reach_every_primary" {
   command = plan
   variables {
     environment            = "prod"
+    additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
     monitoring_values_file = "monitoring-values-prod.yaml"
     deploy_workloads       = true
     backup_s3_endpoint     = "https://s3.ru-1.storage.selcloud.ru"
@@ -211,6 +226,7 @@ run "regional_operator_for_closed_restore" {
   plan_options { target = [helm_release.regional_postgresql_operator] }
   variables {
     environment                 = "prod"
+    additional_ingress_ips      = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
     monitoring_values_file      = "monitoring-values-prod.yaml"
     enable_regional_sql_restore = true
   }
@@ -218,9 +234,28 @@ run "regional_operator_for_closed_restore" {
     condition = (
       helm_release.regional_postgresql_operator[0].version == helm_release.postgresql_operator.version &&
       helm_release.regional_postgresql_operator[0].namespace == "database-system" &&
-      yamldecode(helm_release.regional_foundation.values[1]).namespaces.database-system.injection == false &&
+      yamldecode(helm_release.regional_foundation.values[2]).namespaces.database-system.injection == false &&
       yamldecode(helm_release.regional_postgresql_operator[0].values[1]).nodeSelector["memoryplanet.io/workload"] == "sql-restore"
     )
     error_message = "The regional PostgreSQL operator must run only on the prepared recovery pool."
+  }
+}
+
+run "production_expands_the_shared_gateway_without_changing_dev" {
+  command = plan
+  variables {
+    environment            = "prod"
+    monitoring_values_file = "monitoring-values-prod.yaml"
+    additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
+  }
+  assert {
+    condition = (
+      helm_release.gateway.namespace == helm_release.ingress_endpoints[0].namespace &&
+      yamldecode(helm_release.ingress_endpoints[0].values[1]).expectedAddresses == 71 &&
+      length(yamldecode(helm_release.ingress_endpoints[0].values[2]).addresses) == 71 &&
+      yamldecode(helm_release.gateway.values[0]).replicaCount == 108 &&
+      yamldecode(helm_release.gateway.values[0]).service == yamldecode(helm_release.ingress_endpoints[0].values[0]).service
+    )
+    error_message = "All 72 end points must use the same gateway and L4 settings."
   }
 }

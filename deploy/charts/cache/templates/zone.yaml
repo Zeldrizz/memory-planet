@@ -52,6 +52,15 @@ spec:
             matchLabels:
               app.kubernetes.io/name: redis
               memoryplanet.io/cache-zone: {{ .Values.zone }}
+      {{- if eq .Values.mode "cluster" }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: redis
+      {{- end }}
       containers:
         - name: redis
           image: {{ .Values.server.image }}

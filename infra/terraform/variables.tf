@@ -130,3 +130,36 @@ variable "bucket_prefix" {
     error_message = "Префикс должен состоять из строчных латинских букв, цифр и дефиса."
   }
 }
+
+variable "additional_ingress_count" {
+  description = "Количество публичных входов сверх первого. В prod используется 72 адреса."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = contains([0, 71], var.additional_ingress_count)
+    error_message = "Задайте 0 дополнительных адресов для dev или 71 для prod."
+  }
+}
+
+variable "public_dns" {
+  description = "Публикация входов в существующей зоне Route 53 после проверки HTTPS."
+  type = object({
+    zone_id                  = string
+    host                     = string
+    profile                  = string
+    workload_ports_confirmed = bool
+  })
+  default = null
+
+  validation {
+    condition = var.public_dns == null ? true : (
+      var.environment == "prod" && var.additional_ingress_count == 71 &&
+      var.public_dns.workload_ports_confirmed && var.storage_network != null &&
+      can(regex("^Z[A-Z0-9]+$", var.public_dns.zone_id)) &&
+      can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$", var.public_dns.host)) &&
+      trimspace(var.public_dns.profile) != ""
+    )
+    error_message = "Для публикации укажите зону и профиль AWS, подтвердите сетевые порты и задайте частный маршрут до S3."
+  }
+}

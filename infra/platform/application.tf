@@ -50,6 +50,7 @@ locals {
       deploymentRevision = "${var.bootstrap_revision}-${local.application_template_revision}"
     }
     }, {
+    privateS3IPv4 = sort(distinct(values(var.private_s3_dns)))
     gateway = {
       enabled          = true
       namespace        = "istio-ingress"

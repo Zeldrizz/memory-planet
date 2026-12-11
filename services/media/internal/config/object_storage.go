@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 
 	"memoryplanet/media/internal/s3store"
 )
@@ -16,6 +17,13 @@ func LoadObjectStorage() (s3store.Config, error) {
 		S3Region: os.Getenv("MP_S3_REGION"), S3Endpoint: os.Getenv("MP_S3_ENDPOINT"),
 		S3PublicEndpoint: os.Getenv("MP_S3_PUBLIC_ENDPOINT"), S3Bucket: os.Getenv("MP_S3_BUCKET"),
 		S3AccessKey: os.Getenv("MP_S3_ACCESS_KEY"), S3SecretKey: os.Getenv("MP_S3_SECRET_KEY"),
+	}
+	if value := os.Getenv("MP_S3_BUCKET_SLOTS"); value != "" {
+		slots, err := strconv.Atoi(value)
+		if err != nil || (slots != 1 && slots != 8) || (slots > 1 && len(c.S3Bucket) > 60) {
+			return c, errors.New("media S3 bucket layout must use one or eight slots")
+		}
+		c.S3BucketSlots = slots
 	}
 	if c.S3AccessKey == "" || c.S3SecretKey == "" || c.S3Bucket == "" || c.S3Region == "" {
 		return c, errors.New("media object storage configuration incomplete")

@@ -8,6 +8,20 @@
     "region"
   ],
   "properties": {
+    "privateS3DNS": {
+      "type": "object",
+      "maxProperties": 2,
+      "propertyNames": {
+        "enum": [
+          "s3.ru-6.storage.selcloud.ru",
+          "s3.ru-1.storage.selcloud.ru"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "format": "ipv4"
+      }
+    },
     "environment": {
       "enum": [
         "dev",

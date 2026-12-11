@@ -26,12 +26,16 @@ resource "selectel_mks_cluster_v1" "application" {
   enable_patch_version_auto_upgrade = false
   maintenance_window_start          = "01:00:00"
 
-  depends_on = [openstack_networking_router_interface_v2.workers]
+  depends_on = [openstack_networking_router_interface_v2.workers, openstack_networking_subnet_route_v2.storage_primary]
 
   lifecycle {
     precondition {
       condition     = length(local.supported_patches) > 0
       error_message = "В API MKS нет доступного патча выбранной ветки Kubernetes."
+    }
+    precondition {
+      condition     = length(local.groups) <= 100
+      error_message = "В одном проекте и пуле Selectel допускается до 100 групп MKS."
     }
     precondition {
       condition     = var.environment != "prod" || length(var.zones) == 3

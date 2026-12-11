@@ -22,6 +22,7 @@ postgresql:
           cpu: '8'
           memory: 32Gi
     memories:
+      isolatedNetwork: true
       shards: 64
       storage: 256Gi
       spatial: true

@@ -29,3 +29,8 @@ output "kubernetes_version" {
   description = "Патч выбранной ветки из актуального списка MKS."
   value       = local.kubernetes_version
 }
+
+output "public_ingress_endpoints" {
+  description = "Адреса HTTPS, опубликованные входным пулом."
+  value       = local.ingress_endpoints
+}

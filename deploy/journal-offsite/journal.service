@@ -1,0 +1,18 @@
+[Unit]
+Description=Memory Planet off-site privacy journal replica
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+RequiresMountsFor=/var/lib/memoryplanet-journal
+ConditionPathIsMountPoint=/var/lib/memoryplanet-journal
+
+[Service]
+EnvironmentFile=/etc/memoryplanet-journal/image.env
+ExecStart=/usr/bin/docker run --rm --name memoryplanet-journal --pull=never --init --read-only --memory=2g --cpus=2 --cap-drop=ALL --security-opt=no-new-privileges --user=10001:10001 --publish=443:8443 --publish=127.0.0.1:9090:9090 --env MP_JOURNAL_MODE=replica --env MP_LISTEN=0.0.0.0:8443 --env MP_DIAGNOSTICS_ADDR=0.0.0.0:9090 --env MP_JOURNAL_DIR=/var/lib/journal/records --env MP_TLS_CERT_FILE=/run/tls/tls.crt --env MP_TLS_KEY_FILE=/run/tls/tls.key --env MP_TLS_CA_FILE=/run/tls/ca.crt --mount type=bind,src=/var/lib/memoryplanet-journal,dst=/var/lib/journal --mount type=bind,src=/etc/memoryplanet-journal/tls,dst=/run/tls,readonly ${MP_JOURNAL_IMAGE}
+ExecStop=/usr/bin/docker stop --time 50 memoryplanet-journal
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

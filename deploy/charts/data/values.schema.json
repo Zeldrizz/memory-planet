@@ -83,6 +83,7 @@
               "resources"
             ],
             "properties": {
+              "isolatedNetwork": {"type": "boolean"},
               "shards": {
                 "type": "integer",
                 "minimum": 1,

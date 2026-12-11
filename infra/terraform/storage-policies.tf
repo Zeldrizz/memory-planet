@@ -289,5 +289,6 @@ output "storage_release_inputs" {
     annual            = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.annual.bucket }
     replica           = { endpoint = "https://s3.ru-1.storage.selcloud.ru", region = "ru-1", bucket = aws_s3_bucket.replica.bucket }
     map_origin        = local.map_origin
+    traffic           = local.s3_traffic_layout
   }
 }

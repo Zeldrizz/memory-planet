@@ -26,22 +26,35 @@ def decimal(value, name: str) -> Decimal:
     return result
 
 
-def load_peaks(document: Path) -> dict[str, Decimal]:
+def document_number(value: str, label: str) -> Decimal:
+    normalized = value.translate(
+        str.maketrans({",": ".", " ": "", "\u00a0": "", "\u202f": ""})
+    )
+    return decimal(normalized, label)
+
+
+def link_totals(document: Path, *, column: int, name: str) -> dict[str, Decimal]:
     text = document.read_text()
     marker = "### Суммы по связям\n"
     if marker not in text:
-        raise ValueError("LOAD totals section is missing")
+        raise ValueError(f"{name} totals section is missing")
     section = text.partition(marker)[2].partition("\n### ")[0]
     result = {}
     for line in section.splitlines():
         cells = [part.strip() for part in line.split("|")[1:-1]]
         if len(cells) != 6 or not cells[0].isdigit():
             continue
-        peak = cells[3].replace("\u202f", "").replace("\u00a0", "").replace(" ", "")
-        result[cells[0]] = decimal(peak.replace(",", "."), "LOAD link " + cells[0])
+        key = cells[0]
+        if key in result:
+            raise ValueError(f"duplicate {name} link: {key}")
+        result[key] = document_number(cells[column], f"{name} link {key}")
     if result.keys() != {str(number) for number in range(1, 33)}:
-        raise ValueError("LOAD must contain all 32 numbered link totals")
+        raise ValueError(f"{name} must contain all 32 numbered link totals")
     return result
+
+
+def load_peaks(document: Path) -> dict[str, Decimal]:
+    return link_totals(document, column=3, name="LOAD")
 
 
 def rounded_replicas(value: Decimal, zones: int) -> int:

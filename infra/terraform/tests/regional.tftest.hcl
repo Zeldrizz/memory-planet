@@ -7,8 +7,10 @@ mock_provider "selectel" {
 }
 mock_provider "openstack" {}
 mock_provider "openstack" { alias = "regional" }
+mock_provider "openstack" { alias = "journal_offsite" }
 mock_provider "aws" { alias = "primary" }
 mock_provider "aws" { alias = "backup" }
+mock_provider "aws" { alias = "dns" }
 override_data {
   override_during = plan
   target          = data.openstack_networking_network_v2.external
@@ -41,6 +43,13 @@ run "separate_regional_clusters_and_volumes" {
   # floating-IP and bucket API behavior remains an independent cloud check.
   plan_options {
     target = [selectel_mks_cluster_v1.application, selectel_mks_nodegroup_v1.regional]
+  }
+  assert {
+    condition = (
+      !openstack_networking_subnet_v2.workers.enable_dhcp &&
+      !openstack_networking_subnet_v2.regional.enable_dhcp
+    )
+    error_message = "Managed Kubernetes requires DHCP to be disabled on both pre-created subnets."
   }
   assert {
     condition = (
@@ -97,5 +106,81 @@ run "prod_regional_sql_restore_workers" {
       ])
     )
     error_message = "The isolated recovery requires 48 workers across four supported groups."
+  }
+}
+
+run "production_journal_outside_application_zones" {
+  command = plan
+  plan_options { target = [openstack_compute_volume_attach_v2.journal_offsite] }
+  variables {
+    environment              = "prod"
+    journal_offsite_image_id = "44444444-4444-4444-8444-444444444444"
+    zones                    = ["ru-6a", "ru-6b", "ru-6c"]
+  }
+  override_data {
+    target = data.openstack_networking_network_v2.journal_offsite_external[0]
+    values = { name = "external-ru8", id = "33333333-3333-4333-8333-333333333333" }
+  }
+  assert {
+    condition = (
+      openstack_compute_instance_v2.journal_offsite[0].availability_zone == "ru-8a" &&
+      openstack_blockstorage_volume_v3.journal_offsite[0].availability_zone == "ru-8a" &&
+      openstack_blockstorage_volume_v3.journal_offsite[0].size == 8192
+    )
+    error_message = "The prod replica and its volume must be outside all ru-6 failure domains."
+  }
+}
+
+run "prod_public_dns_uses_each_reserved_ingress_address" {
+  command = plan
+  plan_options {
+    target = [aws_route53_record.public_ingress, openstack_networking_subnet_route_v2.storage_primary, openstack_networking_subnet_route_v2.storage_regional]
+  }
+  variables {
+    environment              = "prod"
+    zones                    = ["ru-6a", "ru-6b", "ru-6c"]
+    additional_ingress_count = 71
+    storage_network = {
+      primary_gateway    = "10.60.0.10"
+      regional_gateway   = "10.84.0.10"
+      origin_ipv4        = "10.90.10.10"
+      backup_ipv4        = "10.90.10.11"
+      primary_gbit       = 40
+      interregional_gbit = 30
+      regional_gbit      = 70
+    }
+    public_dns = {
+      zone_id                  = "Z000000000EXAMPLE"
+      host                     = "memories.example.test"
+      profile                  = "offline"
+      workload_ports_confirmed = true
+    }
+  }
+  assert {
+    condition = (
+      length(openstack_networking_floatingip_v2.ingress_extra) == 71 &&
+      length(aws_route53_record.public_ingress) == 72 &&
+      alltrue([
+        for key, record in aws_route53_record.public_ingress :
+        record.multivalue_answer_routing_policy &&
+        record.set_identifier == "selectel-ru6-${key}" && record.ttl == 30
+      ]) &&
+      alltrue([
+        for check in aws_route53_health_check.public_ingress :
+        check.type == "TCP" && check.port == 443
+      ])
+    )
+    error_message = "Every public address needs an independent health-checked DNS record."
+  }
+  assert {
+    condition = (
+      length(openstack_networking_subnet_route_v2.storage_primary) == 2 &&
+      length(openstack_networking_subnet_route_v2.storage_regional) == 1 &&
+      openstack_networking_subnet_route_v2.storage_primary["s3.ru-6.storage.selcloud.ru"].destination_cidr == "10.90.10.10/32" &&
+      openstack_networking_subnet_route_v2.storage_primary["s3.ru-1.storage.selcloud.ru"].next_hop == "10.60.0.10" &&
+      openstack_networking_subnet_route_v2.storage_regional["s3.ru-1.storage.selcloud.ru"].destination_cidr == "10.90.10.11/32" &&
+      openstack_networking_subnet_route_v2.storage_regional["s3.ru-1.storage.selcloud.ru"].next_hop == "10.84.0.10"
+    )
+    error_message = "Private S3 endpoints must use scoped routes through the matching global-router gateway."
   }
 }

@@ -1,0 +1,18 @@
+{{- with .Values.privateS3DNS }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  s3-private.custom: |
+{{- range $host, $address := . }}
+    {{ $host }} {
+      hosts {
+        {{ $address }} {{ $host }}
+        no_reverse
+      }
+      cache 60
+    }
+{{- end }}
+{{- end }}

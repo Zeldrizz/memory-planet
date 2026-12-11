@@ -3,6 +3,7 @@
 {{- range $shard := until (int $database.shards) }}
 {{- $cluster := printf "pg-%s-%02d" $owner $shard }}
 {{- $name := printf "%s-pooler" $cluster }}
+{{- $networkPool := printf "%s-pooler" $owner }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
@@ -37,9 +38,16 @@ spec:
     metadata:
       labels:
         memoryplanet.io/pooler: {{ $name }}
+        {{- if $database.isolatedNetwork }}
+        memoryplanet.io/sql-network-role: {{ $networkPool }}
+        {{- end }}
     spec:
       nodeSelector:
+        {{- if $database.isolatedNetwork }}
+        memoryplanet.io/workload: {{ $networkPool }}
+        {{- else }}
         {{- toYaml $.Values.nodeSelector | nindent 8 }}
+        {{- end }}
       {{- if $.Values.postgresql.antiAffinity }}
       affinity:
         podAntiAffinity:
@@ -48,6 +56,12 @@ spec:
               labelSelector:
                 matchLabels:
                   memoryplanet.io/pooler: {{ $name }}
+            {{- if $database.isolatedNetwork }}
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  memoryplanet.io/sql-network-role: {{ $networkPool }}
+            {{- end }}
       {{- end }}
       terminationGracePeriodSeconds: 60
       containers:

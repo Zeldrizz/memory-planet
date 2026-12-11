@@ -41,6 +41,7 @@ web-bff:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - cursor.json
 identity:
@@ -83,6 +84,7 @@ identity:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - keys.json
   - signing-key.pem
@@ -127,6 +129,7 @@ memories:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - keys.json
   existingShardSecret: memories-shards
@@ -170,6 +173,7 @@ media:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - keys.json
   existingShardSecret: media-shards
@@ -218,6 +222,7 @@ discovery:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - redis-password
   - redis-cache-key
@@ -489,6 +494,7 @@ media-control:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - keys.json
   - replication.json
@@ -534,6 +540,7 @@ media-transfer:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   keyFiles:
   - keys.json
   existingShardSecret: media-shards
@@ -579,6 +586,7 @@ media-codec:
     maxUnavailable: 1
   topology:
     enabled: true
+    spreadByHost: true
   sandbox:
     enabled: true
   scratch:

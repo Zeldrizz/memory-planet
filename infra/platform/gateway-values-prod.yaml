@@ -1,18 +1,25 @@
-replicaCount: 3
+replicaCount: 108
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
 autoscaling:
   enabled: false
 resources:
   requests:
-    cpu: 350m
-    memory: 256Mi
-  limits:
     cpu: '2'
     memory: 1Gi
+  limits:
+    cpu: '3'
+    memory: 2Gi
 service:
   type: LoadBalancer
   externalTrafficPolicy: Local
   annotations:
     loadbalancer.openstack.org/keep-floatingip: 'true'
+    loadbalancer.openstack.org/flavor-id: '38ea8aa2-84db-4a41-981b-d7f4e10d50ef'
+    loadbalancer.openstack.org/enable-health-monitor: 'true'
   ports:
   - name: http2
     port: 80
@@ -29,8 +36,15 @@ topologySpreadConstraints:
       istio: ingressgateway
   nodeAffinityPolicy: Honor
   nodeTaintsPolicy: Honor
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+    - topologyKey: kubernetes.io/hostname
+      labelSelector:
+        matchLabels:
+          istio: ingressgateway
 terminationGracePeriodSeconds: 60
 podDisruptionBudget:
   maxUnavailable: 1
 nodeSelector:
-  memoryplanet.io/workload: data
+  memoryplanet.io/workload: edge

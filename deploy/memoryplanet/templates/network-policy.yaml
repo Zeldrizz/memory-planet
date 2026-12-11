@@ -100,6 +100,16 @@ spec:
           port: 4222
         - protocol: TCP
           port: 6379
+{{- with .Values.privateS3IPv4 }}
+    - to:
+{{- range . }}
+        - ipBlock:
+            cidr: {{ printf "%s/32" . | quote }}
+{{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
     # S3, place search and encrypted mail use external public endpoints.
     # Private networks and link-local metadata are never part of this rule.
     - to:

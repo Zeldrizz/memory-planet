@@ -19,7 +19,10 @@ from config import Inputs, variables
 from connections import check as check_connections
 from schemas import documents, extract, kubernetes_crd
 from sizing import check as check_sizing
+from storage_capacity import check as check_storage_capacity
+from storage_capacity import check_transport as check_storage_transport
 from monitoring import check as check_monitoring
+from network_capacity import check as check_network_capacity
 from journal import validate as validate_journal
 from terraform import backends
 from terraform import check as check_terraform
@@ -139,11 +142,17 @@ def official_charts(environment: str, work: Path, cache: Path):
                 for d in parsed
                 if d["kind"] == "CustomResourceDefinition"
             }
-            kinds = {d["kind"] for d in parsed}
+            operator_exists = any(
+                d["kind"] == "Deployment"
+                and d["metadata"].get("labels", {}).get("app.kubernetes.io/name")
+                == "kube-prometheus-stack-prometheus-operator"
+                for d in parsed
+            )
             if (
                 not {"Prometheus", "ServiceMonitor", "PodMonitor", "PrometheusRule"}
                 <= crds
-                or not {"Deployment", "Prometheus"} <= kinds
+                or not operator_exists
+                or not any(d["kind"] == "Prometheus" for d in parsed)
             ):
                 raise ValueError(
                     "monitoring must install its operator, CRDs and a Prometheus instance"
@@ -552,9 +561,27 @@ def local_charts(environment: str, work: Path):
             "istio-system",
         ),
         ("memoryplanet-data", charts / "data", "memoryplanet-data"),
-        ("privacy-journal-replica", charts / "journal-replica", "memoryplanet-journal"),
         ("memoryplanet-journey-prober", charts / "journey-prober", "monitoring"),
     ]
+    if environment == "dev":
+        plans.append(("privacy-journal-replica", charts / "journal-replica", "memoryplanet-journal"))
+    chart = charts / "ingress-endpoints"
+    name = "memoryplanet-ingress-endpoints"
+    profile = chart / f"values-{environment}.yaml"
+    if environment == "prod":
+        platform = ROOT / "infra/platform"
+        addresses = work / "prod-ingress-addresses.yaml"
+        cloud = variables(platform, environment)
+        addresses.write_text(yaml.safe_dump({"addresses": cloud["additional_ingress_ips"]}))
+        values = [platform / "gateway-values-prod.yaml", profile, addresses]
+        arguments = [argument for value in values for argument in ("-f", str(value))]
+        command("helm", "lint", "--strict", str(chart), *arguments)
+        path = work / f"{name}-{environment}.yaml"
+        rendered.append((path, render(name, chart, "istio-ingress", values, path)))
+    else:
+        command("helm", "lint", "--strict", str(chart), "-f", str(profile))
+        if documents(command("helm", "template", name, str(chart), "-f", str(profile))):
+            raise ValueError("additional ingress addresses must be absent in dev")
     for name, chart, namespace in plans:
         values = chart / f"values-{environment}.yaml"
         command("helm", "lint", "--strict", str(chart), "-f", str(values))
@@ -638,6 +665,7 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         "replica_sizing": check_sizing(ROOT),
         "monitoring_sizing": check_monitoring(ROOT),
         "capacity": {},
+        "s3_capacity": {},
         "terraform": "skipped",
         "backends": backends(ROOT),
     }
@@ -651,6 +679,7 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
     rendered = []
     for environment in ("dev", "prod"):
         cloud = variables(ROOT / "infra/terraform", environment)
+        report["s3_capacity"][environment] = check_storage_capacity(ROOT, cloud)
         if not KUBERNETES_VERSION.startswith(str(cloud["kubernetes_minor"]) + "."):
             raise ValueError("Kubernetes schemas must match the MKS minor version")
         official = official_charts(environment, work, chart_cache)
@@ -677,6 +706,17 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
             for item in parsed
         ]
         capacity = check_capacity(installed, cloud)
+        if environment == "prod":
+            report["network_capacity"] = check_network_capacity(
+                ROOT / "docs/2-architecture.md",
+                installed,
+                cloud["node_groups"]["application"]["nodes_per_zone"],
+            )
+            report["network_capacity"].update(
+                check_storage_transport(
+                    ROOT / "docs/2-architecture.md", stores, cloud["storage_network"]
+                )
+            )
         capacity_path = work / f"capacity-{environment}.json"
         capacity_path.write_text(json.dumps(capacity, indent=2) + "\n")
         report["capacity"][environment] = {
@@ -752,6 +792,12 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         f"Validated {len(rendered)} rendered releases. No Kubernetes resource schema was skipped.",
         flush=True,
     )
+    shortfalls = [
+        path for path, estimate in report["network_capacity"].items()
+        if estimate["status"] == "insufficient"
+    ]
+    if shortfalls:
+        print("Production network capacity shortfalls: " + ", ".join(shortfalls), flush=True)
     print(f"Report: {report_path}", flush=True)
     return report_path
 

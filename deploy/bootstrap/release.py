@@ -26,6 +26,7 @@ from release_config import (
     obj,
     validate_cloud_storage,
     validate_map_style,
+    validate_peer_placement,
 )
 from release_material import (
     peers,
@@ -37,11 +38,13 @@ from release_material import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = {"secrets.json", "platform.tfvars.json"} | {
-    f"peers/{region}/{name}"
-    for region in ("ru-6", "ru-1")
-    for name in ("tls.crt", "tls.key", "ca.crt", "secrets.json")
-}
+def release_files(inputs: Inputs) -> set[str]:
+    return {"secrets.json", "platform.tfvars.json"} | {
+        f"peers/{region}/{name}"
+        for region in inputs.data["journal"]["replicas"]
+        for name in ("tls.crt", "tls.key", "ca.crt", "secrets.json")
+    }
+
 
 
 def digest(value: object) -> str:
@@ -61,6 +64,7 @@ def validate(
     verify_crypto: bool = True,
 ) -> tuple[dict, list[dict]]:
     validate_map_style(inputs, base_metadata["environment"])
+    validate_peer_placement(inputs, base_metadata["environment"])
     directory(target)
     metadata = obj(
         json.loads(read(target / "state.json")),
@@ -97,7 +101,7 @@ def validate(
         raise ValueError(
             "release inputs or authority changed; existing configuration was not replaced"
         )
-    if not isinstance(metadata["files"], dict) or metadata["files"].keys() != FILES:
+    if not isinstance(metadata["files"], dict) or metadata["files"].keys() != release_files(inputs):
         raise ValueError("private release inventory is incomplete")
     for name, expected in metadata["files"].items():
         relative = Path(name)
@@ -119,7 +123,7 @@ def validate(
         read(target / "platform.tfvars.json")
     ) != public_variables(inputs, base_metadata):
         raise ValueError("release projections disagree with their original inputs")
-    for region in ("ru-6", "ru-1"):
+    for region in sorted(inputs.data["journal"]["replicas"]):
         if json.loads(read(target / "peers" / region / "secrets.json")) != peer_bundle(
             target, base_metadata, bundle["items"], region
         ):
@@ -147,6 +151,7 @@ def assemble(
     initial_placement: bool = False,
 ) -> tuple[dict, list[dict]]:
     validate_map_style(inputs, environment)
+    validate_peer_placement(inputs, environment)
     if target.is_symlink():
         raise ValueError("release directory must not be a symbolic link")
     directory(authority)
@@ -176,7 +181,7 @@ def assemble(
                 json.dumps(public_variables(inputs, base_metadata), indent=2) + "\n",
             )
             peers(temporary, authority, binary, inputs, base_metadata)
-            for region in ("ru-6", "ru-1"):
+            for region in sorted(inputs.data["journal"]["replicas"]):
                 write(
                     temporary / "peers" / region / "secrets.json",
                     json.dumps(
@@ -193,7 +198,7 @@ def assemble(
                 "inputs_digest": inputs.digest,
                 "files": {
                     name: hashlib.sha256(read(temporary / name)).hexdigest()
-                    for name in sorted(FILES)
+                    for name in sorted(release_files(inputs))
                 },
             }
             write(temporary / "state.json", json.dumps(metadata, indent=2) + "\n")
@@ -290,6 +295,7 @@ def main() -> int:
                 inputs,
                 args.cloud_inputs.expanduser().resolve(),
                 require_map_origin=args.environment == "prod" and args.peer_region is None,
+                require_prod_layout=args.environment == "prod",
             )
         if args.action == "assemble":
             metadata, resources = assemble(
@@ -310,12 +316,15 @@ def main() -> int:
                     target, inputs, base_metadata, base, authority, args.openssl
                 )
                 if args.action == "apply":
-                    region = args.peer_region or "ru-6"
-                    require_peer_region(args.context, region)
-                    regional = json.loads(
-                        read(target / "peers" / region / "secrets.json")
-                    )["items"]
-                    selected = regional if args.peer_region else resources + regional
+                    cluster_region = args.peer_region or "ru-6"
+                    require_peer_region(args.context, cluster_region)
+                    selected = [] if args.peer_region else list(resources)
+                    if cluster_region in inputs.data["journal"]["replicas"]:
+                        selected.extend(json.loads(
+                            read(target / "peers" / cluster_region / "secrets.json")
+                        )["items"])
+                    elif args.peer_region:
+                        raise ValueError("the environment has no replica in the requested Kubernetes cluster")
                     created, unchanged = apply(args.context, metadata, selected)
                     print(f"Secrets created: {created}; unchanged: {unchanged}.")
                     return 0

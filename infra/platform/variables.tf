@@ -182,3 +182,51 @@ variable "backup_s3_bucket" {
     error_message = "Укажите допустимое имя бакета."
   }
 }
+
+variable "additional_ingress_ips" {
+  description = "Публичные адреса входного пула из platform_network_inputs. Порядок задаёт имена Service."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition = var.environment == "dev" ? length(var.additional_ingress_ips) == 0 : (
+      length(var.additional_ingress_ips) == 71 &&
+      length(distinct(var.additional_ingress_ips)) == 71 &&
+      !contains(var.additional_ingress_ips, var.ingress_ip) &&
+      alltrue([for ip in var.additional_ingress_ips : can(cidrnetmask("${ip}/32"))])
+    )
+    error_message = "Prod требует 71 отдельный IPv4 сверх ingress_ip. В dev дополнительные адреса не используются."
+  }
+}
+
+variable "private_s3_dns" {
+  description = "Приватные IP S3 для CoreDNS рабочего кластера."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = length(var.private_s3_dns) == 0 || (
+      var.environment == "prod" && length(var.private_s3_dns) == 2 &&
+      alltrue([for host, address in var.private_s3_dns :
+        contains(["s3.ru-6.storage.selcloud.ru", "s3.ru-1.storage.selcloud.ru"], host) &&
+        can(cidrnetmask("${address}/32")) && can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", address))
+      ])
+    )
+    error_message = "Для сервера CoreDNS требуются приватные IPv4 обоих S3 API."
+  }
+}
+
+variable "regional_private_s3_dns" {
+  description = "Приватный IP S3 для CoreDNS резервного кластера."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = length(var.private_s3_dns) == 0 ? length(var.regional_private_s3_dns) == 0 : (
+      length(var.regional_private_s3_dns) == 1 &&
+      lookup(var.regional_private_s3_dns, "s3.ru-1.storage.selcloud.ru", "") ==
+      lookup(var.private_s3_dns, "s3.ru-1.storage.selcloud.ru", null)
+    )
+    error_message = "Резервный CoreDNS должен указывать на тот же S3 ru-1, что и основной."
+  }
+}

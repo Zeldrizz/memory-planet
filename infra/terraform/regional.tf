@@ -12,7 +12,7 @@ resource "openstack_networking_subnet_v2" "regional" {
   network_id      = openstack_networking_network_v2.regional.id
   cidr            = var.regional_network_cidr
   ip_version      = 4
-  enable_dhcp     = true
+  enable_dhcp     = false
   dns_nameservers = ["188.93.16.19", "188.93.17.19"]
 }
 
@@ -61,7 +61,7 @@ resource "selectel_mks_cluster_v1" "regional" {
   enable_autorepair                 = true
   enable_patch_version_auto_upgrade = false
   maintenance_window_start          = "01:00:00"
-  depends_on                        = [openstack_networking_router_interface_v2.regional]
+  depends_on                        = [openstack_networking_router_interface_v2.regional, openstack_networking_subnet_route_v2.storage_regional]
   lifecycle {
     precondition {
       condition     = length(local.regional_patches) > 0
@@ -93,6 +93,7 @@ resource "selectel_mks_nodegroup_v1" "regional" {
 }
 
 resource "openstack_networking_floatingip_v2" "journal" {
+  count       = var.environment == "dev" ? 1 : 0
   pool        = data.openstack_networking_network_v2.external.name
   description = "mTLS journal ru-6 memoryplanet-${var.environment}"
 }
@@ -111,8 +112,11 @@ output "platform_network_inputs" {
   description = "Публичные адреса для infra/platform; DNS реплик направляется на эти адреса."
   value = {
     ingress_ip                  = openstack_networking_floatingip_v2.ingress.address
-    journal_ingress_ip          = openstack_networking_floatingip_v2.journal.address
+    additional_ingress_ips      = [for key in sort(keys(openstack_networking_floatingip_v2.ingress_extra)) : local.ingress_endpoints[key]]
+    journal_ingress_ip          = try(openstack_networking_floatingip_v2.journal[0].address, "")
     regional_journal_ingress_ip = openstack_networking_floatingip_v2.regional_journal.address
+    private_s3_dns              = local.private_s3_dns
+    regional_private_s3_dns     = local.private_s3_dns_regional
   }
 }
 
@@ -137,4 +141,10 @@ resource "selectel_mks_nodegroup_v1" "regional_sql_restore" {
     "memoryplanet.io/workload"    = "sql-restore"
     "memoryplanet.io/environment" = "prod"
   }
+}
+
+# Preserve the original dev port identity when the resource gains a count.
+moved {
+  from = openstack_networking_floatingip_v2.journal
+  to   = openstack_networking_floatingip_v2.journal[0]
 }

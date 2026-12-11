@@ -12,6 +12,8 @@
 {{- range $owner, $database := .Values.postgresql.owners }}
 {{- range $shard := until (int $database.shards) }}
 {{- $name := printf "pg-%s-%02d" $owner $shard }}
+{{- $networkPool := printf "%s-db" $owner }}
+{{- $isolatedHost := and $database.isolatedNetwork (not $recovery) }}
 {{- $restore := dict }}
 {{- if $recovery }}
 {{- $restore = required (printf "missing restore evidence for %s" $name) (index $recovery.clusters $name) }}
@@ -62,10 +64,27 @@ spec:
     {{- toYaml $database.resources | nindent 4 }}
   affinity:
     nodeSelector:
+      {{- if $isolatedHost }}
+      memoryplanet.io/workload: {{ $networkPool }}
+      {{- else }}
       {{- toYaml $.Values.nodeSelector | nindent 6 }}
+      {{- end }}
+    {{- if $isolatedHost }}
+    additionalPodAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              memoryplanet.io/sql-network-role: {{ $networkPool }}
+    {{- end }}
     enablePodAntiAffinity: {{ $.Values.postgresql.antiAffinity }}
     podAntiAffinityType: required
     topologyKey: topology.kubernetes.io/zone
+  {{- if $isolatedHost }}
+  inheritedMetadata:
+    labels:
+      memoryplanet.io/sql-network-role: {{ $networkPool }}
+  {{- end }}
   certificates:
     serverCASecret: {{ $.Values.postgresql.certificates.serverCASecret }}
     serverTLSSecret: {{ $.Values.postgresql.certificates.serverTLSSecret }}

@@ -1,0 +1,4 @@
+apiVersion: v2
+name: memoryplanet-ingress-endpoints
+description: Additional Selectel load balancers for the shared Istio gateway pool
+version: 0.1.0

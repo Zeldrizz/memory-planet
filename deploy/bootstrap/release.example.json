@@ -69,7 +69,7 @@
     "epoch": 1,
     "partitions": 32,
     "replicas": {
-      "ru-6": "https://journal-ru6.example.org",
+      "ru-8": "https://journal-ru8.example.org",
       "ru-1": "https://journal-ru1.example.org"
     }
   },

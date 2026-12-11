@@ -18,6 +18,7 @@ DNS = re.compile(
 )
 BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
 REGIONS = frozenset({"ru-6", "ru-1"})
+PEER_REGIONS = {"dev": frozenset({"ru-6", "ru-1"}), "prod": frozenset({"ru-8", "ru-1"})}
 
 
 def obj(value: object, fields: set[str], name: str) -> dict:
@@ -162,7 +163,9 @@ def validate_journal(value: object) -> None:
         or partitions & (partitions - 1)
     ):
         raise ValueError("journal partitions must be a power of two in 1..256")
-    peers = obj(journal["replicas"], set(REGIONS), "journal.replicas")
+    peers = journal["replicas"]
+    if not isinstance(peers, dict) or peers.keys() not in PEER_REGIONS.values():
+        raise ValueError("journal requires ru-1 and a distinct second replica")
     for region, endpoint in peers.items():
         https(endpoint, "journal.replicas." + region)
     if len(set(peers.values())) != 2:
@@ -281,6 +284,11 @@ def load(path: Path) -> Inputs:
     )
 
 
+def validate_peer_placement(inputs: Inputs, environment: str) -> None:
+    if inputs.data["journal"]["replicas"].keys() != PEER_REGIONS[environment]:
+        raise ValueError("journal peer locations must match the environment")
+
+
 def validate_map_style(inputs: Inputs, environment: str) -> None:
     if environment != "prod":
         return
@@ -295,7 +303,7 @@ def validate_map_style(inputs: Inputs, environment: str) -> None:
 
 
 def validate_cloud_storage(
-    inputs: Inputs, path: Path, *, require_map_origin: bool = False
+    inputs: Inputs, path: Path, *, require_map_origin: bool = False, require_prod_layout: bool = False
 ) -> None:
     """Bind runtime targets to the nonsecret outputs from the cloud state."""
     try:
@@ -304,8 +312,10 @@ def validate_cloud_storage(
         raise ValueError("invalid public cloud storage JSON") from error
     if isinstance(cloud, dict):
         map_origin = cloud.pop("map_origin", None)
+        traffic = cloud.pop("traffic", None)
     else:
         map_origin = None
+        traffic = None
     cloud = obj(
         cloud,
         {
@@ -340,6 +350,18 @@ def validate_cloud_storage(
             store[key] != inputs.data["storage"][name][key] for key in store
         ):
             raise ValueError("cloud bucket differs from the selected runtime storage")
+    if require_prod_layout:
+        layout = obj(traffic, {"media", "replica", "map_origins"}, "cloud S3 layout")
+        if not isinstance(map_origin, dict) or not isinstance(map_origin.get("bucket"), str):
+            raise ValueError("prod needs the dedicated map origin buckets")
+        for name, base, slots in (
+            ("media", cloud["media"]["bucket"], 8),
+            ("replica", cloud["replica"]["bucket"], 8),
+            ("map_origins", map_origin["bucket"], 64),
+        ):
+            expected = [base] + [f"{base}-{slot:02d}" for slot in range(1, slots)]
+            if layout[name] != expected or any(not BUCKET.fullmatch(bucket) for bucket in expected):
+                raise ValueError(f"cloud S3 slot names or count differ for {name}")
     if require_map_origin:
         origin = obj(
             map_origin, {"endpoint", "region", "bucket", "prefix", "cdn_domain"},

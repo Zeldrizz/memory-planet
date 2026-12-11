@@ -18,7 +18,10 @@ resource "helm_release" "regional_foundation" {
   wait      = true
   timeout   = 300
   values = concat(
-    [file("${path.module}/../../deploy/charts/foundation/values-regional-${var.environment}.yaml")],
+    [
+      file("${path.module}/../../deploy/charts/foundation/values-regional-${var.environment}.yaml"),
+      yamlencode({ privateS3DNS = var.regional_private_s3_dns })
+    ],
     var.enable_regional_sql_restore ? [yamlencode({
       namespaces = {
         database-system       = { security = "baseline", injection = false }
@@ -44,7 +47,7 @@ resource "helm_release" "regional_monitoring" {
 }
 
 resource "helm_release" "journal" {
-  count            = var.deploy_workloads ? 1 : 0
+  count            = var.deploy_workloads && var.environment == "dev" ? 1 : 0
   name             = "privacy-journal-replica"
   chart            = local.journal_chart
   namespace        = "memoryplanet-journal"

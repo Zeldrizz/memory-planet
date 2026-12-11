@@ -30,6 +30,8 @@ class Workload:
     stateful: bool = False
     anti_zone: bool = False
     spread_hosts: bool = False
+    balance_hosts: bool = False
+    host_group: str | None = None
     category: str = "platform"
 
 
@@ -41,14 +43,17 @@ class Node:
     capacity: Resources
     used: Resources = Resources()
     pods: Counter = field(default_factory=Counter)
+    host_groups: set[str] = field(default_factory=set)
 
-    def add(self, key: str, resource: Resources):
+    def add(self, key: str, resource: Resources, host_group: str | None = None):
         if not resource.fits(self.capacity - self.used):
             raise ValueError(f"requests exceed node capacity: {self.name}, {key}")
         if sum(self.pods.values()) >= 64:
             raise ValueError(f"planning limit of 64 workload pods reached: {self.name}")
         self.used += resource
         self.pods[key] += 1
+        if host_group:
+            self.host_groups.add(host_group)
 
     def json(self) -> dict:
         return {
@@ -77,7 +82,7 @@ def selectors(spec: dict) -> tuple[str, str | None]:
     if spec.get("affinity", {}).get("nodeAffinity"):
         raise ValueError("nodeAffinity requires an explicit placement model")
     pool = selector.get(POOL, "any")
-    if pool not in ("any", "application", "data"):
+    if pool not in ("any", "application", "data", "edge", "cache", "memories-db", "memories-pooler"):
         raise ValueError(f"unknown node pool: {pool}")
     return pool, selector.get(ZONE)
 
@@ -94,6 +99,20 @@ def hard_anti_topologies(spec: dict) -> set[str]:
     if spec.get("affinity", {}).get("podAffinity"):
         raise ValueError("pod affinity requires an explicit placement model")
     return topologies
+
+
+def grouped_host_anti_affinity(affinity: dict, labels: dict, pool: str) -> str | None:
+    group = labels.get("memoryplanet.io/sql-network-role")
+    if group is None:
+        return None
+    selector = {"matchLabels": {"memoryplanet.io/sql-network-role": group}}
+    rules = affinity.get("requiredDuringSchedulingIgnoredDuringExecution", [])
+    if group != pool or not any(
+        rule["topologyKey"] == HOST and rule["labelSelector"] == selector
+        for rule in rules
+    ):
+        raise ValueError(f"{group} must use a dedicated pool and host anti-affinity")
+    return group
 
 
 def anti_zone(spec: dict) -> bool:
@@ -200,13 +219,14 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     "multi-completion Job needs explicit concurrency accounting"
                 )
             spread_hosts = anti_host(pod)
+            balance_hosts = False
             for spread in pod.get("topologySpreadConstraints", []):
                 if spread["whenUnsatisfiable"] != "DoNotSchedule":
                     continue
                 if spread["maxSkew"] != 1 or spread.get("minDomains", 1) != 1:
                     raise ValueError(f"unsupported spread constraint: {key}")
                 if spread["topologyKey"] == HOST:
-                    spread_hosts = True
+                    balance_hosts = True
                 elif spread["topologyKey"] != ZONE:
                     raise ValueError(f"unsupported spread topology: {key}")
                 elif spread.get("nodeTaintsPolicy", "Ignore") != "Honor":
@@ -237,6 +257,7 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     ),
                     anti_zone=anti_zone(pod),
                     spread_hosts=spread_hosts,
+                    balance_hosts=balance_hosts,
                     category=category,
                 )
             )
@@ -258,6 +279,11 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     zone=zone,
                     stateful=True,
                     anti_zone=affinity.get("enablePodAntiAffinity", False),
+                    host_group=grouped_host_anti_affinity(
+                        affinity.get("additionalPodAntiAffinity", {}),
+                        spec.get("inheritedMetadata", {}).get("labels", {}),
+                        pool,
+                    ),
                     category="database",
                 )
             )
@@ -281,6 +307,11 @@ def inventory(objects: list[dict]) -> list[Workload]:
                     pool=pool,
                     zone=zone,
                     anti_zone=anti_zone(pod),
+                    host_group=grouped_host_anti_affinity(
+                        pod.get("affinity", {}).get("podAntiAffinity", {}),
+                        spec["template"].get("metadata", {}).get("labels", {}),
+                        pool,
+                    ),
                     category="pooler",
                 )
             )
@@ -396,14 +427,16 @@ def place(instances: list[tuple[Workload, str]], nodes: list[Node]) -> None:
         )
 
     for workload, zone in sorted(instances, key=size):
+        local_nodes = [node for node in nodes if node.zone == zone and eligible(node, workload)]
+        minimum = min((node.pods[workload.key] for node in local_nodes), default=0)
         candidates = [
             node
-            for node in nodes
-            if node.zone == zone
-            and eligible(node, workload)
+            for node in local_nodes
+            if (not workload.balance_hosts or node.pods[workload.key] == minimum)
             and workload.resource.fits(node.capacity - node.used)
             and sum(node.pods.values()) < 64
             and (not workload.spread_hosts or not node.pods[workload.key])
+            and (workload.host_group is None or workload.host_group not in node.host_groups)
         ]
         if not candidates:
             raise ValueError(
@@ -418,7 +451,7 @@ def place(instances: list[tuple[Workload, str]], nodes: list[Node]) -> None:
                 node.name,
             )
 
-        min(candidates, key=fit).add(workload.key, workload.resource)
+        min(candidates, key=fit).add(workload.key, workload.resource, workload.host_group)
 
 
 def placement(
@@ -450,9 +483,10 @@ def placement(
             if workload.zone:
                 assigned = [workload.zone] * count
             else:
-                # Zonal volumes and hard anti-affinity do not acquire a third
-                # failure domain when one zone disappears. Keep only survivors.
-                domains = zones if workload.stateful or workload.anti_zone else active
+                # Zonal volumes and the fixed gateway pool retain only the
+                # replicas already assigned to the surviving zones.
+                keep_placement = workload.stateful or workload.anti_zone or workload.pool == "edge"
+                domains = zones if keep_placement else active
                 if workload.anti_zone and count > len(domains):
                     raise ValueError(
                         f"hard zone anti-affinity cannot place {workload.key}"

@@ -102,7 +102,7 @@ func LoadReplication(path string, source s3store.Config, epoch string) (*Replica
 	if err != nil || timeout < time.Minute || timeout > 24*time.Hour {
 		return nil, errors.New("replication copy timeout must be between one minute and 24 hours")
 	}
-	return &Replication{Target: input.Target, Timeout: timeout, Storage: s3store.Config{S3Endpoint: input.Store.Endpoint, S3PublicEndpoint: input.Store.Endpoint, S3Region: input.Store.Region, S3Bucket: input.Store.Bucket, S3AccessKey: input.Store.Access, S3SecretKey: input.Store.Secret}}, nil
+	return &Replication{Target: input.Target, Timeout: timeout, Storage: s3store.Config{S3Endpoint: input.Store.Endpoint, S3PublicEndpoint: input.Store.Endpoint, S3Region: input.Store.Region, S3Bucket: input.Store.Bucket, S3BucketSlots: source.S3BucketSlots, S3AccessKey: input.Store.Access, S3SecretKey: input.Store.Secret}}, nil
 }
 
 func uniqueReplicaJSON(d *json.Decoder, depth int) error {
