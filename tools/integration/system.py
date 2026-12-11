@@ -34,6 +34,7 @@ from pathlib import Path
 import shards
 from check import (
     NATS_IMAGE,
+    REDIS_TEST_LABEL,
     broker_configuration,
     free_port,
     published_port,
@@ -1193,12 +1194,79 @@ def verify_independent_checkpoint(artifacts, configs, receipts):
     )
 
 
+def verify_map_cache(diagnostics, dependencies, read_map, memory_id):
+    keys = {
+        "miss": 'memoryplanet_discovery_cache_reads_total{outcome="miss"}',
+        "hit": 'memoryplanet_discovery_cache_reads_total{outcome="hit"}',
+        "unavailable": 'memoryplanet_discovery_cache_reads_total{outcome="unavailable"}',
+        "load": 'memoryplanet_discovery_candidate_loads_total{outcome="success"}',
+    }
+
+    def counters():
+        with urllib.request.urlopen(f"http://{diagnostics}/metrics", timeout=2) as response:
+            metrics = response.read(262145)
+        if len(metrics) > 262144:
+            raise RuntimeError("Discovery fixture metrics exceeded the expected size")
+        values = dict(
+            line.split(maxsplit=1) for line in metrics.decode().splitlines()
+            if line and not line.startswith("#")
+        )
+        return {key: float(values[metric]) for key, metric in keys.items()}
+
+    def checked_map():
+        response = read_map()
+        items = response.json()["items"]
+        if [item.get("id") for item in items] != [memory_id]:
+            raise RuntimeError("Redis state changed the visible map result")
+        directives = {part.strip() for part in response.headers.get("cache-control", "").split(",")}
+        if not {"private", "no-store"} <= directives:
+            raise RuntimeError("the map response with private coordinates is cacheable")
+        return items
+
+    baseline = counters()
+    expected = checked_map()
+    cold = counters()
+    if cold["miss"] != baseline["miss"] + 1 or cold["load"] != baseline["load"] + 1:
+        raise RuntimeError("a cold viewport did not use the Discovery database")
+    if checked_map() != expected:
+        raise RuntimeError("a cache hit changed the map response")
+    warm = counters()
+    if warm["hit"] != cold["hit"] + 1 or warm["load"] != cold["load"]:
+        raise RuntimeError("the second viewport request did not use Redis alone for candidates")
+
+    name = f"mp-integration-redis-{dependencies.token}"
+    container = json.loads(shards.command("docker", "inspect", "--type", "container", name))[0]
+    if container["Config"].get("Labels", {}).get(REDIS_TEST_LABEL) != dependencies.token:
+        raise RuntimeError("refusing to alter Redis outside this fixture")
+    # Pause the disposable Redis server long enough for one cache read to
+    # time out. Redis automatically resumes; no service settings are changed.
+    reply = shards.command(
+        "docker", "exec", name, "sh", "-c",
+        'REDISCLI_AUTH="$(cat /run/credentials/operator-password)" exec redis-cli --tls '
+        '--cacert /run/workload/ca.pem --cert /run/workload/cert.pem '
+        '--key /run/workload/key.pem --user fixture-operator -h 127.0.0.1 -p 6379 '
+        'CLIENT PAUSE 2000 ALL',
+        timeout=5,
+    )
+    if reply != "OK":
+        raise RuntimeError("could not pause fixture Redis")
+    if checked_map() != expected:
+        raise RuntimeError("a cache timeout changed the map response")
+    stalled = counters()
+    if stalled["unavailable"] != warm["unavailable"] + 1 or stalled["load"] != warm["load"] + 1:
+        raise RuntimeError("a Redis timeout did not fall back to the Discovery database")
+    emit(
+        "actual_map_cache_paths", miss_loads=1, cached_loads=0, timeout_loads=1,
+        same_visible_points=True, private_no_store=True,
+    )
+
+
 @contextmanager
 def revocation_outage(
-    processes, artifacts, configs, listeners, dependencies, owner, memory_id
+    processes, artifacts, configs, listeners, dependencies, owner, editor, memory_id
 ):
     from system_purge import query
-    from system_sharing import primary
+    from system_sharing import primary, shared_map
 
     node = primary(owner)
     owner_id = str(uuid.UUID(owner.user["id"]))
@@ -1233,6 +1301,10 @@ def revocation_outage(
         )
 
     before = eventually("the shared pin in the Discovery projection", projection, timeout=30)
+    verify_map_cache(
+        configs["discovery"]["MP_DIAGNOSTICS_ADDR"], dependencies,
+        lambda: shared_map(editor, owner_id, east=69.24), memory_id,
+    )
     peer = "journal-replica-" + JOURNAL_REGIONS[1]
     processes.stop("discovery:worker")
     processes.stop(peer + ":api")
@@ -1358,9 +1430,9 @@ def run(
                 emit("selected_purge_scenario_passed")
                 return
             if revocation_only:
-                def outage(owner, memory_id):
+                def outage(owner, editor, memory_id):
                     return revocation_outage(
-                        processes, artifacts, configs, listeners, dependencies, owner, memory_id
+                        processes, artifacts, configs, listeners, dependencies, owner, editor, memory_id
                     )
 
                 exercise_shared(

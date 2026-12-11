@@ -79,17 +79,23 @@ def shared_file(owner, asset):
     return "/api/v1/media/" + asset["id"] + "/original?owner_id=" + owner.user["id"]
 
 
-def check_shared_views(editor, owner_id, memory_id, *, visible):
-    filters = {"owner": "friends", "author_id": owner_id}
-    memory_list = editor.request("GET", "/api/v1/memories?" + urlencode(filters))
-    viewport = filters | {
+def shared_map(editor, owner_id, *, east=69.23):
+    viewport = {
+        "owner": "friends",
+        "author_id": owner_id,
         "west": 69.20,
         "south": 41.25,
-        "east": 69.23,
+        "east": east,
         "north": 41.28,
         "zoom": 18,
     }
-    memory_map = editor.request("GET", "/api/v1/map/memories?" + urlencode(viewport))
+    return editor.request("GET", "/api/v1/map/memories?" + urlencode(viewport))
+
+
+def check_shared_views(editor, owner_id, memory_id, *, visible):
+    filters = {"owner": "friends", "author_id": owner_id}
+    memory_list = editor.request("GET", "/api/v1/memories?" + urlencode(filters))
+    memory_map = shared_map(editor, owner_id)
     expected = [memory_id] if visible else []
     for surface, response in (("list", memory_list), ("map", memory_map)):
         if [item.get("id") for item in response.json()["items"]] != expected:
@@ -225,7 +231,7 @@ def exercise_shared(origin, smtp, check, *, observe=None, revocation_fault=None)
     etag = editor.request("GET", content).headers["etag"]
     if revocation_fault:
         check_shared_views(editor, owner_id, memory["id"], visible=True)
-    fault = revocation_fault(owner, memory["id"]) if revocation_fault else nullcontext()
+    fault = revocation_fault(owner, editor, memory["id"]) if revocation_fault else nullcontext()
     with fault as confirm_retry:
         operation = versioned(
             owner, "PATCH", album_path, {"members": []}, expected=(202,)

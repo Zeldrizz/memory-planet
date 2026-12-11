@@ -26,6 +26,7 @@ from pki import certificates, private_write
 ROOT = Path(__file__).resolve().parents[2]
 OWNERS = ("identity", "memories", "media", "discovery", "archives")
 REDIS_IMAGE = "redis:8.12.1-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434"
+REDIS_TEST_LABEL = "memoryplanet.test.redis"
 NATS_IMAGE = "nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
 CONSUMERS = {
     "identity": "identity-provisioning-v1",
@@ -206,6 +207,8 @@ def start_redis(stack: ExitStack, state: Path, env: dict, suffix: str) -> None:
     start_container(
         stack,
         name,
+        "--label",
+        f"{REDIS_TEST_LABEL}={suffix}",
         "--user",
         f"{os.getuid()}:{os.getgid()}",
         "--read-only",
