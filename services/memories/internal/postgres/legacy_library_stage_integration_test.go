@@ -86,8 +86,20 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		if counts["memories"] != 1 || counts["subjects"] != 4 || counts["friendships"] != 2 ||
-			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 {
+			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 || counts["resource_owners"] != 3 {
 			t.Fatal("incomplete or duplicated library staging", counts)
+		}
+	}
+	for kind, id := range map[string]string{"memory": entry.memory, "collection": entry.album, "asset": entry.attachment} {
+		route, err := catalog.Owner(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var storedOwner string
+		err = targets[route.ShardID].QueryRow(ctx, `SELECT owner_id::text FROM app.resource_owners
+			WHERE kind=$1 AND resource_id=$2`, kind, id).Scan(&storedOwner)
+		if err != nil || storedOwner != owner {
+			t.Fatal("historical resource location lost", kind, err)
 		}
 	}
 	read, err := targets["shard-a"].BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})

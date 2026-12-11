@@ -41,6 +41,7 @@ func (s *Server) attachmentRoutes(mux *http.ServeMux) {
 				w,
 				r,
 				"memory:upload-command",
+				"",
 				func(repo Repository, actor string) (any, error) {
 					if actor != input.OwnerID {
 						return nil, fault.New("operation_not_allowed")
@@ -72,6 +73,7 @@ func (s *Server) attachmentRoutes(mux *http.ServeMux) {
 				w,
 				r,
 				"memory:media-access",
+				input.AssetID,
 				func(repo Repository, actor string) (any, error) {
 					return repo.AuthorizeMedia(r.Context(), actor, input.AssetID, input.VariantID)
 				},
@@ -109,6 +111,7 @@ func (s *Server) delegatedAttachment(
 	w http.ResponseWriter,
 	r *http.Request,
 	permission string,
+	legacyAssetID string,
 	fn func(Repository, string) (any, error),
 ) error {
 	const prefix = "Bearer "
@@ -120,7 +123,17 @@ func (s *Server) delegatedAttachment(
 	if err != nil {
 		return err
 	}
-	scope, err := s.requestScope(w, r, claims.Subject, nil)
+	owner, err := requestOwner(r, claims.Subject)
+	if err != nil {
+		return err
+	}
+	if legacyAssetID != "" {
+		owner, err = s.legacyOwner(r, "asset", legacyAssetID, owner)
+		if err != nil {
+			return err
+		}
+	}
+	scope, err := s.prepareScope(w, r, claims.Subject, owner, nil)
 	if err != nil {
 		return err
 	}

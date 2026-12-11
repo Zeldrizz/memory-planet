@@ -48,6 +48,7 @@ func (s *Server) uploadRoutes(internal *http.ServeMux) {
 				w,
 				r,
 				"memory:upload-command",
+				"",
 				func(repo Repository, actor string) (any, error) {
 					return repo.AuthorizeUpload(r.Context(), actor, id, input.Write)
 				},

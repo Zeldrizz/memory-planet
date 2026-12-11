@@ -24,6 +24,7 @@ type Config struct {
 	ArchivesURL                                                    string
 	DiscoveryURL                                                   string
 	MaxFileBytes                                                   int64
+	LegacyReferenceLookup                                          bool
 	Listen, DSN, Epoch, IdentityURL, JournalURL, MediaURL, NATSURL string
 	TLS                                                            identitytls.Files
 	Keys                                                           Keys
@@ -49,6 +50,13 @@ func Load() (Config, error) {
 			Key:         os.Getenv("MP_TLS_KEY_FILE"),
 			CA:          os.Getenv("MP_TLS_CA_FILE"),
 		},
+	}
+	if raw := os.Getenv("MP_LEGACY_REFERENCE_LOOKUP"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return cfg, errors.New("invalid legacy reference lookup setting")
+		}
+		cfg.LegacyReferenceLookup = enabled
 	}
 	cfg.MaxFileBytes = 0
 	if raw := os.Getenv("MP_MAX_FILE_BYTES"); raw != "" {

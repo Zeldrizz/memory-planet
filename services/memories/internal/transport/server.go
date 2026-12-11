@@ -55,7 +55,12 @@ type Principal struct {
 	Actor, Target, Owner string
 	Repository           Repository
 }
+type ResourceOwnerLookup interface {
+	Lookup(context.Context, string, string) (string, error)
+}
+
 type Server struct {
+	LegacyOwners       ResourceOwnerLookup
 	Creations          CreationObserver
 	Audit              AuditQueries
 	Imports            ImportCommands

@@ -22,16 +22,20 @@ func (m MemoryAccess) AuthorizeContent(
 	ctx context.Context,
 	token, owner, asset, variant string,
 ) (wire.Permission, error) {
-	if !upload.ValidID(owner) || !upload.ValidID(asset) || variant != "" && !upload.ValidID(variant) {
+	if (owner != "" && !upload.ValidID(owner)) || !upload.ValidID(asset) || variant != "" && !upload.ValidID(variant) {
 		return wire.Permission{}, fault.New("invalid_request")
 	}
 	var out wire.Permission
-	err := m.RPC.Call(ctx, "POST", "/internal/v1/access/media:authorize?owner_id="+owner, "Bearer "+token,
+	path := "/internal/v1/access/media:authorize"
+	if owner != "" {
+		path += "?owner_id=" + owner
+	}
+	err := m.RPC.Call(ctx, "POST", path, "Bearer "+token,
 		map[string]string{"asset_id": asset, "variant_id": variant}, &out)
 	if err != nil {
 		return wire.Permission{}, err
 	}
-	if out.Fence.OwnerID != owner || out.Fence.AssetID != asset {
+	if !upload.ValidID(out.Fence.OwnerID) || (owner != "" && out.Fence.OwnerID != owner) || out.Fence.AssetID != asset {
 		return wire.Permission{}, fault.New("dependency_unavailable")
 	}
 	return out, nil
@@ -54,6 +58,9 @@ func (s Server) authorizeContent(ctx context.Context, r *http.Request) (processi
 	if err != nil {
 		return out, err
 	}
+	if !r.URL.Query().Has("owner_id") {
+		ownerID = "" // Memories resolves the missing hint before enforcing the ACL.
+	}
 	child, err := s.Authority.Exchange(ctx, token, "memories", "memory:media-access")
 	if err != nil {
 		return out, err
@@ -62,7 +69,8 @@ func (s Server) authorizeContent(ctx context.Context, r *http.Request) (processi
 	if err != nil {
 		return out, err
 	}
-	if proof.Fence.AssetID != asset || proof.Fence.OwnerID != ownerID || proof.Owner != (proof.Fence.OwnerID == claims.Subject) ||
+	if proof.Fence.AssetID != asset || !upload.ValidID(proof.Fence.OwnerID) ||
+		(ownerID != "" && proof.Fence.OwnerID != ownerID) || proof.Owner != (proof.Fence.OwnerID == claims.Subject) ||
 		(variant == "" && (!proof.Owner || proof.Variant != nil)) ||
 		(variant != "" && (proof.Variant == nil || proof.Variant.ID != variant)) {
 		return out, fault.New("dependency_unavailable")

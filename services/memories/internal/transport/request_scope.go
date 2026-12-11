@@ -16,8 +16,8 @@ import (
 	"memoryplanet/platform/fault"
 )
 
-// A resource UUID cannot select a shard. Missing hints select the actor's data;
-// a caller must retain owner_id from a shared record to open that resource.
+// The explicit owner selects the data shard. Legacy reads may also obtain it
+// from the UUID directory before refreshing access to that owner.
 func requestOwner(r *http.Request, actor string) (string, error) {
 	query, err := parseQuery(r)
 	if err != nil {
@@ -39,6 +39,41 @@ func (s *Server) requestScope(w http.ResponseWriter, r *http.Request, actor stri
 	if err != nil {
 		return empty, err
 	}
+	var kind string
+	switch r.Pattern {
+	case "GET /api/v1/memories/{id}", "GET /api/v1/memories/{id}/activity":
+		kind = "memory"
+	case "GET /api/v1/collections/{id}":
+		kind = "collection"
+	}
+	owner, err = s.legacyOwner(r, kind, r.PathValue("id"), owner)
+	if err != nil {
+		return empty, err
+	}
+	return s.prepareScope(w, r, actor, owner, extra)
+}
+
+// The index is used only for the historical shape, after authentication. An
+// explicit owner remains authoritative for selection and never falls back.
+func (s *Server) legacyOwner(r *http.Request, kind, id, fallback string) (string, error) {
+	if s.LegacyOwners == nil || kind == "" || r.URL.Query().Has("owner_id") {
+		return fallback, nil
+	}
+	if _, err := resourceID(id); err != nil {
+		return "", err
+	}
+	owner, err := s.LegacyOwners.Lookup(r.Context(), kind, id)
+	if err != nil {
+		return "", err
+	}
+	if owner == "" {
+		return fallback, nil
+	}
+	return owner, nil
+}
+
+func (s *Server) prepareScope(w http.ResponseWriter, r *http.Request, actor, owner string, extra []string) (RequestScope, error) {
+	empty := RequestScope{}
 	owners := append(slices.Clone(extra), owner)
 	related, candidates, err := s.listSelection(w, r, actor)
 	if err != nil {
