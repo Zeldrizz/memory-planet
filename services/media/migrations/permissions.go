@@ -68,6 +68,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.rejected_messages",
 	},
 	ReadOnly: []string{
+		"app.legacy_import_budget_epochs",
 		"app.object_replication_target",
 		"app.archive_global_capacity",
 		"app.quota_policy_genesis",

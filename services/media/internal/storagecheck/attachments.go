@@ -30,7 +30,7 @@ FROM app.attachment_slots a
 JOIN app.subjects s ON s.id=a.owner_id
 JOIN app.memories m ON m.owner_id=a.owner_id AND m.id=a.memory_id
 LEFT JOIN app.upload_sagas u ON u.id=a.upload_session_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
-  AND u.state='BOUND' AND NOT (u.preparation ? 'import')
+  AND u.state='BOUND'
 WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED','RESERVED')
 ORDER BY a.id`
 
@@ -72,7 +72,7 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, a.upload_id::text,
 FROM app.physical_assets a
 JOIN app.storage_accounts q ON q.owner_id=a.owner_id
 LEFT JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
-  AND u.archive_workflow_id IS NULL AND u.preparation ? 'fence' AND NOT (u.preparation ? 'import')
+  AND u.archive_workflow_id IS NULL AND u.preparation ? 'fence'
 LEFT JOIN app.blob_objects b ON b.id=a.original_blob_id
 LEFT JOIN LATERAL (
   SELECT jsonb_agg(jsonb_build_object(

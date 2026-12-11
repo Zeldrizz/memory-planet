@@ -22,7 +22,7 @@ const pendingMemories = `
 SELECT a.id::text, a.state, u.preparation,
        NOT a.terminal AND NOT s.tombstoned AND s.state='ACTIVE' AND s.provisioned
        AND a.owner_generation=s.generation AND a.memory_generation=m.lifecycle_generation
-       AND m.state IN ('DRAFT','PUBLISHED') AND u.actor_id IS NOT NULL AND (
+       AND m.state IN ('DRAFT','PUBLISHED') AND (u.actor_id IS NOT NULL OR u.preparation ? 'import') AND (
            (a.state='AWAITING_UPLOAD' AND u.state='BOUND')
            OR (a.state='RESERVED' AND u.state='PENDING' AND (
                 SELECT count(*) FROM app.jobs j
@@ -39,7 +39,6 @@ FROM app.attachment_slots a
 JOIN app.subjects s ON s.id=a.owner_id
 JOIN app.memories m ON m.id=a.memory_id AND m.owner_id=a.owner_id
 LEFT JOIN app.upload_sagas u ON u.id=a.upload_session_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
-    AND NOT (u.preparation ? 'import')
 WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state IN ('RESERVED','AWAITING_UPLOAD')
 ORDER BY a.id`
 
@@ -47,16 +46,24 @@ const pendingMedia = `
 SELECT a.id::text, coalesce(u.state,''), coalesce(b.object_key,''), coalesce(u.storage_id,''),
        coalesce(u.expected_bytes,0), coalesce(u.expected_sha256,''),
        coalesce(u.part_size,0), coalesce(u.part_count,0), u.preparation, u.preparation_hash,
-       coalesce(u.finalize_manifest_hash,''),
+       coalesce(u.finalize_manifest_hash,''),coalesce(u.reservation_bytes,0),
        NOT q.tombstoned AND q.generation=a.owner_generation AND a.recovery_epoch=$2
        AND a.manifest_id IS NULL AND NOT a.original_available AND b.recovery_epoch=$2 AND b.state='RESERVED' AND b.purpose='ORIGINAL'
        AND b.expected_bytes=u.expected_bytes AND a.kind=u.preparation->>'kind'
-       AND NOT u.reservation_settled AND u.reservation_bytes=u.expected_bytes AND q.reserved_bytes>=u.reservation_bytes
+       AND NOT u.reservation_settled AND q.reserved_bytes>=u.reservation_bytes
        AND u.preparation->'fence'=jsonb_build_object(
            'asset_id',a.id,'upload_id',u.id,'memory_id',a.memory_id,'owner_id',a.owner_id,
            'asset_generation',a.generation,'memory_generation',a.memory_generation,
            'owner_generation',a.owner_generation,'recovery_epoch',$2::uuid
-       ) AND (u.state='UPLOADING' OR (
+       ) AND (
+         (u.preparation ? 'import' AND u.state='FINALIZING' AND EXISTS(
+             SELECT FROM app.import_budget_files f JOIN app.import_item_budgets i USING(workflow_id,item_key)
+             JOIN app.archive_workflows w ON w.id=f.workflow_id
+             WHERE f.upload_id=u.id AND i.owner_id=u.owner_id AND w.owner_id=u.owner_id
+               AND w.recovery_epoch=$2 AND w.kind='IMPORT' AND NOT w.released AND w.state IN ('ACTIVE','RETAINED')
+               AND NOT i.closed AND f.reservation_bytes=u.reservation_bytes
+         ))
+         OR (NOT (u.preparation ? 'import') AND (u.state='UPLOADING' OR (
            SELECT count(*) FROM app.jobs j
            WHERE j.owner_id=u.owner_id AND j.aggregate_type='upload' AND j.aggregate_id=u.id
                AND j.aggregate_generation=u.generation
@@ -66,14 +73,15 @@ SELECT a.id::text, coalesce(u.state,''), coalesce(b.object_key,''), coalesce(u.s
                    SELECT max(w.not_before) FROM app.storage_writes w
                    WHERE w.blob_id=u.blob_id AND w.state<>'SETTLED'
                ),'-infinity'::timestamptz)
-       )=1),
+         )=1))
+       ),
        coalesce((SELECT jsonb_agg(jsonb_build_object('part_number',p.part_number,'bytes',p.expected_bytes,
            'sha256',p.expected_sha256,'etag',p.reported_etag) ORDER BY p.part_number)
            FROM app.upload_parts p WHERE p.upload_id=u.id),'[]'::jsonb)
 FROM app.physical_assets a
 JOIN app.storage_accounts q ON q.owner_id=a.owner_id
 LEFT JOIN app.upload_sessions u ON u.id=a.upload_id AND u.asset_id=a.id AND u.owner_id=a.owner_id
-    AND u.archive_workflow_id IS NULL AND NOT (u.preparation ? 'import')
+    AND u.archive_workflow_id IS NULL
 LEFT JOIN app.blob_objects b ON b.id=u.blob_id AND b.id=a.original_blob_id AND b.asset_id=a.id AND b.owner_id=a.owner_id
 WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state='AWAITING_UPLOAD'
 ORDER BY a.id`
@@ -84,6 +92,7 @@ type pendingTransfer struct {
 	preparation *wire.Preparation
 	fingerprint []byte
 	manifest    string
+	reserved    int64
 	integrity   bool
 }
 
@@ -95,7 +104,7 @@ func nextPendingTransfer(rows pgx.Rows) (pendingTransfer, bool, error) {
 	u := &r.upload
 	var integrity *bool
 	err := rows.Scan(&r.asset, &u.State, &u.Key, &u.StorageID, &u.Bytes, &u.SHA256,
-		&u.PartSize, &u.PartCount, &r.preparation, &r.fingerprint, &r.manifest, &integrity, &u.Parts)
+		&u.PartSize, &u.PartCount, &r.preparation, &r.fingerprint, &r.manifest, &r.reserved, &integrity, &u.Parts)
 	r.integrity = integrity != nil && *integrity
 	return r, true, err
 }
@@ -138,7 +147,7 @@ func comparePending(ctx context.Context, memories, media pgx.Tx, buckets []int32
 			}
 			continue
 		}
-		if state == "RESERVED" && current.upload.State == "FINALIZING" {
+		if state == "RESERVED" && current.upload.State == "FINALIZING" && p.Import == nil {
 			return fmt.Errorf("unbound upload for attachment %s cannot be finalizing", id)
 		}
 		if err := current.verify(ctx, *p, store); err != nil {
@@ -165,6 +174,16 @@ func (r pendingTransfer) verify(ctx context.Context, p wire.Preparation, store O
 		!bytes.Equal(r.fingerprint, digest[:]) || r.upload.Key == "" || r.upload.Bytes != p.Input.Bytes ||
 		(p.Input.SHA256 != "" && p.Input.SHA256 != r.upload.SHA256) {
 		return errors.New("staged Media transfer has inconsistent preparation, reservation or job")
+	}
+	if p.Import != nil {
+		if r.reserved != upload.Reservation(p.Input) || r.upload.StorageID != "" ||
+			len(r.upload.Parts) != 0 || !upload.ValidHash(r.upload.SHA256) {
+			return errors.New("imported file has inconsistent allocated bytes or transfer state")
+		}
+		return nil
+	}
+	if r.reserved != r.upload.Bytes {
+		return errors.New("pending upload has inconsistent allocated bytes")
 	}
 	return verifyMultipart(ctx, store, r.upload, r.manifest)
 }

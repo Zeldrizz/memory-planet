@@ -17,7 +17,7 @@ func mediaUploadSessions(epoch string) shardstage.Projection {
 		finalize_manifest_hash renew_count archive_workflow_id filename`)
 	p.Source = `SELECT ` + shardstage.Destination("u.owner_id") + `, jsonb_build_object(
 		'id',u.id,'owner',u.owner_id,'asset',u.asset_id,'memory',a.memory_id,'source_epoch',c.recovery_epoch,
-		'active',u.archive_workflow_id IS NULL AND NOT (u.preparation ? 'import') AND u.state IN ('INITIALIZING','UPLOADING','FINALIZING','STORED')
+		'active',u.archive_workflow_id IS NULL AND u.state IN ('INITIALIZING','UPLOADING','FINALIZING','STORED')
 			AND a.state NOT IN ('CANCELLED','PURGING','PURGED') AND NOT q.tombstoned,
 		'archive_source',CASE WHEN w.kind='IMPORT' AND w.state<>'CLOSED' AND NOT q.tombstoned
 			AND u.state IN ('INITIALIZING','UPLOADING','FINALIZING','STORED') THEN jsonb_build_object(

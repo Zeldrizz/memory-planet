@@ -13,7 +13,7 @@ import (
 // never from the actor who submitted an upload for a shared memory.
 const workflowJobsSource = ` FROM app.jobs j
 LEFT JOIN app.privacy_intents p ON j.kind='PRIVACY_JOURNAL' AND j.aggregate_id=p.id
-LEFT JOIN app.upload_sagas u ON j.kind='UPLOAD_SAGA' AND j.aggregate_id=u.id AND NOT (u.preparation ? 'import')
+LEFT JOIN app.upload_sagas u ON j.kind='UPLOAD_SAGA' AND j.aggregate_id=u.id
 WHERE j.kind='PRIVACY_JOURNAL' OR u.id IS NOT NULL`
 
 func checkWorkflowJobs(ctx context.Context, tx pgx.Tx) error {
@@ -22,7 +22,7 @@ func checkWorkflowJobs(ctx context.Context, tx pgx.Tx) error {
 SELECT EXISTS (
     SELECT FROM app.jobs j
     LEFT JOIN app.privacy_intents p ON j.kind='PRIVACY_JOURNAL' AND j.aggregate_id=p.id
-    LEFT JOIN app.upload_sagas u ON j.kind='UPLOAD_SAGA' AND j.aggregate_id=u.id AND NOT (u.preparation ? 'import')
+    LEFT JOIN app.upload_sagas u ON j.kind='UPLOAD_SAGA' AND j.aggregate_id=u.id
     WHERE (j.kind='PRIVACY_JOURNAL' OR u.id IS NOT NULL) AND (
         coalesce(p.owner_id,u.owner_id) IS NULL
         OR j.aggregate_type<>CASE WHEN j.kind='PRIVACY_JOURNAL' THEN 'privacy_intent' ELSE 'upload_saga' END
@@ -37,7 +37,7 @@ SELECT EXISTS (
     SELECT FROM app.job_attempts a JOIN app.jobs j ON j.id=a.job_id
     WHERE a.finished_at IS NULL
       AND (j.kind='PRIVACY_JOURNAL' OR (j.kind='UPLOAD_SAGA' AND EXISTS (
-          SELECT FROM app.upload_sagas u WHERE u.id=j.aggregate_id AND NOT (u.preparation ? 'import')
+          SELECT FROM app.upload_sagas u WHERE u.id=j.aggregate_id
       )))
       AND (j.state<>'RUNNING' OR a.lease_token IS DISTINCT FROM j.lease_token OR a.attempt_no<>j.attempt_count)
 )`).Scan(&invalid)

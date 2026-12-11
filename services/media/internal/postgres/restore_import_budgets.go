@@ -35,8 +35,19 @@ func importBudgetHashMatches(
 	if historical == expected {
 		return true, nil
 	}
+	var admission string
+	err := tx.QueryRow(ctx, `SELECT admission_epoch::text FROM app.legacy_import_budget_epochs
+		WHERE workflow_id=$1 AND item_key=$2 AND destination_epoch=$3`, q.ID, q.ItemKey, q.RecoveryEpoch).Scan(&admission)
+	if err == nil {
+		original := q
+		original.RecoveryEpoch = admission
+		return historical == importBudgetHash(original), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
 	var c wire.ImportBudgetCheckpoint
-	err := tx.QueryRow(ctx, `SELECT record FROM app.restore_import_budgets WHERE workflow_id=$1 AND item_key=$2
+	err = tx.QueryRow(ctx, `SELECT record FROM app.restore_import_budgets WHERE workflow_id=$1 AND item_key=$2
  AND destination_epoch=$3 AND activated`, q.ID, q.ItemKey, q.RecoveryEpoch).
 		Scan(&c)
 	if errors.Is(err, pgx.ErrNoRows) {

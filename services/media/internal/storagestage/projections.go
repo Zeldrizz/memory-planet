@@ -68,6 +68,8 @@ func projections(epoch string) []shardstage.Projection {
 		project("import_budget_files", "workflow_id item_key file_key", `
 		workflow_id item_key file_key input reservation_bytes upload_id`, "b.owner_id",
 			"app.import_budget_files t JOIN app.import_item_budgets b USING(workflow_id,item_key)"),
+		budgetEpochs(epoch),
+		importFileWrites(),
 		mediaJobs(),
 		mediaAttempts(),
 		mediaWrites(),
