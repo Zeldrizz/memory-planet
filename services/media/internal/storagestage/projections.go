@@ -18,19 +18,22 @@ func owned(name, key, columns string) shardstage.Projection {
 	return project(name, key, columns, "t.owner_id", "")
 }
 
-func bindings() shardstage.Projection {
-	p := owned("binding_receipts", "asset_id", `
-		asset_id memory_id owner_id generation logical_revision last_event_id recovery_epoch accepted_at updated_at`)
-	p.OptionalSourceTable = true
+// A closed cut changes the serving epoch, not the UUID, storage key, object
+// version or lifecycle generation. Keep other historical epochs intact.
+func inEpoch(p shardstage.Projection, epoch string) shardstage.Projection {
+	p.Source = "SELECT " + shardstage.Destination("t.owner_id") + `,
+		CASE WHEN t.recovery_epoch=c.recovery_epoch
+			THEN to_jsonb(t)||jsonb_build_object('recovery_epoch',$2::uuid) ELSE to_jsonb(t) END
+		FROM ` + p.Table.Qualified() + ` t CROSS JOIN app.runtime_control c WHERE c.singleton`
+	p.Parameters = []any{epoch}
 	return p
 }
 
-func archiveWorkflows(epoch string) shardstage.Projection {
-	p := owned("archive_workflows", "id", `
-		id owner_id kind generation owner_generation recovery_epoch state requested_bytes reserved_bytes released created_at updated_at`)
-	p.Source = "SELECT " + shardstage.Destination("t.owner_id") + ",to_jsonb(t)||jsonb_build_object('recovery_epoch',$2::uuid) FROM app.archive_workflows t"
-	p.Parameters = []any{epoch}
-	return p
+func bindings(epoch string) shardstage.Projection {
+	p := owned("binding_receipts", "asset_id", `
+		asset_id memory_id owner_id generation logical_revision last_event_id recovery_epoch accepted_at updated_at`)
+	p.OptionalSourceTable = true
+	return inEpoch(p, epoch)
 }
 
 func projections(epoch string) []shardstage.Projection {
@@ -39,14 +42,15 @@ func projections(epoch string) []shardstage.Projection {
 		owner_id generation identity_version tombstoned limit_bytes override_bytes committed_bytes reserved_bytes
 		version updated_at policy_applied_version`),
 		owned("account_provisioning", "workflow_id", "workflow_id owner_id generation recovery_epoch created_at"),
-		archiveWorkflows(epoch),
-		owned("blob_objects", "id", `
+		inEpoch(owned("archive_workflows", "id", `
+			id owner_id kind generation owner_generation recovery_epoch state requested_bytes reserved_bytes released created_at updated_at`), epoch),
+		inEpoch(owned("blob_objects", "id", `
 		id owner_id purpose object_key state expected_bytes actual_bytes sha256 mime recovery_epoch retirement_id
-		delete_claim deleted_at created_at accounted_bytes write_job_id write_lease_token asset_id archive_workflow_id health`),
-		owned("physical_assets", "id", `
+		delete_claim deleted_at created_at accounted_bytes write_job_id write_lease_token asset_id archive_workflow_id health`), epoch),
+		inEpoch(owned("physical_assets", "id", `
 		id owner_id memory_id upload_id owner_generation memory_generation generation recovery_epoch kind filename
 		original_blob_id state revision manifest_id original_available source_quality failure_code metadata created_at updated_at
-		processing_recipe economy_variant_id`),
+		processing_recipe economy_variant_id`), epoch),
 		project("physical_variants", "id", `
 		id asset_id generation manifest_id blob_id role mime bytes sha256 width height duration_ms metadata_sanitized`,
 			"a.owner_id", "app.physical_variants t JOIN app.physical_assets a ON a.id=t.asset_id"),
@@ -65,6 +69,6 @@ func projections(epoch string) []shardstage.Projection {
 		project("import_budget_files", "workflow_id item_key file_key", `
 		workflow_id item_key file_key input reservation_bytes upload_id`, "b.owner_id",
 			"app.import_budget_files t JOIN app.import_item_budgets b USING(workflow_id,item_key)"),
-		bindings(),
+		bindings(epoch),
 	}
 }
