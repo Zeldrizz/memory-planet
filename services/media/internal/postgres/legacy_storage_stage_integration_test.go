@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"memoryplanet/contracts/archives"
 	"memoryplanet/contracts/attachments"
 	"memoryplanet/contracts/identity"
 	wire "memoryplanet/contracts/uploads"
@@ -209,6 +211,19 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		importer, entry.archive, entry.archiveUpload, fixture.Epoch).Scan(&budgets)
 	if err != nil || !budgets {
 		t.Fatal("import/temporary storage accounting or the closed runtime gate changed", err)
+	}
+	archiveStore := postgres.Store{Pool: targets["shard-b"], Epoch: fixture.Epoch}
+	sourceRequest := archives.ImportSourceRequest{
+		Workflow: archives.Workflow{ID: entry.archive, OwnerID: importer, Kind: "IMPORT", Generation: 1, OwnerGeneration: 1, RecoveryEpoch: fixture.Epoch},
+		UploadID: entry.archiveUpload, Filename: "legacy.zip", Bytes: 40, MIME: "application/zip", SHA256: strings.Repeat("c", 64),
+	}
+	replayed, err := archiveStore.PrepareImportSource(ctx, sourceRequest, mediaStatus(importer))
+	if err != nil || replayed.State != "UPLOADING" || replayed.StorageID != "historical-import-multipart" {
+		t.Fatal("restart did not keep the existing archive upload", err)
+	}
+	sourceRequest.Filename = "changed.zip"
+	if _, err := archiveStore.PrepareImportSource(ctx, sourceRequest, mediaStatus(importer)); fault.Code(err) != "idempotency_conflict" {
+		t.Fatal("archive source command accepted a changed body under the same ID", err)
 	}
 	var globalCharge bool
 	err = targets[catalog.ControlShard()].QueryRow(ctx, `SELECT c.reserved_bytes=99 AND r.charged_bytes=99
@@ -483,9 +498,19 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 		VALUES($1,$2,'IMPORT',1,1,$3,'ACTIVE',99,99)`, out.archive, importer, out.epoch)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,expected_bytes,recovery_epoch,archive_workflow_id)
 		VALUES($1,$2,'IMPORT','fixture/import',40,$3,$4)`, archiveBlob, importer, out.epoch, out.archive)
-	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,blob_id,preparation,preparation_hash,expected_bytes,
-		reservation_bytes,part_count,archive_workflow_id)
-		VALUES($1,$2,$3,'{}',sha256('archive'),40,0,1,$4)`, out.archiveUpload, importer, archiveBlob, out.archive)
+	source := archives.ImportSourceRequest{
+		Workflow: archives.Workflow{ID: out.archive, OwnerID: importer, Kind: "IMPORT", Generation: 1, OwnerGeneration: 1, RecoveryEpoch: out.epoch},
+		UploadID: out.archiveUpload, Filename: "legacy.zip", Bytes: 40, MIME: "application/zip", SHA256: strings.Repeat("c", 64),
+	}
+	raw, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(raw)
+	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,blob_id,preparation,preparation_hash,expected_bytes,expected_sha256,
+		reservation_bytes,part_count,archive_workflow_id,filename,state,storage_id)
+		VALUES($1,$2,$3,$4,$5,40,$6,0,1,$7,'legacy.zip','UPLOADING','historical-import-multipart')`,
+		out.archiveUpload, importer, archiveBlob, source, digest[:], source.SHA256, out.archive)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_parts(upload_id,part_number,expected_bytes,expected_sha256)
 		VALUES($1,1,40,repeat('c',64))`, out.archiveUpload)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.import_item_budgets(workflow_id,item_key,owner_id,request_hash,reserved_bytes,remaining_bytes)

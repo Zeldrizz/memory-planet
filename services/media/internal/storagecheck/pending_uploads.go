@@ -166,7 +166,10 @@ func (r pendingTransfer) verify(ctx context.Context, p wire.Preparation, store O
 		(p.Input.SHA256 != "" && p.Input.SHA256 != r.upload.SHA256) {
 		return errors.New("staged Media transfer has inconsistent preparation, reservation or job")
 	}
-	u := r.upload
+	return verifyMultipart(ctx, store, r.upload, r.manifest)
+}
+
+func verifyMultipart(ctx context.Context, store ObjectReader, u processing.Upload, manifest string) error {
 	if u.State == "INITIALIZING" {
 		if u.StorageID != "" || len(u.Parts) != 0 {
 			return errors.New("initializing upload already carries a multipart receipt")
@@ -197,7 +200,7 @@ func (r pendingTransfer) verify(ctx context.Context, p wire.Preparation, store O
 			return errors.New("cannot encode staged multipart manifest")
 		}
 		hash := sha256.Sum256(raw)
-		if hex.EncodeToString(hash[:]) != r.manifest {
+		if hex.EncodeToString(hash[:]) != manifest {
 			return errors.New("finalizing upload has a different manifest fingerprint")
 		}
 		info, err := store.Head(ctx, u.Key)
