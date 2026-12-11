@@ -229,6 +229,92 @@ func TestRoutedPublicHTTPRequests(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy_lookup_resolves_one_directory_bucket_and_preserves_access", func(t *testing.T) {
+		index, err := postgres.NewResourceOwners(router)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy := routedRequestHTTP(t, router, directory, func(s *transport.Server) { s.LegacyOwners = index })
+		var id string
+		for _, candidate := range f.records[f.b] {
+			route, err := router.Catalog().Owner(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if route.ShardID == "shard-a" {
+				id = candidate
+				break
+			}
+		}
+		if id == "" {
+			t.Fatal("no legacy UUID on the other directory shard")
+		}
+		if _, err := f.admins[0].Exec(t.Context(), `INSERT INTO app.resource_owners(kind,resource_id,owner_id)
+			VALUES('memory',$1,$2)`, id, f.b); err != nil {
+			t.Fatal(err)
+		}
+		get := func(actor, suffix string) requestHTTPResponse {
+			return publicMemoryHTTP(t, client, legacy.URL, actor, "GET", "/api/v1/memories/"+id+suffix, nil, nil)
+		}
+		out := get(f.actor, "")
+		var record memory.Record
+		if err := json.Unmarshal(out.body, &record); err != nil || out.status != 200 || record.OwnerID != f.b {
+			t.Fatal("old shared link did not select the owner", out.status, err)
+		}
+		if wrong := get(f.actor, "?owner_id="+f.a); wrong.status != 404 {
+			t.Fatal("explicit wrong owner unexpectedly fell back", wrong.status)
+		}
+		if denied := get(f.hidden, ""); denied.status != 404 {
+			t.Fatal("directory bypassed resource permissions", denied.status)
+		}
+	})
+
+	t.Run("reference_work_is_durable_and_removal_wins_redelivery", func(t *testing.T) {
+		index, err := postgres.NewResourceOwners(router)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created := publicMemoryHTTP(t, client, api.URL, f.b, "POST", "/api/v1/memories", createInput("Directory job"),
+			http.Header{"Idempotency-Key": []string{uuid.NewString()}})
+		var record memory.Record
+		if err := json.Unmarshal(created.body, &record); err != nil || created.status != 201 {
+			t.Fatal("create did not commit", created.status, err)
+		}
+		checkOwner := func(want string) {
+			t.Helper()
+			owner, err := index.Lookup(t.Context(), "memory", record.ID)
+			if err != nil || owner != want {
+				t.Fatal("directory differs", owner, want, err)
+			}
+		}
+		drain := func() {
+			t.Helper()
+			for range 10 {
+				found, err := index.Once(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !found {
+					return
+				}
+			}
+			t.Fatal("test work did not finish")
+		}
+		drain()
+		checkOwner(f.b)
+		if _, err := f.admins[1].Exec(t.Context(), `UPDATE app.memories SET state='PURGING' WHERE id=$1`, record.ID); err != nil {
+			t.Fatal(err)
+		}
+		drain()
+		checkOwner("")
+		if _, err := f.admins[1].Exec(t.Context(), `INSERT INTO app.resource_owner_work(kind,resource_id,owner_id,removed)
+			VALUES('memory',$1,$2,false)`, record.ID, f.b); err != nil {
+			t.Fatal(err)
+		}
+		drain()
+		checkOwner("")
+	})
+
 	t.Run("public_routes_reject_another_mtls_workload", func(t *testing.T) {
 		out := publicMemoryHTTP(t, requestHTTPClient(t, "media"), api.URL, f.b, "GET", "/api/v1/memories/"+f.records[f.b][0], nil, nil)
 		if out.status != 403 {

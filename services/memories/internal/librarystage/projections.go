@@ -48,7 +48,22 @@ func collectionMembers() shardstage.Projection {
 		FROM app.collection_members m JOIN app.collections c ON c.id=m.collection_id`}
 }
 
+func resourceOwners() shardstage.Projection {
+	t := table("resource_owners", "kind resource_id", "kind resource_id owner_id")
+	return shardstage.Projection{Table: t, Source: `
+		WITH resources(kind,resource_id,owner_id,removed) AS (
+			SELECT 'memory',id,owner_id,state IN ('PURGING','PURGED') FROM app.memories
+			UNION ALL SELECT 'collection',id,owner_id,false FROM app.collections
+			UNION ALL SELECT 'asset',id,owner_id,terminal OR state IN ('CANCELLED','PURGING','PURGED') FROM app.attachment_slots
+		)
+		SELECT ` + shardstage.Destination("r.resource_id") + `,
+			jsonb_build_object('kind',r.kind,'resource_id',r.resource_id,'owner_id',
+				CASE WHEN r.removed OR s.tombstoned THEN NULL ELSE r.owner_id END)
+		FROM resources r JOIN app.subjects s ON s.id=r.owner_id`}
+}
+
 var projections = []shardstage.Projection{
+	resourceOwners(),
 	subjects(),
 	owned("owner_revisions", "owner_id", "owner_id", "owner_id spatial_revision"),
 	owned("account_provisioning", "owner_id", "workflow_id", "workflow_id owner_id generation recovery_epoch completed_at"),

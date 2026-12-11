@@ -10,17 +10,18 @@ import (
 )
 
 type Repositories struct {
-	Router      *shards.Router
-	Requests    *postgres.RoutedRepository
-	Reads       *postgres.RoutedReads
-	Projections *postgres.RoutedProjections
-	Owners      *postgres.RoutedOwnerServices
-	Uploads     *postgres.RoutedUploads
-	Economy     *postgres.RoutedEconomy
-	Actions     *postgres.RoutedAttachmentActions
-	Attachments *postgres.RoutedAttachments
-	Archives    *postgres.RoutedArchives
-	Jobs        *postgres.RoutedJobs
+	Router         *shards.Router
+	Requests       *postgres.RoutedRepository
+	Reads          *postgres.RoutedReads
+	Projections    *postgres.RoutedProjections
+	Owners         *postgres.RoutedOwnerServices
+	Uploads        *postgres.RoutedUploads
+	Economy        *postgres.RoutedEconomy
+	Actions        *postgres.RoutedAttachmentActions
+	Attachments    *postgres.RoutedAttachments
+	Archives       *postgres.RoutedArchives
+	Jobs           *postgres.RoutedJobs
+	ResourceOwners *postgres.ResourceOwners
 }
 
 func NewRepositories(router *shards.Router, directory access.Directory, journal security.Keyring) (*Repositories, error) {
@@ -54,6 +55,9 @@ func NewRepositories(router *shards.Router, directory access.Directory, journal 
 		return nil, err
 	}
 	if r.Jobs, err = postgres.NewRoutedJobs(router); err != nil {
+		return nil, err
+	}
+	if r.ResourceOwners, err = postgres.NewResourceOwners(router); err != nil {
 		return nil, err
 	}
 	return r, nil

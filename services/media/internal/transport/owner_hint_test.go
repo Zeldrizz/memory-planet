@@ -43,12 +43,24 @@ func TestMediaOwnerHintIsCanonicalAndUnambiguous(t *testing.T) {
 func TestMediaAccessClientsBindBothOwnerAndResource(t *testing.T) {
 	owner, id := uuid.NewString(), uuid.NewString()
 	for _, operation := range []string{"content", "transfer"} {
-		for _, outcome := range []string{"valid", "wrong-owner", "wrong-resource", "failed-response", "invalid-owner"} {
+		outcomes := []string{"valid", "wrong-owner", "wrong-resource", "failed-response", "invalid-owner"}
+		if operation == "content" {
+			outcomes = append(outcomes, "legacy-owner")
+		}
+		for _, outcome := range outcomes {
 			t.Run(operation+"/"+outcome, func(t *testing.T) {
 				var calls atomic.Int64
+				selected := owner
+				switch outcome {
+				case "invalid-owner":
+					selected = "invalid"
+				case "legacy-owner":
+					selected = ""
+				}
 				api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					calls.Add(1)
-					if r.URL.Query().Get("owner_id") != owner || r.Header.Get("Authorization") != "Bearer delegated" {
+					if r.URL.Query().Get("owner_id") != selected ||
+						(selected == "" && r.URL.Query().Has("owner_id")) || r.Header.Get("Authorization") != "Bearer delegated" {
 						t.Error("owner or delegation lost", r.URL.Path)
 					}
 					fence := attachment.Fence{OwnerID: owner, AssetID: id, UploadID: id}
@@ -75,10 +87,6 @@ func TestMediaAccessClientsBindBothOwnerAndResource(t *testing.T) {
 				}))
 				defer api.Close()
 				client := MemoryAccess{RPC: servicehttp.RPC{HTTP: api.Client(), Endpoint: api.URL}}
-				selected := owner
-				if outcome == "invalid-owner" {
-					selected = ""
-				}
 				var returned string
 				var err error
 				if operation == "content" {
@@ -88,7 +96,7 @@ func TestMediaAccessClientsBindBothOwnerAndResource(t *testing.T) {
 					proof, e := client.Access(t.Context(), "delegated", id, selected, true)
 					returned, err = proof.Fence.OwnerID, e
 				}
-				if outcome == "valid" {
+				if outcome == "valid" || outcome == "legacy-owner" {
 					if err != nil || returned != owner {
 						t.Fatal(returned, err)
 					}

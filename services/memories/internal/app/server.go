@@ -31,11 +31,16 @@ func (p uploadProof) ProveUploadPreparation(ctx context.Context, id string, stat
 func (r *Repositories) Server(cfg config.Config, clients *Clients, logger *slog.Logger) transport.Server {
 	authority := access.Service{Directory: clients.Identity, Relations: r.Reads}
 	archiveAuthority := exports.HTTPAuthority{RPC: clients.Archives}
+	var legacy transport.ResourceOwnerLookup
+	if cfg.LegacyReferenceLookup {
+		legacy = r.ResourceOwners
+	}
 	return transport.Server{
-		Creations: observability.NewCreations(telemetry.Default().Registry),
-		Audit:     r.Owners,
-		Imports:   imports.Service{Files: r.Archives, Repository: r.Archives, Identity: clients.Identity, Authority: archiveAuthority, Epoch: cfg.Epoch},
-		Exports:   exports.Service{Repository: r.Archives, Identity: clients.Identity, Authority: archiveAuthority, Epoch: cfg.Epoch},
+		LegacyOwners: legacy,
+		Creations:    observability.NewCreations(telemetry.Default().Registry),
+		Audit:        r.Owners,
+		Imports:      imports.Service{Files: r.Archives, Repository: r.Archives, Identity: clients.Identity, Authority: archiveAuthority, Epoch: cfg.Epoch},
+		Exports:      exports.Service{Repository: r.Archives, Identity: clients.Identity, Authority: archiveAuthority, Epoch: cfg.Epoch},
 		Map: mapread.Service{Access: authority, Index: mapread.HTTPIndex{RPC: clients.Discovery}, Keys: cfg.Keys.Cursor,
 			Within: func(ctx context.Context, snapshot access.Snapshot, owners []string, fn func(mapread.Repository) error) error {
 				port, err := r.Reads.MapRequest(snapshot, owners)

@@ -78,6 +78,7 @@ func Run(ctx context.Context, cfg config.Config, repo *app.Repositories, clients
 	group, work := errgroup.WithContext(ctx)
 	group.Go(func() error { return runner.Run(work) })
 	group.Go(func() error { return repo.Requests.Run(work, logger) })
+	group.Go(func() error { return repo.ResourceOwners.Run(work, logger) })
 	group.Go(func() error { return runOutbox(work, relay, logger) })
 	group.Go(func() error { return consumeMediaReady(work, stream, repo, cfg.Epoch, logger) })
 	return group.Wait()
