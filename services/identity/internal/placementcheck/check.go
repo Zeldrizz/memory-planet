@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,18 +54,18 @@ func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.C
 		return Result{}, errors.New("placement verification deadline required")
 	}
 	endpoints := catalog.Endpoints()
-	shardIndex := make(map[string]int, len(endpoints))
-	for i, endpoint := range endpoints {
-		shardIndex[endpoint.ID] = i
+	checks := placementQueries()
+	expected := make(map[string][]digest, len(endpoints))
+	for _, endpoint := range endpoints {
+		expected[endpoint.ID] = make([]digest, len(checks))
 	}
-	expected := make([][len(checks)]digest, len(endpoints))
 	err = snapshot(ctx, sourceDSN, func(tx pgx.Tx) error {
 		if err := verifyFrozenSource(ctx, tx, sourceSet, catalog.Epoch()); err != nil {
 			return err
 		}
 		for i, check := range checks {
 			err := scan(ctx, tx, catalog, check, true, func(shard string, row []byte) error {
-				expected[shardIndex[shard]][i].add(row)
+				expected[shard][i].add(row)
 				return nil
 			})
 			if err != nil {
@@ -80,7 +79,7 @@ func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.C
 	}
 
 	result := Result{Shards: len(endpoints), Rows: make(map[string]uint64, len(checks))}
-	for i, endpoint := range endpoints {
+	for _, endpoint := range endpoints {
 		dsn, err := shards.EndpointDSN(catalog, directory, endpoint.ID)
 		if err != nil {
 			return Result{}, err
@@ -105,7 +104,7 @@ func Compare(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.C
 				if err != nil {
 					return err
 				}
-				if !actual.equal(expected[i][j]) {
+				if !actual.equal(expected[endpoint.ID][j]) {
 					return fmt.Errorf("%s differs from source snapshot", check.name)
 				}
 				result.Rows[check.name] += actual.rows
@@ -258,8 +257,8 @@ func scan(ctx context.Context, tx pgx.Tx, catalog *shards.Catalog, check query, 
 
 func routeRow(catalog *shards.Catalog, kind, key string, tokenHash []byte) (shards.Route, error) {
 	switch kind {
-	case "owner":
-		return catalog.Owner(key)
+	case "owner", "digest-bucket":
+		return legacyRoute(catalog, key, kind == "digest-bucket")
 	case "email", "handle":
 		bucket, err := registration.PrincipalBucket(kind, key)
 		if err != nil {
@@ -274,11 +273,4 @@ func routeRow(catalog *shards.Catalog, kind, key string, tokenHash []byte) (shar
 		}
 		return catalog.Bucket(bucket)
 	}
-}
-
-func ownerRows(table, key, order, projection string) query {
-	statement := fmt.Sprintf(`SELECT 'owner',t.%s::text,NULL::bytea,
-		sha256(convert_to((%s)::text,'UTF8'))
-		FROM app.%s AS t ORDER BY %s`, key, projection, table, order)
-	return query{name: strings.ReplaceAll(table, "_", " "), source: statement, target: statement}
 }

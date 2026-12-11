@@ -10,6 +10,7 @@ type importTable struct {
 	schema, name, owner string
 	key, columns        []string
 	projection          string
+	targetProjection    string
 	bucket              bool
 	identity            bool
 }
@@ -23,6 +24,16 @@ func (t importTable) definition() shardstage.Table {
 }
 
 func (t importTable) qualified() string { return t.definition().Qualified() }
+
+// Rows return a routing key and the row payload, including any transformation
+// needed to interpret the frozen source.
+func (t importTable) rows(projection string) string {
+	if projection != "" {
+		return projection
+	}
+	return "SELECT r." + t.owner + "::text,to_jsonb(r) FROM (SELECT " +
+		strings.Join(t.columns, ",") + " FROM " + t.qualified() + ") AS r"
+}
 
 var accountTables = []importTable{
 	table("users", "id", "id", `

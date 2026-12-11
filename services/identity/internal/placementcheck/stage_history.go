@@ -37,11 +37,12 @@ func deletionParticipants() importTable {
 	t.projection = `SELECT workflow.owner_id::text,to_jsonb(p)
 		FROM app.account_deletion_participants AS p
 		JOIN app.account_deletions AS workflow ON workflow.id=p.workflow_id`
+	t.targetProjection = t.projection
 	return t
 }
 
 func adminAudit() importTable {
-	t := table("account_admin_audit", "", "entry_id", `
+	t := table("account_admin_audit", "actor_id", "entry_id", `
 		entry_id id actor_id target_id action reason previous_limit_bytes limit_bytes created_at`)
 	t.identity = true
 	// Upgrade the historical integer ID to the stable public cursor ID. Include
@@ -62,7 +63,7 @@ const quotaJobJoin = `FROM app.jobs AS j LEFT JOIN app.admin_commands AS c
 	ON j.kind='ADMIN_QUOTA' AND j.aggregate_type='admin_command' AND c.id=j.aggregate_id`
 
 func jobHistory() importTable {
-	t := table("jobs", "", "id", `
+	t := table("jobs", "owner_id", "id", `
 		id owner_id kind aggregate_type aggregate_id aggregate_generation dedupe_key payload_version payload
 		sensitive_payload_encrypted sensitive_payload_key_id state attempt_count max_attempts available_at lease_token
 		lease_until heartbeat_at last_error_code created_at updated_at correlation_id`)
@@ -75,6 +76,8 @@ func jobAttempts() importTable {
 		id job_id attempt_no lease_token worker_role started_at finished_at outcome error_code`)
 	t.projection = "SELECT " + quotaJobOwner + "::text,to_jsonb(attempt) " + quotaJobJoin +
 		" JOIN app.job_attempts AS attempt ON attempt.job_id=j.id"
+	t.targetProjection = `SELECT j.owner_id::text,to_jsonb(attempt)
+		FROM app.job_attempts AS attempt JOIN app.jobs AS j ON j.id=attempt.job_id`
 	return t
 }
 
@@ -82,6 +85,7 @@ func rateHistory() importTable {
 	t := table("rate_limits", "", "key_hash window_start", "key_hash window_start hits")
 	t.bucket = true
 	t.projection = `SELECT encode(key_hash,'hex'),to_jsonb(r) FROM app.rate_limits AS r`
+	t.targetProjection = t.projection
 	return t
 }
 
