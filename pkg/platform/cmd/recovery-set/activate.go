@@ -38,12 +38,15 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 	confirmOnly := flags.Bool("confirm-only", false, "inspect every primary against already saved ENABLED receipts without altering database state")
 	catalogues := flags.String("catalogue-config", "", "private source catalogues and passwords for the recovered SQL endpoints")
 	catalogueOutput := flags.String("catalogue-output", "", "new private Kubernetes Secret list for confirmed primaries")
+	verifyPoolers := flags.Bool("verify-poolers", false, "verify application routes through the recovered transaction poolers")
 	timeout := flags.Duration("timeout", 30*time.Minute, "total deadline for database activation")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *config == "" || *timeout <= 0 {
 		return errors.New("private activation configuration and positive timeout required")
 	}
-	if (*catalogues == "") != (*catalogueOutput == "") || *catalogues != "" && !*confirmOnly {
-		return errors.New("catalogue generation requires --confirm-only, --catalogue-config and --catalogue-output")
+	buildCatalogues := *catalogueOutput != ""
+	if (buildCatalogues || *verifyPoolers) != (*catalogues != "") ||
+		*catalogues != "" && !*confirmOnly || buildCatalogues && *verifyPoolers {
+		return errors.New("use --confirm-only and --catalogue-config with exactly one of --catalogue-output and --verify-poolers")
 	}
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
@@ -79,22 +82,31 @@ func runActivation(parent context.Context, args []string, output io.Writer) erro
 		if err != nil {
 			return err
 		}
+		result := map[string]any{
+			"restore_id": plan.Stamp.RestoreID, "confirmed_primaries": len(fresh), "application_opened": false,
+		}
 		if *catalogues != "" {
 			var inputs recoveryset.RuntimeCatalogueConfig
 			if err := recoveryset.DecodePrivate(*catalogues, &inputs); err != nil {
 				return err
 			}
-			bundle, err := verified.RuntimeCatalogues(plan, fresh, inputs)
-			if err != nil {
-				return err
-			}
-			if err := recoveryset.Publish(*catalogueOutput, bundle); err != nil {
-				return err
+			if *verifyPoolers {
+				count, err := verified.VerifyRuntimePoolers(ctx, plan, fresh, inputs)
+				if err != nil {
+					return err
+				}
+				result["verified_poolers"] = count
+			} else {
+				bundle, err := verified.RuntimeCatalogues(plan, fresh, inputs)
+				if err != nil {
+					return err
+				}
+				if err := recoveryset.Publish(*catalogueOutput, bundle); err != nil {
+					return err
+				}
 			}
 		}
-		return json.NewEncoder(output).Encode(map[string]any{
-			"restore_id": plan.Stamp.RestoreID, "confirmed_primaries": len(fresh), "application_opened": false,
-		})
+		return json.NewEncoder(output).Encode(result)
 	}
 	var receipts map[string]wire.ActivationReceipt
 	for _, step := range []activationStep{{"prepare", "PREPARED"}, {"release", "RELEASED"}, {"enable", "ENABLED"}} {
