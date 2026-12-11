@@ -17,9 +17,22 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 	return shardstage.Copy(ctx, sourceDSN, sourceSet, catalog, directory, plan(catalog.Epoch()))
 }
 
-// Verify checks that all projected rows still match the frozen source.
-func Verify(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (map[string]uint64, error) {
-	return shardstage.Verify(ctx, sourceDSN, sourceSet, catalog, directory, plan(catalog.Epoch()))
+// Verify checks the rows and any selected cards within the same snapshots.
+func Verify(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string, samples ...CardSample) (map[string]uint64, error) {
+	verification := plan(catalog.Epoch())
+	if len(samples) > 0 {
+		verification.BeforeCopy = func(ctx context.Context, source pgx.Tx, primaries map[string]pgx.Tx) error {
+			if err := checkLibrary(ctx, source, primaries); err != nil {
+				return err
+			}
+			return checkCardSamples(ctx, source, primaries, catalog, samples)
+		}
+	}
+	counts, err := shardstage.Verify(ctx, sourceDSN, sourceSet, catalog, directory, verification)
+	if err == nil && len(samples) > 0 {
+		counts["card_samples"] = uint64(len(samples))
+	}
+	return counts, err
 }
 
 func plan(epoch string) shardstage.Plan {

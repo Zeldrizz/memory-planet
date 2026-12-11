@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -83,9 +84,27 @@ func TestLegacyCardReadParityAfterSharding(t *testing.T) {
 	if _, err := librarystage.Copy(ctx, sourceDSN, set.SetID, catalog, directory); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory); err != nil {
-		t.Fatal(err)
+	samples := []librarystage.CardSample{
+		{OwnerID: owner, MemoryID: entry.memory, ViewerID: owner, Expect: "edit"},
+		{OwnerID: owner, MemoryID: entry.memory, ViewerID: editor, Expect: "edit"},
+		{OwnerID: owner, MemoryID: entry.memory, ViewerID: viewer, Expect: "read"},
+		{OwnerID: owner, MemoryID: entry.memory, ViewerID: blocked, Expect: "hidden"},
+		{OwnerID: owner, MemoryID: entry.memory, ViewerID: stranger, Expect: "hidden"},
 	}
+	if counts, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory, samples...); err != nil || counts["card_samples"] != uint64(len(samples)) {
+		t.Fatal("read-only card checks did not verify all samples", counts, err)
+	}
+	var mismatch *librarystage.CardMismatch
+	wrong := samples[2]
+	wrong.Expect = "edit"
+	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory, wrong); !errors.As(err, &mismatch) || mismatch.Error() != "memory card sample 1: expected edit access, source returned read" {
+		t.Fatal("read-only verification accepted an incorrect expected role", err)
+	}
+	stageExec(t, ctx, targets[0], `UPDATE app.collection_members SET role='editor' WHERE collection_id=$1 AND user_id=$2`, entry.album, viewer)
+	if _, err := librarystage.Verify(ctx, sourceDSN, set.SetID, catalog, directory, samples[2]); !errors.As(err, &mismatch) || mismatch.Error() != "memory card sample 1: target card or permissions differ from source" {
+		t.Fatal("read-only verification accepted an expanded target role", err)
+	}
+	stageExec(t, ctx, targets[0], `UPDATE app.collection_members SET role='viewer' WHERE collection_id=$1 AND user_id=$2`, entry.album, viewer)
 
 	// The temporary fixture alone opens its runtime login so reads go through
 	// the same router and permission preparation as a real service request.
