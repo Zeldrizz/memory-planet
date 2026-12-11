@@ -1,0 +1,64 @@
+{{- if .Values.gateway.enabled }}
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: memoryplanet-public
+  namespace: {{ .Values.gateway.namespace }}
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port: {number: 80, name: http, protocol: HTTP}
+      hosts: [{{ .Values.gateway.hostname | quote }}]
+      tls:
+        httpsRedirect: true
+    - port: {number: 443, name: https, protocol: HTTPS}
+      hosts: [{{ .Values.gateway.hostname | quote }}]
+      tls:
+        mode: SIMPLE
+        credentialName: {{ .Values.gateway.credentialSecret }}
+        minProtocolVersion: TLSV1_3
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: memoryplanet-public
+  namespace: {{ .Release.Namespace }}
+spec:
+  hosts: [{{ .Values.gateway.hostname | quote }}]
+  gateways: [{{ printf "%s/memoryplanet-public" .Values.gateway.namespace | quote }}]
+  http:
+    - route:
+        - destination:
+            host: web-bff.{{ .Release.Namespace }}.svc.cluster.local
+            port: {number: 8080}
+      # Streaming media can outlive an ordinary API request. The BFF and its
+      # internal clients retain their own cancellation and operation deadlines.
+      timeout: 0s
+      retries: {attempts: 0}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: web-bff-mesh
+  namespace: {{ .Release.Namespace }}
+spec:
+  host: web-bff.{{ .Release.Namespace }}.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: application-mesh
+  namespace: {{ .Release.Namespace }}
+spec:
+  mtls:
+    mode: STRICT
+  # Prometheus runs outside the mesh. Its read-only diagnostics traffic is
+  # restricted to the monitoring namespace by the application NetworkPolicy.
+  portLevelMtls:
+    9090:
+      mode: DISABLE
+{{- end }}

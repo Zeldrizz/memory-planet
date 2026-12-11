@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "environment",
+    "region",
+    "zone",
+    "deploymentRevision",
+    "image",
+    "imagePullSecrets",
+    "existingTLSSecret",
+    "loadBalancerIP",
+    "storage",
+    "resources"
+  ],
+  "properties": {
+    "environment": {
+      "enum": [
+        "dev",
+        "prod"
+      ]
+    },
+    "region": {
+      "enum": [
+        "ru-6",
+        "ru-1"
+      ]
+    },
+    "zone": {
+      "enum": [
+        "ru-6a",
+        "ru-6b",
+        "ru-6c",
+        "ru-1a"
+      ]
+    },
+    "deploymentRevision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "image": {
+      "type": "object",
+      "required": [
+        "repository",
+        "tag",
+        "pullPolicy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "latest",
+              "local"
+            ]
+          }
+        },
+        "pullPolicy": {
+          "enum": [
+            "IfNotPresent",
+            "Always"
+          ]
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "existingTLSSecret": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$"
+    },
+    "loadBalancerIP": {
+      "type": "string",
+      "format": "ipv4"
+    },
+    "storage": {
+      "type": "object",
+      "required": [
+        "className",
+        "size"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "className": {
+          "const": "fast-retain"
+        },
+        "size": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(Gi|Ti)$"
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "required": [
+        "requests",
+        "limits"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory",
+            "ephemeral-storage"
+          ],
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "ephemeral-storage": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory",
+            "ephemeral-storage"
+          ],
+          "properties": {
+            "cpu": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "memory": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "ephemeral-storage": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "region": {
+            "const": "ru-1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "zone": {
+            "const": "ru-1a"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "zone": {
+            "enum": [
+              "ru-6a",
+              "ru-6b",
+              "ru-6c"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

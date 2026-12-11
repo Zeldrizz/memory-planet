@@ -1,0 +1,177 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": [
+    "name",
+    "image",
+    "existingEnvSecret",
+    "existingKeysSecret",
+    "existingTLSSecret",
+    "resources"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "image": {
+      "type": "object",
+      "required": [
+        "repository",
+        "tag"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "latest",
+              "local"
+            ]
+          }
+        }
+      }
+    },
+    "existingEnvSecret": {
+      "type": "string",
+      "minLength": 1
+    },
+    "existingKeysSecret": {
+      "type": "string"
+    },
+    "existingTLSSecret": {
+      "type": "string",
+      "minLength": 1
+    },
+    "autoscaling": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "minReplicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxReplicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cpuTarget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 70
+    },
+    "scratch": {
+      "type": "object",
+      "required": [
+        "sizeLimit"
+      ],
+      "properties": {
+        "sizeLimit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(Mi|Gi)$"
+        },
+        "storageClassName": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9][a-z0-9.-]{0,62}$"
+        }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "keyFiles": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+      }
+    },
+    "progressDeadlineSeconds": {
+      "type": "integer",
+      "minimum": 600,
+      "maximum": 3600
+    },
+    "existingShardSecret": {
+      "type": "string",
+      "pattern": "^$|^[a-z0-9][a-z0-9.-]{0,62}$"
+    },
+    "deploymentRevision": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "existingKeysSecret": {
+            "minLength": 1
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "keyFiles"
+        ],
+        "properties": {
+          "keyFiles": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "existingKeysSecret": {
+            "maxLength": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "keyFiles": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

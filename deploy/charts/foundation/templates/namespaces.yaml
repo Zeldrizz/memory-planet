@@ -1,0 +1,20 @@
+{{- range $name, $settings := .Values.namespaces }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+    memoryplanet.io/environment: {{ $.Values.environment }}
+    memoryplanet.io/region: {{ $.Values.region }}
+    pod-security.kubernetes.io/enforce: {{ $settings.security }}
+    pod-security.kubernetes.io/enforce-version: v1.36
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.36
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.36
+    istio-injection: {{ ternary "enabled" "disabled" $settings.injection }}
+{{- end }}

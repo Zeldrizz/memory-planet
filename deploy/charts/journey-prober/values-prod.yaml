@@ -1,0 +1,31 @@
+image:
+  repository: ghcr.io/zeldrizz/memory-planet-journey-prober
+  tag: 1.0.0
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+configSecret: journey-control
+controlNamespace: 89ef5eb7-4c8f-5e79-bda0-cebe83c21586
+deploymentRevision: initial
+storage:
+  storageClassName: fast-retain
+  size: 1Gi
+nodeSelector:
+  memoryplanet.io/workload: data
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+    ephemeral-storage: 16Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+    ephemeral-storage: 32Mi
+preparationResources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+    ephemeral-storage: 16Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+    ephemeral-storage: 32Mi

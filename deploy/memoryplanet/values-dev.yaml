@@ -1,0 +1,656 @@
+web-bff:
+  name: web-bff
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-web-bff
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8080
+  existingEnvSecret: web-bff-env
+  existingTLSSecret: web-bff-tls
+  existingKeysSecret: web-bff-keys
+  env:
+    MP_LISTEN: :8080
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_PUBLIC_ORIGIN: https://memoryplanet.dev.example.org
+    MP_SECURE_COOKIES: 'true'
+    MP_WEB_DIR: /app/web
+    MP_COOKIE_NAME: mp_session
+    MP_CURSOR_KEYS_FILE: /run/keys/cursor.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - cursor.json
+identity:
+  name: identity
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-identity
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: identity-env
+  existingTLSSecret: identity-tls
+  existingKeysSecret: identity-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  - signing-key.pem
+  existingShardSecret: identity-shards
+memories:
+  name: memories
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-memories
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: memories-env
+  existingTLSSecret: memories-tls
+  existingKeysSecret: memories-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  existingShardSecret: memories-shards
+media:
+  name: media
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-media
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: media-env
+  existingTLSSecret: media-tls
+  existingKeysSecret: media-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  existingShardSecret: media-shards
+discovery:
+  name: discovery
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-discovery
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: discovery-env
+  existingTLSSecret: discovery-tls
+  existingKeysSecret: discovery-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_REDIS_MODE: single
+    MP_REDIS_ADDRESSES: redis-ru-6b-0.redis-headless.memoryplanet-data.svc.cluster.local:6379
+    MP_REDIS_PASSWORD_FILE: /run/keys/redis-password
+    MP_REDIS_CACHE_KEY_FILE: /run/keys/redis-cache-key
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+    MP_GEONAMES_SHA256: 75f912ddb8d04f9d3d053523b2878ee7c3cb161a3b6884469ea059636b37b37c
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - redis-password
+  - redis-cache-key
+  existingShardSecret: discovery-shards
+archives:
+  name: archives
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-archives
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: archives-env
+  existingTLSSecret: archives-tls
+  existingKeysSecret: ''
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles: []
+  existingShardSecret: archives-shards
+privacy-journal:
+  name: privacy-journal
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-privacy-journal
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args: []
+  replicaCount: 1
+  service:
+    enabled: true
+    port: 8443
+  existingEnvSecret: privacy-journal-env
+  existingTLSSecret: privacy-journal-tls
+  existingKeysSecret: privacy-journal-config
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_JOURNAL_MODE: coordinator
+    MP_JOURNAL_REPLICAS_FILE: /run/keys/replicas.json
+    MP_JOURNAL_WITNESS_FILE: /run/keys/witness.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - replicas.json
+  - witness.json
+  - witness-credentials.json
+  progressDeadlineSeconds: 2100
+  nodeSelector:
+    memoryplanet.io/workload: data
+  scratch:
+    sizeLimit: 2Gi
+    storageClassName: scratch-delete
+identity-worker:
+  name: identity-worker
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-identity
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: identity-env
+  existingTLSSecret: identity-tls
+  existingKeysSecret: identity-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  existingShardSecret: identity-shards
+memories-worker:
+  name: memories-worker
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-memories
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: memories-env
+  existingTLSSecret: memories-tls
+  existingKeysSecret: memories-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  existingShardSecret: memories-shards
+discovery-projector:
+  name: discovery-projector
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-discovery
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: discovery-env
+  existingTLSSecret: discovery-tls
+  existingKeysSecret: ''
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+    MP_GEONAMES_SHA256: 75f912ddb8d04f9d3d053523b2878ee7c3cb161a3b6884469ea059636b37b37c
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles: []
+  existingShardSecret: discovery-shards
+media-control:
+  name: media-control
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-media
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - control-worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: media-env
+  existingTLSSecret: media-tls
+  existingKeysSecret: media-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+    MP_REPLICATION_CONFIG_FILE: /run/keys/replication.json
+  resources:
+    requests:
+      cpu: 500m
+      memory: 384Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 768Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  - replication.json
+  existingShardSecret: media-shards
+media-transfer:
+  name: media-transfer
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-media
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - transfer-worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: media-env
+  existingTLSSecret: media-tls
+  existingKeysSecret: media-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+      ephemeral-storage: 3Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  keyFiles:
+  - keys.json
+  existingShardSecret: media-shards
+media-codec:
+  name: media-codec
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-media-codec
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - codec-worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: media-env
+  existingTLSSecret: media-tls
+  existingKeysSecret: media-keys
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_SCRATCH_DIR: /tmp
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 1000m
+      memory: 1024Mi
+      ephemeral-storage: 9Gi
+    limits:
+      cpu: 2000m
+      memory: 4096Mi
+      ephemeral-storage: 9Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  sandbox:
+    enabled: true
+  scratch:
+    sizeLimit: 8Gi
+  keyFiles:
+  - keys.json
+  existingShardSecret: media-shards
+archives-worker:
+  name: archives-worker
+  image:
+    repository: ghcr.io/zeldrizz/memory-planet-archives-worker
+    tag: 1.0.0
+    pullPolicy: IfNotPresent
+  args:
+  - worker
+  replicaCount: 1
+  service:
+    enabled: false
+    port: 8443
+  existingEnvSecret: archives-env
+  existingTLSSecret: archives-tls
+  existingKeysSecret: ''
+  env:
+    MP_LISTEN: :8443
+    MP_TLS_CERT_FILE: /run/tls/tls.crt
+    MP_TLS_KEY_FILE: /run/tls/tls.key
+    MP_TLS_CA_FILE: /run/tls/ca.crt
+    MP_SCRATCH_DIR: /tmp
+    MP_DATABASE_MAX_CONNS_PER_SHARD: '4'
+    MP_SHARD_CATALOG_FILE: /run/shards/catalog.json
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1024Mi
+      ephemeral-storage: 17Gi
+    limits:
+      cpu: 2000m
+      memory: 2048Mi
+      ephemeral-storage: 17Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 1
+    cpuTarget: 70
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  topology:
+    enabled: false
+  sandbox:
+    enabled: true
+  scratch:
+    sizeLimit: 16Gi
+  keyFiles: []
+  existingShardSecret: archives-shards
+journalCheckpoint:
+  enabled: true
+  schedule: 0 */6 * * *
+  goMaxProcs: 1
+  workspace: 2Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+      ephemeral-storage: 64Mi
+    limits:
+      cpu: '1'
+      memory: 768Mi
+      ephemeral-storage: 128Mi
+  existingConfigSecret: privacy-journal-control
+gateway:
+  enabled: true
+  namespace: istio-ingress
+  hostname: memoryplanet.dev.example.org
+  credentialSecret: memoryplanet-public-tls

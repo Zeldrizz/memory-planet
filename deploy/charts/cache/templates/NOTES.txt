@@ -1,0 +1,10 @@
+{{- if eq .Values.role "common" }}
+Configuration and services are ready. Install each configured zone release,
+then the bootstrap release. Existing credentials and workload certificates
+must be prepared before the zone pods can start.
+{{- else if eq .Values.role "zone" }}
+Redis nodes for {{ .Values.zone }} are managed by this release. Upgrade zones
+sequentially; wait for its recovery hook before changing the next zone.
+{{- else }}
+The bootstrap hook initializes or verifies the complete native cache topology.
+{{- end }}

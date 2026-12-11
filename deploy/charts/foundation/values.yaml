@@ -1,0 +1,8 @@
+environment: dev
+namespaces: {}
+storage:
+  name: fast-retain
+  type: fast2.ru-6
+  zones:
+  - ru-6b
+region: ru-6

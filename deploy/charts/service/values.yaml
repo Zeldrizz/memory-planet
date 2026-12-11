@@ -1,0 +1,47 @@
+name: ''
+image:
+  repository: ghcr.io/zeldrizz/memory-planet
+  tag: 1.0.0
+  pullPolicy: IfNotPresent
+args: []
+replicaCount: 1
+service:
+  enabled: true
+  port: 8443
+diagnosticsPort: 9090
+env: {}
+existingEnvSecret: ''
+existingKeysSecret: ''
+existingShardSecret: ""
+existingTLSSecret: ''
+resources:
+  requests:
+    cpu: 500m
+    memory: 256Mi
+    ephemeral-storage: 256Mi
+  limits:
+    cpu: '1'
+    memory: 512Mi
+    ephemeral-storage: 3Gi
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 1
+  cpuTarget: 70
+pdb:
+  enabled: false
+  maxUnavailable: 1
+topology:
+  enabled: false
+nodeSelector:
+  memoryplanet.io/workload: application
+terminationGracePeriodSeconds: 90
+progressDeadlineSeconds: 600
+imagePullSecrets: []
+scratch:
+  sizeLimit: 2Gi
+  storageClassName: ''
+sandbox:
+  enabled: false
+keyFiles: []
+deploymentRevision: initial

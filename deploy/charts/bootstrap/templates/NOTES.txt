@@ -1,0 +1,6 @@
+Подготовка {{ .Values.phase }} завершена.
+Задания можно проверить командой:
+  kubectl -n {{ .Release.Namespace }} get jobs -l app.kubernetes.io/component=bootstrap
+
+Для обычного обновления схем используется initializePlacement=false.
+Миграционные Secret не подключаются к API и обработчикам.
