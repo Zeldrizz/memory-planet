@@ -29,5 +29,8 @@ func checkLibrary(ctx context.Context, tx pgx.Tx, _ map[string]pgx.Tx) error {
 	if crossOwner {
 		return errors.New("source includes cross-owner album links that need a verified reconciliation")
 	}
-	return nil
+	if err := checkPrivacy(ctx, tx); err != nil {
+		return err
+	}
+	return checkPrivacyJobs(ctx, tx)
 }
