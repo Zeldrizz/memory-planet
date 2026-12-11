@@ -44,41 +44,15 @@ flowchart LR
 
 ## Порядок запуска
 
-Сначала создаются облачные ресурсы и получаются два kubeconfig. Их пути и разные контексты указываются в параметрах platform. Доступ к закрытым API Kubernetes нужен с административного подключения к соответствующим сетям. При первоначальном `deploy_workloads=false` устанавливаются foundation и операторы обоих кластеров.
+Адреса обоих балансировщиков берутся из выхода `platform_network_inputs`
+облачного состояния. DNS-имена реплик должны указывать на эти адреса.
+В [первом плане платформы](0010-staged-deployment.md#подключение-к-кластерам-и-основа-платформы)
+те же сетевые параметры получает входной шлюз.
 
-Публичные адреса передаются из cloud-state отдельно от секретов:
-
-```bash
-terraform -chdir=infra/terraform output -json platform_network_inputs \
-  > "$MP_RELEASE_DIR/network.tfvars.json"
-```
-
-DNS-имена реплик из закрытых входных параметров должны разрешаться в эти адреса. После [сборки первоначальной конфигурации](0010-staged-deployment.md#закрытая-конфигурация-первоначального-запуска) загружаются два набора:
-
-```bash
-terraform -chdir=infra/terraform output -json storage_release_inputs \
-  > "$MP_RELEASE_DIR/cloud-storage.json"
-
-python3 deploy/bootstrap/release.py apply \
-  --environment prod --authority "$MP_AUTHORITY_DIR" \
-  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
-  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
-  --context "$KUBE_CONTEXT"
-
-python3 deploy/bootstrap/release.py apply \
-  --environment prod --authority "$MP_AUTHORITY_DIR" \
-  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
-  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
-  --context "$REGIONAL_KUBE_CONTEXT" --peer-region ru-1
-
-terraform -chdir=infra/platform plan \
-  -var-file=envs/prod.tfvars \
-  -var-file="$MP_RELEASE_DIR/platform.tfvars.json" \
-  -var-file="$MP_RELEASE_DIR/network.tfvars.json" \
-  -var="deploy_workloads=true"
-```
-
-Первая команда передает конфигурацию приложения и реплики ru-6 основному кластеру. Вторая передает только конфигурацию реплики ru-1 второму кластеру. Готовый план проверяется перед применением. Прикладной релиз зависит от успешной готовности обеих реплик. Обычный последующий выпуск использует `initialize_placement=false`.
+После готовности foundation реплики получают Secret через свои kubeconfig.
+Подробный [порядок загрузки Secret и планирования приложения](0010-staged-deployment.md#закрытая-конфигурация-первоначального-запуска)
+описан в инструкции выпуска. Прикладной релиз зависит от готовности обеих
+региональных реплик журнала.
 
 ## Мониторинг и проверки
 

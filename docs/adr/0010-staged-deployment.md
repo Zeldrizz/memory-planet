@@ -36,6 +36,53 @@ flowchart TD
 
 Пользовательские проверки включаются отдельным этапом после запуска приложения и подтверждения контрольных аккаунтов: `deploy_journey_prober=true`. Конфигурация загружается в Secret `journey-control` пространства `monitoring`. [Подготовка набора, сохранение годовых итогов и восстановление](0011-calendar-journey-totals.md) описаны отдельно.
 
+## Подключение к кластерам и основа платформы
+
+Пример ниже для prod. Сначала подготовьте [бакеты и роли](0013-object-storage-permissions.md),
+примените облачный план и скачайте kubeconfig обоих MKS. Пути и имена
+контекстов должны совпадать с [профилем prod](../../infra/platform/envs/prod.tfvars).
+Для dev используйте файлы и контексты соответствующего профиля. Машине,
+где выполняются команды, нужен доступ к приватному API обоих кластеров.
+[Подключение к MKS](https://docs.selectel.ru/managed-kubernetes/clusters/connect-to-cluster/).
+
+```bash
+umask 077
+export MP_PLATFORM_DIR="$HOME/.config/memoryplanet"
+export MP_NETWORK_INPUTS="$MP_PLATFORM_DIR/network-prod.tfvars.json"
+export MP_PRIMARY_KUBECONFIG="$HOME/.kube/memoryplanet-prod.yaml"
+export MP_REGIONAL_KUBECONFIG="$HOME/.kube/memoryplanet-prod-regional.yaml"
+export KUBE_CONTEXT=memoryplanet-prod
+export REGIONAL_KUBE_CONTEXT=memoryplanet-prod-regional
+
+install -d -m 700 "$MP_PLATFORM_DIR"
+kubectl --kubeconfig "$MP_PRIMARY_KUBECONFIG" --context "$KUBE_CONTEXT" get nodes
+kubectl --kubeconfig "$MP_REGIONAL_KUBECONFIG" --context "$REGIONAL_KUBE_CONTEXT" get nodes
+
+terraform -chdir=infra/terraform output -json platform_network_inputs \
+  > "$MP_NETWORK_INPUTS"
+
+terraform -chdir=infra/platform init -backend-config=envs/prod.backend.hcl
+terraform -chdir=infra/platform plan \
+  -var-file=envs/prod.tfvars \
+  -var-file="$MP_NETWORK_INPUTS" \
+  -var="deploy_workloads=false" \
+  -out="$MP_PLATFORM_DIR/foundation-prod.tfplan"
+```
+
+Включите фактические адреса из облачного state уже в первый план платформы.
+На этом этапе Service входного шлюза запрашивает закреплённый публичный IP
+у контроллера. IP из репозиторного `prod.tfvars` используется в локальных
+проверках. План foundation содержит основу платформы и операторы. После
+сверки запланированных ресурсов примените сохранённый план.
+
+```bash
+terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/foundation-prod.tfplan"
+```
+
+После готовности обоих кластеров переходите к закрытой конфигурации.
+DNS-имена реплик журнала должны указывать на соответствующие адреса
+из `platform_network_inputs`. [Региональное размещение](0012-regional-journal-placement.md).
+
 ## Подготовка данных
 
 [Релиз хранилищ](../../infra/platform/data.tf) устанавливает PostgreSQL и JetStream. Задание NATS использует отдельный операторский сертификат и команду Discovery `configure-broker`. Команда сверяет поток и объявленные постоянные подписки. Повтор сохраняет события и ACK-позиции. Отличающийся фильтр, политика подтверждений или репликация требуют явного изменения конфигурации; обычный выпуск их не перезаписывает.
@@ -55,11 +102,9 @@ CORS настраивается командой Media `configure-cors`. Ей п
 Пример подготовки из корня репозитория:
 
 ```bash
-export MP_AUTHORITY_DIR="$HOME/.config/memoryplanet/bootstrap-prod"
-export MP_RELEASE_DIR="$HOME/.config/memoryplanet/release-prod"
-export MP_INPUTS_FILE="$HOME/.config/memoryplanet/inputs-prod.json"
-
-install -d -m 700 "$HOME/.config/memoryplanet"
+export MP_AUTHORITY_DIR="$MP_PLATFORM_DIR/bootstrap-prod"
+export MP_RELEASE_DIR="$MP_PLATFORM_DIR/release-prod"
+export MP_INPUTS_FILE="$MP_PLATFORM_DIR/inputs-prod.json"
 if [ ! -e "$MP_INPUTS_FILE" ]; then
   install -m 600 deploy/bootstrap/release.example.json "$MP_INPUTS_FILE"
 fi
@@ -92,42 +137,64 @@ python3 deploy/bootstrap/release.py check \
 
 Закрытый ключ CA остаётся в каталоге bootstrap и не передаётся репликам. Готовый набор публикуется атомарно. Повтор с теми же входными параметрами сохраняет все байты; отличающийся набор останавливает команду, существующие ключи и Secret не перезаписываются.
 
-После установки foundation и проверки выбранного Kubernetes-контекста Secret загружаются отдельно:
+После установки foundation загрузите Secret по нужным kubeconfig и контекстам.
+Первый набор включает приложение и реплику ru-6. Второй включает только реплику ru-1.
 
 ```bash
 terraform -chdir=infra/terraform output -json storage_release_inputs \
   > "$MP_RELEASE_DIR/cloud-storage.json"
 
-python3 deploy/bootstrap/release.py apply \
+KUBECONFIG="$MP_PRIMARY_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
   --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$KUBE_CONTEXT"
 
+KUBECONFIG="$MP_REGIONAL_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
+  --environment prod --authority "$MP_AUTHORITY_DIR" \
+  --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
+  --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
+  --context "$REGIONAL_KUBE_CONTEXT" --peer-region ru-1
+
 terraform -chdir=infra/platform plan \
   -var-file=envs/prod.tfvars \
+  -var-file="$MP_NETWORK_INPUTS" \
   -var-file="$MP_RELEASE_DIR/platform.tfvars.json" \
-  -var-file="$MP_RELEASE_DIR/network.tfvars.json" \
-  -var="deploy_workloads=true"
+  -var="deploy_workloads=true" \
+  -out="$MP_PLATFORM_DIR/workloads-prod.tfplan"
 ```
 
-`KUBE_CONTEXT` выбирает подготовленный кластер prod. Перед созданием первого Secret проверяются окружение всех namespace и весь существующий набор. Уже совпадающие Secret сохраняются; конфликт не перезаписывается. Для обычных последующих выпусков после первоначального размещения добавляется `-var="initialize_placement=false"`.
+Перед созданием первого Secret проверяются окружение всех namespace и весь
+существующий набор. Уже совпадающие Secret сохраняются. При конфликте
+команда завершается ошибкой. После сверки плана примените его.
 
-Перед планированием загружается отдельный набор Secret во второй кластер. Передача адресов из cloud-state, настройка двух контекстов и проверка региональных реплик описаны в [решении о размещении журнала](0012-regional-journal-placement.md). Координатор обращается к их HTTPS-интерфейсу на порту 443; диагностика остается внутри кластеров.
+```bash
+terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/workloads-prod.tfplan"
+```
+
+Для обычных следующих выпусков после первоначального размещения добавляется
+`-var="initialize_placement=false"`. Пользовательские проверки включаются
+отдельным планом после подтверждения контрольных аккаунтов и загрузки
+`journey-control`. [Настройка пробера](0011-calendar-journey-totals.md#подключение-к-платформе).
 
 ## Одна конфигурация выпуска
 
-`image_registry` и `image_tag` задают собственные образы API, обработчиков и подготовки. Например, миграции Discovery, настройка NATS и работающий Discovery используют одну версию. В Helm values и Terraform variables указаны имена готовых Secret. Пароли и закрытые ключи хранятся отдельно от конфигурации релизов.
+`image_registry` и `image_tag` задают собственные образы API, обработчиков и подготовки. Например, миграции Discovery, настройка NATS и работающий Discovery используют одну версию. В Helm values и Terraform variables указаны имена готовых Secret.
+Пароли и закрытые ключи хранятся отдельно от конфигурации релизов.
 
-`geodata_sha256` одновременно передается загрузчику справочника, API и проектору Discovery. `public_hostname` формирует публичный origin BFF, CORS и маршрут входного шлюза. UUID эпохи SQL и событий задаётся одним параметром `recovery_epoch`. Команда [подготовки закрытых данных](../../deploy/bootstrap/prepare.py) создаёт его вместе с ключами и выводит как `Public recovery_epoch`. Это значение передаётся Terraform при первоначальном развёртывании и сохраняется для следующих выпусков:
+`geodata_sha256` одновременно передаётся загрузчику справочника, API
+и проектору Discovery. `public_hostname` задаёт публичный origin BFF
+и CORS, а также имя входного шлюза. UUID `recovery_epoch` создаётся
+при подготовке закрытых данных. `release.py` переносит его в
+`platform.tfvars.json`, откуда он попадает в каталоги SQL, NATS,
+миграционные задания и прикладные роли. Обычный выпуск не меняет этот
+UUID. Числовая эпоха authority/witness журнала задаётся отдельно.
 
-```bash
-terraform -chdir=infra/platform plan \
-  -var-file=envs/prod.tfvars \
-  -var "recovery_epoch=$RECOVERY_EPOCH"
-```
-
-`RECOVERY_EPOCH` содержит UUID из вывода подготовки; kubeconfig, контекст и остальные параметры выбираются для того же окружения. Если значение не передано, проверка конфигурации использует пример из профиля dev/prod. Рабочие SQL-каталоги должны содержать выбранный UUID. Он одновременно попадает в NATS, миграционные задания и все четырнадцать ролей приложения. Обычный выпуск не меняет эпоху. Числовая эпоха authority/witness журнала имеет другой смысл и задаётся отдельно в его конфигурации.
+При следующих выпусках используйте сетевой и прикладной файлы переменных
+вместе с профилем окружения. Сохраните значения переключателей уже
+включённых компонентов, включая `deploy_workloads` и
+`deploy_journey_prober`. План первого этапа предназначен для чистой
+установки.
 
 Изменение шаблонов или стандартных values меняет ревизию локального чарта. Для прикладных Deployment она попадает в аннотацию Pod, поэтому Terraform видит изменение, а Kubernetes запускает обычное обновление. Для заданий подготовки ревизия входит в имя: измененный Job создается с новым именем, без попытки заменить его неизменяемый шаблон. Если содержимое Secret изменилось при сохранении его имени, после совместимой ротации увеличивается `bootstrap_revision`. Эта версия попадает в шаблоны прикладных Pod, NATS и Redis. Перезапуск позволяет процессам загрузить новые сертификаты и учетные данные. Подготовка совместимой ротации прав на стороне хранилища остается отдельной операцией.
 

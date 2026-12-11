@@ -43,12 +43,33 @@ if [ ! -e "$MP_CLOUD_IDENTITIES" ]; then
 fi
 ```
 
-После заполнения файла и остальных параметров облака план строится с двумя наборами входных данных:
+Укажите ID облачного проекта в `MP_SELECTEL_PROJECT_ID`. В примере
+профиля ID оставлен для локальной проверки. Для prod также внесите в
+закрытый файл `map_origin_users` и `map_cdn_domain`.
+[Параметры источника карты](0018-map-origin.md).
+
+Для доступа к Selectel и политикам бакетов передайте
+`TF_VAR_cloud_account`, `TF_VAR_cloud_username`,
+`TF_VAR_cloud_password`, `TF_VAR_s3_access_key` и
+`TF_VAR_s3_secret_key`. Удалённый backend использует готовый бакет
+состояния и пару `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
+Настройки бакета берутся из `envs/prod.backend.hcl`. Подготовленный
+план хранится рядом с закрытыми параметрами.
 
 ```bash
+terraform -chdir=infra/terraform init -backend-config=envs/prod.backend.hcl
 terraform -chdir=infra/terraform plan \
   -var-file=envs/prod.tfvars \
-  -var-file="$MP_CLOUD_IDENTITIES"
+  -var-file="$MP_CLOUD_IDENTITIES" \
+  -var="project_id=$MP_SELECTEL_PROJECT_ID" \
+  -out="$HOME/.config/memoryplanet/cloud-prod.tfplan"
+```
+
+После проверки окружения, ресурсов и квот примените сохранённый план
+и получите kubeconfig обоих кластеров для установки платформы.
+
+```bash
+terraform -chdir=infra/terraform apply "$HOME/.config/memoryplanet/cloud-prod.tfplan"
 ```
 
 Выдача ключей и назначение ролей выполняются по [инструкции Selectel](https://docs.selectel.ru/en/account/manage-keys/). В закрытые параметры первоначального выпуска попадают ключи соответствующих рабочих пользователей. Ключ `manager` туда не копируется.

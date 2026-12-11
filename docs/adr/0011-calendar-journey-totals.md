@@ -141,7 +141,8 @@ journey-prober restore-annual \
 После запуска приложения создаются два обычных аккаунта и подтверждаются их адреса. Их ID и пароли, публичный origin, разрешённые S3-origin и параметры резервного хранилища записываются в закрытый файл `prober.json`. Затем создаётся Secret в `monitoring`:
 
 ```bash
-kubectl --context "$KUBE_CONTEXT" -n monitoring create secret generic journey-control \
+kubectl --kubeconfig "$MP_PRIMARY_KUBECONFIG" --context "$KUBE_CONTEXT" \
+  -n monitoring create secret generic journey-control \
   --from-file=prober.json="$PRIVATE_CONFIG"
 ```
 
