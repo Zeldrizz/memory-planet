@@ -50,6 +50,112 @@ func readyBroker(t *testing.T, name string) jetstream.JetStream {
 	return js
 }
 
+// bindingPublisher observes the real server reply but can withhold it from
+// the application, as when a Publish call returns with an unknown outcome.
+type bindingPublisher struct {
+	jetstream.JetStream
+	eventID string
+	ack     *jetstream.PubAck
+	loseAck bool
+}
+
+func (p *bindingPublisher) Publish(ctx context.Context, subject string, body []byte, opts ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	var event wire.Envelope
+	if err := json.Unmarshal(body, &event); err != nil {
+		return nil, err
+	}
+	ack, err := p.JetStream.Publish(ctx, subject, body, opts...)
+	if event.ID == p.eventID {
+		p.ack = ack
+		if err == nil && p.loseAck {
+			return nil, nats.ErrTimeout
+		}
+	}
+	return ack, err
+}
+
+func verifyBindingOutboxRetry(t *testing.T, f memoryReadFixture, router *shards.Router) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var id string
+	err := f.admins[1].QueryRow(ctx, `SELECT min(event_id::text) FROM runtime.outbox WHERE owner_id=$1
+		AND convert_from(envelope,'UTF8')::jsonb->>'type'='memories.attachment.bound.v1' HAVING count(*)=1`, f.b).Scan(&id)
+	if err != nil {
+		t.Fatal("binding did not create exactly one outbox event", err)
+	}
+	untilBinding := func(publish *bindingPublisher) error {
+		t.Helper()
+		outbox, err := events.NewRoutedOutbox(router)
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay := events.Relay{Repository: outbox, Publisher: events.JetStreamPublisher{Stream: publish}, Producer: "memories", Epoch: f.source.Epoch}
+		// Earlier projection changes can be queued before the attachment binding.
+		for {
+			worked, err := relay.Once(ctx)
+			if publish.ack != nil {
+				return err
+			}
+			if !worked || err != nil {
+				t.Fatalf("relay did not reach the binding event: worked=%v, error=%v", worked, err)
+			}
+		}
+	}
+	original := &bindingPublisher{JetStream: readyBroker(t, "memories"), eventID: id, loseAck: true}
+	publishErr := untilBinding(original)
+	if publishErr == nil || original.ack.Duplicate {
+		t.Fatal("first publication did not receive a real broker acknowledgement", publishErr)
+	}
+	var due time.Time
+	var attempts int
+	var dispatched, leased bool
+	err = f.admins[1].QueryRow(ctx, `SELECT available_at, attempts, dispatched_at IS NOT NULL, lease_token IS NOT NULL
+		FROM runtime.outbox WHERE event_id=$1`, id).Scan(&due, &attempts, &dispatched, &leased)
+	if err != nil || attempts != 1 || dispatched || leased {
+		t.Fatal("unknown acknowledgement did not leave the event available for retry", attempts, dispatched, leased, publishErr, err)
+	}
+	select {
+	case <-time.After(time.Until(due) + 10*time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	restarted := &bindingPublisher{JetStream: readyBroker(t, "memories"), eventID: id}
+	if err := untilBinding(restarted); err != nil || !restarted.ack.Duplicate || restarted.ack.Sequence != original.ack.Sequence {
+		t.Fatal("relay retry did not reuse the original JetStream sequence", err)
+	}
+	err = f.admins[1].QueryRow(ctx, `SELECT attempts=2 AND dispatched_at IS NOT NULL AND lease_token IS NULL
+		FROM runtime.outbox WHERE event_id=$1`, id).Scan(&dispatched)
+	if err != nil || !dispatched {
+		t.Fatal("relay did not finish its original outbox record", err)
+	}
+
+	// The isolated broker serves later fixture cases too. Acknowledge this
+	// verified event on its durable so it cannot enter another test's inbox.
+	media := readyBroker(t, "media")
+	consumer, err := media.Consumer(ctx, events.StreamName(f.source.Epoch), events.MediaLifecycleConsumerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := consumer.Fetch(1, jetstream.FetchMaxWait(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for message := range batch.Messages() {
+		if message.Headers().Get("Nats-Msg-Id") != id {
+			t.Fatal("broker changed the binding event identity")
+		}
+		if err := message.DoubleAck(ctx); err != nil {
+			t.Fatal(err)
+		}
+		count++
+	}
+	if count != 1 || batch.Error() != nil {
+		t.Fatal("binding event did not reach its consumer", count, batch.Error())
+	}
+}
+
 func TestRoutedAssetReadyInboxAndFencedRefresh(t *testing.T) {
 	f := memoryReadsFixtureFor(t, "mp_memories_ready")
 	prepareCommandOwners(t, f)
@@ -74,11 +180,7 @@ func TestRoutedAssetReadyInboxAndFencedRefresh(t *testing.T) {
 	if _, err = logical.BindAttachment(t.Context(), actorSnapshot(f, f.b), slot.Fence); err != nil {
 		t.Fatal("binding replay failed", err)
 	}
-	var boundCount int
-	if err := f.admins[1].QueryRow(t.Context(), `SELECT count(*) FROM runtime.outbox WHERE owner_id=$1
-        AND convert_from(envelope,'UTF8')::jsonb->>'type'='memories.attachment.bound.v1'`, f.b).Scan(&boundCount); err != nil || boundCount != 1 {
-		t.Fatal("binding state and single outbox identity diverged", boundCount, err)
-	}
+	verifyBindingOutboxRetry(t, f, router)
 	physical := readyResult(slot.Fence)
 	physical.Revision = 4
 	payload, _ := json.Marshal(map[string]string{"asset_id": input.AssetID, "state": "READY"})
