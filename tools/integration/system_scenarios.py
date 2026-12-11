@@ -9,6 +9,7 @@ import secrets
 import struct
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 import zlib
 
@@ -74,8 +75,12 @@ def png_bytes() -> bytes:
     )
 
 
-def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
-    digest = hashlib.sha256(payload).hexdigest()
+def upload(
+    browser, path: str, payload: bytes, filename: str, mime: str, check,
+    *, expected_digest=None, replay_completion=False,
+):
+    part_digest = hashlib.sha256(payload).hexdigest()
+    whole_digest = part_digest if expected_digest is None else expected_digest
     response = browser.request(
         "POST",
         path,
@@ -83,7 +88,7 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
             "filename": filename,
             "expected_bytes": len(payload),
             "declared_mime": mime,
-            "expected_sha256": digest,
+            "expected_sha256": whole_digest,
         },
         expected=(201,),
     ).json()
@@ -106,7 +111,7 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
     # declares and signs it; no repository or object key is injected by tests.
     if len(payload) > session["part_size"]:
         raise RuntimeError("fixture must fit one declared multipart part")
-    part = {"part_number": 1, "bytes": len(payload), "sha256": digest}
+    part = {"part_number": 1, "bytes": len(payload), "sha256": part_digest}
     target = browser.request(
         "POST",
         "/api/v1/uploads/" + upload_id + "/part-urls?owner_id=" + owner,
@@ -120,12 +125,13 @@ def upload(browser, path: str, payload: bytes, filename: str, mime: str, check):
             raise RuntimeError("actual S3 did not acknowledge a signed part")
         part["etag"] = result.headers["ETag"]
         result.read(1024)
-    browser.request(
-        "POST",
-        "/api/v1/uploads/" + upload_id + "/complete?owner_id=" + owner,
-        {"parts": [part], "expected_sha256": digest},
-        expected=(200, 202, 204),
-    )
+    complete_path = "/api/v1/uploads/" + upload_id + "/complete?owner_id=" + owner
+    completion = {"parts": [part], "expected_sha256": whole_digest}
+    headers = {"Idempotency-Key": str(uuid.uuid4())}
+    for _ in range(2 if replay_completion else 1):
+        browser.request(
+            "POST", complete_path, completion, headers=headers, expected=(200, 202, 204),
+        )
     emit(
         "signed_multipart_uploaded", purpose=session.get("purpose"), bytes=len(payload)
     )
