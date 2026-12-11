@@ -142,8 +142,13 @@ recovery-set activate --config /secure/recovery/activate.json --confirm-only \
 
 ### Проверка через PgBouncer
 
-Когда пулеры восстановленной площадки доступны из закрытой сети,
-проверьте маршрут с учётными данными приложения.
+Для проверки в целевом кластере понадобятся рабочие пулеры, TLS и
+согласованная конфигурация учётных записей. CloudNativePG размещает
+`Pooler` и его `Cluster` в одном namespace. Атрибут `LOGIN` рабочей
+роли задаёт конфигурация CloudNativePG. Шаг `enable` разрешает
+`CONNECT` на подтверждённой базе. Эту проверку выполняют из закрытой
+сети восстановленной площадки. [Пулеры CloudNativePG](https://cloudnative-pg.io/docs/1.29/connection_pooling/#quick-start)
+и [управление ролями](https://cloudnative-pg.io/docs/1.29/declarative_role_management/).
 
 ```bash
 recovery-set activate --config /secure/recovery/activate.json --confirm-only \
