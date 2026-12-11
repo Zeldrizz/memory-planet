@@ -1227,7 +1227,7 @@ def run(image: str) -> None:
             print(f"Checking Memories {group} cases.", flush=True)
             verify(binaries[3], "|".join(cases))
         checkpoint_fixture(nodes, token)
-        verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle|TestRoutedMediaQuotas|TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers")
+        verify(binaries[4], "TestRoutedMediaArchiveCapacity|TestRoutedMediaArchives|TestRoutedMediaErasure|TestRoutedMediaUploads|TestRoutedMediaJobs|TestRoutedMediaLifecycle|TestRoutedMediaQuotas|TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers|TestStageLegacyMediaRefusesAnUnsettledOriginalRemoval")
         verify_media_control_cli(state, media_application, epoch, nodes, token)
         verify(binaries[2], "TestIdentityRoutedLookup|TestVerifyLegacyIdentityPlacement|TestStageLegacyIdentityBeforeReadiness|TestRoutedRegistration|TestRoutedRegistrationMailVisibility|TestRoutedAccountDeletion|TestIdentityOwnedBackground|TestIdentityOwnedOutbox|TestRoutedAccountAdministration|TestRoutedAdminDirectory|TestRoutedOperatorRoles|TestIdentityGenesis|TestIdentityGenesisRejectsExistingData|TestIdentityGenesisResumesPartialReadiness")
         release_completed_genesis(nodes, token)
