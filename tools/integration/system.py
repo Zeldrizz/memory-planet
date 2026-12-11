@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections import deque
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,7 +42,7 @@ from check import (
 from media_codec import copy_tools, native_launcher, stop_owned_group
 from object_store import start_object_store
 from pki import certificates, private_write
-from system_http import SMTPInbox
+from system_http import SMTPInbox, eventually
 from witness_store import start_witness_store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1193,6 +1193,61 @@ def verify_independent_checkpoint(artifacts, configs, receipts):
     )
 
 
+@contextmanager
+def revocation_outage(
+    processes, artifacts, configs, listeners, dependencies, owner, memory_id
+):
+    from system_purge import query
+    from system_sharing import primary
+
+    node = primary(owner)
+    owner_id = str(uuid.UUID(owner.user["id"]))
+    memory_id = str(uuid.UUID(memory_id))
+
+    def projection():
+        processes.check()
+        return query(dependencies, node, "discovery", f"""
+            SELECT COALESCE((
+                SELECT json_build_object('build', s.current_build, 'revision', s.revision)
+                FROM app.owner_segments s
+                JOIN app.candidate_points p
+                    ON p.owner_id=s.owner_id AND p.build_id=s.current_build
+                WHERE s.owner_id='{owner_id}' AND p.memory_id='{memory_id}'
+            ), 'null'::json)
+        """)
+
+    def confirm_retry(operation_id):
+        eventually(
+            "the revocation job to retry a real journal write",
+            lambda: query(dependencies, node, "memories", f"""
+                SELECT to_json(EXISTS (
+                    SELECT 1
+                    FROM app.jobs j
+                    JOIN app.job_attempts a ON a.job_id=j.id
+                    WHERE j.owner_id='{owner_id}' AND j.aggregate_id='{operation_id}'
+                        AND j.kind='PRIVACY_JOURNAL' AND a.error_code='dependency_unavailable'
+                        AND a.finished_at IS NOT NULL
+                ))
+            """),
+            timeout=30, interval=0.5,
+        )
+
+    before = eventually("the shared pin in the Discovery projection", projection, timeout=30)
+    peer = "journal-replica-" + JOURNAL_REGIONS[1]
+    processes.stop("discovery:worker")
+    processes.stop(peer + ":api")
+    try:
+        yield confirm_retry
+        if projection() != before:
+            raise RuntimeError("Discovery replaced the stale pin during the outage")
+    finally:
+        processes.start(artifacts.binaries["privacy-journal"], configs[peer], label=peer)
+        processes.start(artifacts.binaries["discovery"], configs["discovery"] | {
+            "MP_DIAGNOSTICS_ADDR": listeners.address(),
+            "MP_DATABASE_MAX_CONNS_PER_SHARD": str(WORKER_SHARD_CONNECTIONS),
+        }, "worker")
+
+
 def run(
     postgres_image: str,
     codec_image: str,
@@ -1204,6 +1259,7 @@ def run(
     journeys=False,
     journeys_only=False,
     purge_only=False,
+    revocation_only=False,
 ):
     if purge_only and (browser or defer_callbacks or journeys or journeys_only):
         raise RuntimeError("purge-only mode requires an independent fixture run")
@@ -1211,6 +1267,10 @@ def run(
         raise RuntimeError(
             "journey-only mode cannot defer callbacks or run browser scenarios"
         )
+    if revocation_only and (
+        browser or defer_callbacks or journeys or journeys_only or purge_only
+    ):
+        raise RuntimeError("revocation-only mode requires an independent fixture run")
     if sys.platform != "linux":
         raise RuntimeError("the native full-process check requires Linux")
     shards.local_docker_only()
@@ -1296,6 +1356,20 @@ def run(
                 processes.check()
                 processes.close()
                 emit("selected_purge_scenario_passed")
+                return
+            if revocation_only:
+                def outage(owner, memory_id):
+                    return revocation_outage(
+                        processes, artifacts, configs, listeners, dependencies, owner, memory_id
+                    )
+
+                exercise_shared(
+                    origin, dependencies.smtp, processes.check, revocation_fault=outage
+                )
+                verify_journal_copies(state, dependencies)
+                processes.check()
+                processes.close()
+                emit("selected_revocation_scenario_passed")
                 return
             if journeys_only:
                 from system_journey import verify_mutations
@@ -1451,6 +1525,11 @@ def main():
         action="store_true",
         help="Exercise trash expiry, journal acknowledgement and object deletion on the local stand",
     )
+    parser.add_argument(
+        "--revocation-only",
+        action="store_true",
+        help="Exercise album access revocation with a stale index and one journal copy down",
+    )
     args = parser.parse_args()
     if args.journeys_only and (args.browser or args.defer_result_callbacks):
         parser.error(
@@ -1467,6 +1546,7 @@ def main():
             journeys=args.journeys,
             journeys_only=args.journeys_only,
             purge_only=args.purge_only,
+            revocation_only=args.revocation_only,
         )
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         print(str(error), flush=True)
