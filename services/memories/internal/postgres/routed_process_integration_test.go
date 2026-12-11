@@ -321,11 +321,11 @@ func (p *memoryProcessPeers) token(t *testing.T, owner string) string {
 	}
 	return raw
 }
-func runMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, peers *memoryProcessPeers) (string, *memoryProcessLog, *memoryProcessLog) {
+func runMemoryAPI(t *testing.T, fixture testkit.SQLShardFixture, peers *memoryProcessPeers, keys string) (string, *memoryProcessLog, map[string]string) {
 	t.Helper()
 	address := memoryProcessAddress(t)
 	tlsFiles := indexTLSFiles("memories")
-	env := map[string]string{"MP_SHARD_CATALOG_FILE": memoryProcessCatalogue(t, fixture), "MP_RECOVERY_EPOCH": fixture.Epoch, "MP_KEYS_FILE": memoryProcessKeys(t), "MP_LISTEN": address, "MP_DIAGNOSTICS_ADDR": memoryProcessAddress(t), "MP_TLS_CERT_FILE": tlsFiles.Certificate, "MP_TLS_KEY_FILE": tlsFiles.Key, "MP_TLS_CA_FILE": tlsFiles.CA, "MP_IDENTITY_URL": peers.identityURL, "MP_MEDIA_URL": peers.mediaURL, "MP_ARCHIVES_URL": peers.archivesURL, "MP_DISCOVERY_URL": peers.discoveryURL, "MP_JOURNAL_URL": peers.journalURL, "MP_NATS_URL": os.Getenv("MP_TEST_NATS_URL"), "MP_DATABASE_MAX_CONNS_PER_SHARD": "1"}
+	env := map[string]string{"MP_SHARD_CATALOG_FILE": memoryProcessCatalogue(t, fixture), "MP_RECOVERY_EPOCH": fixture.Epoch, "MP_KEYS_FILE": keys, "MP_LISTEN": address, "MP_DIAGNOSTICS_ADDR": memoryProcessAddress(t), "MP_TLS_CERT_FILE": tlsFiles.Certificate, "MP_TLS_KEY_FILE": tlsFiles.Key, "MP_TLS_CA_FILE": tlsFiles.CA, "MP_IDENTITY_URL": peers.identityURL, "MP_MEDIA_URL": peers.mediaURL, "MP_ARCHIVES_URL": peers.archivesURL, "MP_DISCOVERY_URL": peers.discoveryURL, "MP_JOURNAL_URL": peers.journalURL, "MP_NATS_URL": os.Getenv("MP_TEST_NATS_URL"), "MP_DATABASE_MAX_CONNS_PER_SHARD": "1"}
 	peers.mu.Lock()
 	peers.api = "https://" + address
 	peers.mu.Unlock()
@@ -348,9 +348,15 @@ func runMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, peers *me
 		_ = response.Body.Close()
 		return response.StatusCode == 204
 	}, apiLog)
+	return "https://" + address, apiLog, env
+}
+
+func runMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, peers *memoryProcessPeers) (string, *memoryProcessLog, *memoryProcessLog) {
+	t.Helper()
+	api, apiLog, env := runMemoryAPI(t, fixture, peers, memoryProcessKeys(t))
 	env["MP_DIAGNOSTICS_ADDR"] = memoryProcessAddress(t)
 	workerLog, _ := startMemoryProcess(t, env, "worker")
-	return "https://" + address, apiLog, workerLog
+	return api, apiLog, workerLog
 }
 
 // Broker topology is an operator prerequisite, not a runtime permission. Each
@@ -366,7 +372,7 @@ func memoryProcessEvents(t *testing.T, epoch string) jetstream.Consumer {
 		t.Fatal(err)
 	}
 	t.Cleanup(connection.Close)
-	if _, err = events.ConfigureStream(t.Context(), js, epoch, events.StreamPolicy{Replicas: 1, MaxBytes: 128 << 20}); err != nil {
+	if err = events.ConfigureApplication(t.Context(), js, epoch, events.StreamPolicy{Replicas: 1, MaxBytes: 128 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	name := "memories_process_" + uuid.NewString()
@@ -396,21 +402,32 @@ func exerciseMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, dire
 	call := func(method, path string, input any, headers http.Header) requestHTTPResponse {
 		return publicMemoryHTTP(t, client, api, peers.token(t, owner), method, path, input, headers)
 	}
-	created := call("POST", "/api/v1/memories", createInput("Actual routed Memories process"), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
+	// Setup requests can collide with the worker's single-connection pool
+	// budget. Preserve their keys on retries and exercise the intentional
+	// acknowledgement failure below with exactly one request.
+	setup := func(method, path string, input any, headers http.Header) requestHTTPResponse {
+		var response requestHTTPResponse
+		memoryProcessEventually(t, 3*time.Second, func() bool {
+			response = call(method, path, input, headers)
+			return response.status != 503
+		}, apiLog, workerLog)
+		return response
+	}
+	created := setup("POST", "/api/v1/memories", createInput("Actual routed Memories process"), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
 	var record memory.Record
 	if json.Unmarshal(created.body, &record) != nil || created.status != 201 || record.OwnerID != owner {
 		t.Fatal(created.status, string(created.body), apiLog.String())
 	}
-	uploaded := call("POST", "/api/v1/memories/"+record.ID+"/uploads", nativeUploadInput(), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
+	uploaded := setup("POST", "/api/v1/memories/"+record.ID+"/uploads", nativeUploadInput(), http.Header{"Idempotency-Key": []string{uuid.NewString()}})
 	var upload uploadwire.Public
 	if json.Unmarshal(uploaded.body, &upload) != nil || uploaded.status != 201 || upload.MemoryID != record.ID {
 		t.Fatal(uploaded.status, string(uploaded.body), apiLog.String(), workerLog.String())
 	}
-	current := call("GET", "/api/v1/memories/"+record.ID, nil, nil)
+	current := setup("GET", "/api/v1/memories/"+record.ID, nil, nil)
 	if current.status != 200 {
 		t.Fatal(current.status, string(current.body), apiLog.String())
 	}
-	trashed := call("DELETE", "/api/v1/memories/"+record.ID, nil, http.Header{"Idempotency-Key": []string{uuid.NewString()}, "If-Match": []string{current.headers.Get("ETag")}})
+	trashed := setup("DELETE", "/api/v1/memories/"+record.ID, nil, http.Header{"Idempotency-Key": []string{uuid.NewString()}, "If-Match": []string{current.headers.Get("ETag")}})
 	if trashed.status != 202 {
 		t.Fatal(trashed.status, string(trashed.body), apiLog.String())
 	}
@@ -516,7 +533,7 @@ func exerciseMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, dire
 		longestLease = max(longestLease, leaseRemaining)
 		return recoveryState == "SUCCEEDED" && cleared
 	}, apiLog, workerLog)
-	replayed := call("POST", "/api/v1/memories", recoveryInput, http.Header{"Idempotency-Key": []string{recoveryKey}})
+	replayed := setup("POST", "/api/v1/memories", recoveryInput, http.Header{"Idempotency-Key": []string{recoveryKey}})
 	var recoveryRecord memory.Record
 	if replayed.status != 201 || json.Unmarshal(replayed.body, &recoveryRecord) != nil || recoveryRecord.ID != recoveredID {
 		t.Fatal("worker recovery changed public command result", replayed.status, string(replayed.body))
@@ -527,13 +544,120 @@ func exerciseMemoryProcesses(t *testing.T, fixture testkit.SQLShardFixture, dire
 	t.Log("Actual Memories API and worker used the shard catalogue: signed delegation/live Identity checks, create/read/upload, re-entrant mTLS proof, owner-qualified action coordinator, encrypted journal ACK, real NATS outbox publication and background recovery of a lost command acknowledgement; all runtime pools limited to one connection per primary")
 }
 
+// The two API instances share only durable PostgreSQL state and the keyring.
+func verifyRestartAfterLostCommit(t *testing.T, f memoryReadFixture, directory map[string]identity.AccountStatus) {
+	t.Helper()
+	peers := newMemoryProcessPeers(t, directory)
+	keys := memoryProcessKeys(t)
+	type creation struct {
+		owner, id, key string
+		input          memory.Input
+	}
+	confirmed := []creation{
+		{owner: f.actor, key: uuid.NewString(), input: createInput("Already confirmed on shard A")},
+		{owner: f.b, key: uuid.NewString(), input: createInput("Already confirmed on shard B")},
+	}
+	uncertain := creation{
+		owner: f.b, key: uuid.NewString(), input: createInput("Saved before the COMMIT reply disappeared"),
+	}
+	request := func(t *testing.T, client *http.Client, api string, c creation) requestHTTPResponse {
+		t.Helper()
+		return publicMemoryHTTP(t, client, api, peers.token(t, c.owner), "POST", "/api/v1/memories", c.input,
+			http.Header{"Idempotency-Key": []string{c.key}})
+	}
+	db := f.admins[1]
+	var commandID string
+	keyHash := sha256.Sum256([]byte(uncertain.key))
+	if !t.Run("commit_on_first_process", func(t *testing.T) {
+		proxy := testkit.CutCommitACK(t, f.source.Nodes[1].RuntimeDSN, "INSERT INTO app.owner_command_receipts")
+		viaProxy := f.source
+		viaProxy.Nodes = append([]testkit.SQLShardNode(nil), f.source.Nodes...)
+		viaProxy.Nodes[1].RuntimeDSN = proxy.DSN
+		api, apiLog, _ := runMemoryAPI(t, viaProxy, peers, keys)
+		client := requestHTTPClient(t, "web-bff")
+		proxy.Arm()
+		if response := request(t, client, api, uncertain); response.status != 503 {
+			t.Fatal("API did not report an unknown commit outcome", response.status, apiLog.String())
+		}
+		select {
+		case <-proxy.Dropped:
+		default:
+			t.Fatal("PostgreSQL did not confirm the selected COMMIT before the connection closed")
+		}
+		var state string
+		err := db.QueryRow(t.Context(), `
+			SELECT c.id::text, c.state, m.id::text
+			FROM app.owner_commands c
+			JOIN app.owner_command_receipts r ON r.id=c.id AND r.target_id=c.target_id
+			JOIN app.memories m ON m.owner_id=c.target_id AND m.title=$3
+			WHERE c.actor_id=$1 AND c.route_scope='POST /api/v1/memories' AND c.key_hash=$2
+		`, uncertain.owner, keyHash[:], uncertain.input.Title).Scan(&commandID, &state, &uncertain.id)
+		if err != nil || state != "ACCEPTED" {
+			t.Fatal("the target effect or its receipt was lost", state, err)
+		}
+
+		for index := range confirmed {
+			response := request(t, client, api, confirmed[index])
+			var record memory.Record
+			if err := json.Unmarshal(response.body, &record); err != nil || response.status != 201 || record.ID == "" {
+				t.Fatal("baseline creation failed", response.status, err, apiLog.String())
+			}
+			confirmed[index].id = record.ID
+		}
+	}) {
+		return
+	}
+
+	t.Run("same_key_after_restart", func(t *testing.T) {
+		api, apiLog, _ := runMemoryAPI(t, f.source, peers, keys)
+		client := requestHTTPClient(t, "web-bff")
+		replayed := request(t, client, api, uncertain)
+		var replayRecord memory.Record
+		if err := json.Unmarshal(replayed.body, &replayRecord); err != nil ||
+			replayed.status != 201 || replayRecord.ID != uncertain.id ||
+			replayed.headers.Get("Location") != "/api/v1/memories/"+uncertain.id+"?owner_id="+uncertain.owner {
+			t.Fatal("replay did not preserve the committed result", replayed.status, err, apiLog.String())
+		}
+		for _, c := range append(confirmed, uncertain) {
+			response := publicMemoryHTTP(t, client, api, peers.token(t, c.owner), "GET",
+				"/api/v1/memories/"+c.id+"?owner_id="+c.owner, nil, nil)
+			var record memory.Record
+			if err := json.Unmarshal(response.body, &record); err != nil ||
+				response.status != 200 || record.ID != c.id || record.Body != c.input.Body || record.Title != c.input.Title {
+				t.Fatal("a committed memory changed after restart", response.status, err)
+			}
+		}
+
+		var state string
+		var cleared bool
+		var records, audit int
+		err := db.QueryRow(t.Context(), `
+			SELECT c.state, c.payload_encrypted IS NULL,
+				(SELECT count(*) FROM app.memories WHERE owner_id=$1 AND title=$3),
+				(SELECT count(*) FROM app.audit_events WHERE owner_id=$1 AND entity_id=$4 AND action='memory.created')
+			FROM app.owner_commands c
+			WHERE c.actor_id=$1 AND c.id=$2
+		`, uncertain.owner, commandID, uncertain.input.Title, uncertain.id).Scan(&state, &cleared, &records, &audit)
+		if err != nil || state != "SUCCEEDED" || !cleared || records != 1 || audit != 1 {
+			t.Fatal("replay duplicated an effect or retained unfinished work", state, cleared, records, audit, err)
+		}
+		t.Log("Both shards retained confirmed records; the original key returned the committed ID with one creation and one audit event")
+	})
+}
+
 func TestMemoriesRoutedAPIWorkerProcess(t *testing.T) {
 	if os.Getenv("MP_TEST_MEMORIES_BINARY") == "" {
 		t.Skip("actual Memories binary fixture required")
 	}
 	f := memoryReadsFixtureFor(t, "mp_memories_process")
 	prepareCommandOwners(t, f)
-	exerciseMemoryProcesses(t, f.source, commandAuthority(f).statuses, f.b)
+	directory := commandAuthority(f).statuses
+	t.Run("api_and_worker", func(t *testing.T) {
+		exerciseMemoryProcesses(t, f.source, directory, f.b)
+	})
+	t.Run("restart_after_lost_commit", func(t *testing.T) {
+		verifyRestartAfterLostCommit(t, f, directory)
+	})
 }
 func TestMemoriesProcessWithUnrelatedPausedPrimary(t *testing.T) {
 	if os.Getenv("MP_TEST_MEMORIES_BINARY") == "" {
