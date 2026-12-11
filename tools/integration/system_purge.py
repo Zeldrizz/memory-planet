@@ -1,7 +1,8 @@
-"""Exercise the actual trash and purge flow on a disposable process fixture."""
+"""Check physical cleanup of rejected uploads and expired memories."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from urllib.parse import quote, urlsplit
@@ -45,6 +46,68 @@ def object_status(store, key):
     return int(response.stdout)
 
 
+def verify_rejected_upload(owner, dependencies, check, root, owner_id):
+    addressing = "?owner_id=" + owner_id
+    storage_path = "/api/v1/me/storage"
+    before = owner.request("GET", storage_path).json()
+    payload = png_bytes()
+    # Garage receives the actual part checksum. The complete-file checksum
+    # instead describes different bytes of the same length.
+    incorrect = hashlib.sha256(bytes(len(payload))).hexdigest()
+    session = upload(
+        owner, root + "/uploads" + addressing, payload, "rejected.png", "image/png",
+        check, expected_digest=incorrect,
+    )
+    asset_id = str(UUID(session["asset_id"]))
+    upload_id = str(UUID(session["upload_id"]))
+    node = primary(owner)
+
+    def rejected():
+        check()
+        assets = owner.request("GET", root + addressing).json()["media"]
+        asset = next((item for item in assets if item["id"] == asset_id), None)
+        if asset and asset["state"] == "READY":
+            raise RuntimeError("an upload with a false whole-file checksum became READY")
+        return asset and asset["state"] == "FAILED"
+
+    eventually("checksum rejection visible to the owner", rejected, timeout=60)
+    owner.request("GET", f"/api/v1/media/{asset_id}/original" + addressing, expected=(404,))
+
+    def cleanup_receipt():
+        check()
+        return query(dependencies, node, "memories", f"""
+            SELECT to_json(EXISTS (
+                SELECT 1 FROM app.attachment_actions action
+                JOIN app.privacy_intents intent ON intent.id=action.privacy_intent_id
+                WHERE action.owner_id='{owner_id}' AND action.asset_id='{asset_id}'
+                    AND action.kind='CANCEL_UPLOAD' AND action.reason='REJECTED'
+                    AND action.receipt->>'state'='COMPLETE' AND intent.state='DURABLE'
+            ))
+        """)
+
+    eventually("durable rejection cleanup receipt", cleanup_receipt, timeout=90, interval=1)
+    deleted = query(dependencies, node, "media", f"""
+        SELECT json_build_object('key', b.object_key, 'consistent',
+            a.state='PURGED' AND a.failure_code='original_integrity_mismatch'
+            AND NOT a.original_available AND b.state='DELETED' AND b.accounted_bytes=0
+            AND b.actual_bytes=u.expected_bytes AND u.reservation_settled
+            AND NOT EXISTS (SELECT 1 FROM app.physical_variants v WHERE v.asset_id=a.id)
+        )
+        FROM app.physical_assets a
+        JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id
+        JOIN app.blob_objects b ON b.id=a.original_blob_id AND b.owner_id=a.owner_id
+        WHERE a.owner_id='{owner_id}' AND a.id='{asset_id}' AND u.id='{upload_id}'
+    """)
+    after = owner.request("GET", storage_path).json()
+    if not deleted["consistent"] or object_status(dependencies.objects, deleted["key"]) != 404:
+        raise RuntimeError("rejected original remained available or accounted")
+    for key in ("committed_bytes", "reserved_bytes"):
+        if before[key] != after[key]:
+            raise RuntimeError("rejected upload changed the owner's final quota usage")
+    emit("actual_upload_checksum_rejected", transferred_bytes=len(payload),
+         original_status=404, durable_cleanup=True, quota_restored=True)
+
+
 def verify_purge(origin, dependencies, check):
     owner, editor = participants(origin, dependencies.smtp, check)
     befriend(owner, editor)
@@ -84,7 +147,10 @@ def verify_purge(origin, dependencies, check):
 
     change("POST", "/publish")
     payload = png_bytes()
-    upload(owner, root + "/uploads" + by_owner, payload, "expiry.png", "image/png", check)
+    session = upload(
+        owner, root + "/uploads" + by_owner, payload, "expiry.png", "image/png",
+        check, replay_completion=True,
+    )
     asset = ready_memory(owner, root + by_owner, check)["media"][0]
     asset_id = str(UUID(asset["id"]))
     display_variant = next(item for item in asset["variants"] if item["role"] == "DISPLAY")
@@ -104,6 +170,16 @@ def verify_purge(origin, dependencies, check):
     )
     if len(blobs) < 2 or any(object_status(dependencies.objects, key) != 200 for key in blobs):
         raise RuntimeError("original and rendered objects must be present in Garage before expiry")
+
+    upload_id = str(UUID(session["upload_id"]))
+    completions = query(dependencies, node, "media", f"""
+        SELECT count(*) FROM app.jobs
+        WHERE owner_id='{owner_id}' AND aggregate_id='{upload_id}'
+            AND kind='UPLOAD_COMPLETE' AND state='SUCCEEDED'
+    """)
+    if completions != 1:
+        raise RuntimeError("replaying completion did not preserve a single transfer job")
+    verify_rejected_upload(owner, dependencies, check, root, owner_id)
 
     change("DELETE", expected=(202,))
     editor.request("GET", root + by_owner, expected=(404,))
