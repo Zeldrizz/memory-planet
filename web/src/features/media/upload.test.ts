@@ -244,6 +244,35 @@ describe('multipart transfer', () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it('requests a fresh signature for the same part after a failed PUT', async () => {
+    prepare();
+    const normal = request.getMockImplementation()!;
+    request.mockImplementation(async (path, options) => {
+      if (new URL(path, 'https://memoryplanet.test').pathname.endsWith('/part-urls')) {
+        const { parts } = options?.body as { parts: { part_number: number }[] };
+        if (parts.length === 1 && parts[0].part_number === 1) {
+          return {
+            parts: [{ part_number: 1, url: 'https://storage.invalid/1-renewed', headers: {} }],
+          } as never;
+        }
+      }
+      return normal(path, options);
+    });
+    put.mockRejectedValueOnce(new Error('expired signature')).mockResolvedValue('receipt');
+    await uploadFile(makeFile(), memory, 'owner', new AbortController().signal, vi.fn(), vi.fn());
+    const signingCalls = request.mock.calls.filter(([path]) => path.includes('/part-urls'));
+    const first = signingCalls[0][1]?.body as { parts: unknown[] };
+    expect(signingCalls).toHaveLength(3);
+    expect(signingCalls[1][1]?.body).toEqual({ parts: [first.parts[0]] });
+    expect(put.mock.calls.map(([url]) => url)).toEqual([
+      'https://storage.invalid/1',
+      'https://storage.invalid/2',
+      'https://storage.invalid/3',
+      'https://storage.invalid/1-renewed',
+      'https://storage.invalid/4',
+    ]);
+  });
+
   it('keeps archive imports in the signed-in account and does not change signed object URLs', async () => {
     prepare();
     const normal = request.getMockImplementation()!;

@@ -462,7 +462,7 @@ func exerciseMediaRuntimeProcesses(t *testing.T, database, codecKind string) {
 		t.Fatal(err)
 	}
 	objectsClient := inventoryObjectStore(t)
-	signed, err := objectsClient.PresignPart(ctx, transfer.Key, transfer.StorageID, part)
+	signed, err := objectsClient.PresignPart(ctx, transfer.Key, transfer.StorageID, part, transfer.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}

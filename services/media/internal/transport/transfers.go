@@ -171,7 +171,7 @@ func (s Server) transferRoutes(mux *http.ServeMux) {
 		}
 		parts := []blob.SignedPart{}
 		for _, part := range input.Parts {
-			signed, err := s.Blobs.PresignPart(r.Context(), out.Key, out.StorageID, part)
+			signed, err := s.Blobs.PresignPart(r.Context(), out.Key, out.StorageID, part, out.ExpiresAt)
 			if err != nil {
 				return err
 			}

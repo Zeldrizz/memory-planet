@@ -1165,6 +1165,7 @@ def run(image: str) -> None:
             env["MP_TEST_OBJECT_STORE"] = str(start_object_store(object_stack, state / "objects"))
             try:
                 verify(binaries[4], "TestRoutedMediaInventoryWithObjectStore")
+                verify(binaries[4], "TestPartURLDeadlineAppliedByObjectStore")
                 verify(binaries[4], "TestMediaRuntimeProcesses")
                 owned(name, token)
                 command("docker", "pause", name)

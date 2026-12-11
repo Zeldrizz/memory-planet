@@ -251,6 +251,19 @@ async function transfer(
   if (signal.aborted) {
     stop();
   }
+  const signParts = async (parts: Pick<Part, 'part_number' | 'bytes' | 'sha256'>[]) => {
+    const response = await api<{ parts: SignedPart[] }>(
+      ownedPath('/uploads/' + encodeURIComponent(id) + '/part-urls', ownerID),
+      {
+        method: 'POST',
+        body: {
+          parts: parts.map(({ part_number, bytes, sha256 }) => ({ part_number, bytes, sha256 })),
+        },
+        signal: transferController.signal,
+      },
+    );
+    return response.parts;
+  };
   let completedBytes = 0;
   try {
     for (let first = 1; first <= upload.part_count; first += parallelParts) {
@@ -279,22 +292,7 @@ async function transfer(
         });
       }
       const pending = batch.filter((part) => !part.etag);
-      const signed = pending.length
-        ? await api<{ parts: SignedPart[] }>(
-            ownedPath('/uploads/' + encodeURIComponent(id) + '/part-urls', ownerID),
-            {
-              method: 'POST',
-              body: {
-                parts: pending.map(({ part_number, bytes, sha256 }) => ({
-                  part_number,
-                  bytes,
-                  sha256,
-                })),
-              },
-              signal: transferController.signal,
-            },
-          )
-        : { parts: [] };
+      const signed = pending.length ? await signParts(pending) : [];
       const sent = batch.map((part) => (part.etag ? part.bytes : 0));
       const report = () =>
         update(completedBytes + sent.reduce((sum, bytes) => sum + bytes, 0), 'Передаём файл');
@@ -303,11 +301,11 @@ async function transfer(
         if (part.etag) {
           return;
         }
-        const target = signed.parts.find((value) => value.part_number === part.part_number);
-        if (!target) {
-          throw new Error('storage upload URL missing');
-        }
+        let target = signed.find((value) => value.part_number === part.part_number);
         for (let attempt = 0; attempt < 3; attempt++) {
+          if (!target) {
+            throw new Error('storage upload URL missing');
+          }
           try {
             part.etag = await putUploadPart(
               target.url,
@@ -329,6 +327,8 @@ async function transfer(
             sent[index] = 0;
             report();
             await sleep(500 * (attempt + 1), transferController.signal);
+            const renewed = await signParts([part]);
+            target = renewed.find((value) => value.part_number === part.part_number);
           }
         }
       });
