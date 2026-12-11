@@ -213,6 +213,9 @@ func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, 
 		}
 		route, err := legacyRoute(catalog, table, owner)
 		if err != nil {
+			if table.name == privacyReplayHistory.name && owner == "" {
+				return ErrUnboundPrivacyReplay
+			}
 			return fmt.Errorf("invalid routing key for source %s row", table.name)
 		}
 		if err := writer.add(ctx, route.ShardID, raw); err != nil {
