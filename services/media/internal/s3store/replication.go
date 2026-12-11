@@ -26,6 +26,7 @@ const replicaPartBytes = 8 << 20
 type ReplicationCopier struct {
 	source, target             *s3.Client
 	sourceBucket, targetBucket string
+	sourceSlots, targetSlots   int
 	transport                  *http.Transport
 }
 
@@ -42,7 +43,7 @@ func NewReplicationCopier(source, target Config) *ReplicationCopier {
 			RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired, RetryMaxAttempts: 1}
 		return s3.NewFromConfig(config, func(o *s3.Options) { o.BaseEndpoint = aws.String(c.S3Endpoint); o.UsePathStyle = true })
 	}
-	return &ReplicationCopier{source: client(source), target: client(target), sourceBucket: source.S3Bucket, targetBucket: target.S3Bucket, transport: transport}
+	return &ReplicationCopier{source: client(source), target: client(target), sourceBucket: source.S3Bucket, targetBucket: target.S3Bucket, sourceSlots: source.S3BucketSlots, targetSlots: target.S3BucketSlots, transport: transport}
 }
 func (c *ReplicationCopier) Close() { c.transport.CloseIdleConnections() }
 
@@ -55,7 +56,7 @@ func missingReplica(err error) bool {
 // HEAD, an ETag or user-supplied checksum metadata. It allocates a fixed buffer.
 func (c *ReplicationCopier) verify(ctx context.Context, job replication.Candidate) (replication.Receipt, error) {
 	key := job.Target.Key(job.BlobID)
-	object, err := c.target.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.targetBucket, Key: &key})
+	object, err := c.target.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key})
 	if err != nil {
 		return replication.Receipt{}, err
 	}
@@ -90,7 +91,7 @@ func (c *ReplicationCopier) Copy(ctx context.Context, job replication.Candidate)
 		return replication.Receipt{}, err
 	}
 	source, err := c.source.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: &c.sourceBucket, Key: &sourceKey, VersionId: sourceVersion,
+		Bucket: aws.String(bucketFor(c.sourceBucket, c.sourceSlots, sourceKey)), Key: &sourceKey, VersionId: sourceVersion,
 	})
 	if err != nil {
 		return replication.Receipt{}, err
@@ -111,7 +112,7 @@ func (c *ReplicationCopier) Copy(ctx context.Context, job replication.Candidate)
 		if hex.EncodeToString(digest[:]) != job.SHA256 {
 			return replication.Receipt{}, replication.ErrIntegrity
 		}
-		_, err = c.target.PutObject(ctx, &s3.PutObjectInput{Bucket: &c.targetBucket, Key: &key, Body: bytes.NewReader(raw), ContentLength: &job.Bytes,
+		_, err = c.target.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key, Body: bytes.NewReader(raw), ContentLength: &job.Bytes,
 			ContentType: &job.MIME, ChecksumSHA256: aws.String(base64.StdEncoding.EncodeToString(digest[:])), IfNoneMatch: aws.String("*")})
 	} else {
 		err = c.multipart(ctx, job, key, source.Body, buffer)
@@ -133,7 +134,7 @@ func (c *ReplicationCopier) multipart(ctx context.Context, job replication.Candi
 	if (job.Bytes+replicaPartBytes-1)/replicaPartBytes > 10000 {
 		return replication.ErrIntegrity
 	}
-	started, err := c.target.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &c.targetBucket, Key: &key, ContentType: &job.MIME, ChecksumAlgorithm: types.ChecksumAlgorithmSha256})
+	started, err := c.target.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key, ContentType: &job.MIME, ChecksumAlgorithm: types.ChecksumAlgorithmSha256})
 	if err != nil {
 		return err
 	}
@@ -146,7 +147,7 @@ func (c *ReplicationCopier) multipart(ctx context.Context, job replication.Candi
 		if !complete {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			_, _ = c.target.AbortMultipartUpload(cleanup, &s3.AbortMultipartUploadInput{Bucket: &c.targetBucket, Key: &key, UploadId: &id})
+			_, _ = c.target.AbortMultipartUpload(cleanup, &s3.AbortMultipartUploadInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key, UploadId: &id})
 		}
 	}()
 	digest := sha256.New()
@@ -161,7 +162,7 @@ func (c *ReplicationCopier) multipart(ctx context.Context, job replication.Candi
 		_, _ = digest.Write(raw)
 		partDigest := sha256.Sum256(raw)
 		checksum := base64.StdEncoding.EncodeToString(partDigest[:])
-		uploaded, err := c.target.UploadPart(ctx, &s3.UploadPartInput{Bucket: &c.targetBucket, Key: &key, UploadId: &id, PartNumber: &number,
+		uploaded, err := c.target.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key, UploadId: &id, PartNumber: &number,
 			Body: bytes.NewReader(raw), ContentLength: &size, ChecksumSHA256: &checksum})
 		if err != nil {
 			return err
@@ -175,7 +176,7 @@ func (c *ReplicationCopier) multipart(ctx context.Context, job replication.Candi
 	if hex.EncodeToString(digest.Sum(nil)) != job.SHA256 {
 		return replication.ErrIntegrity
 	}
-	_, err = c.target.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: &c.targetBucket, Key: &key, UploadId: &id,
+	_, err = c.target.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String(bucketFor(c.targetBucket, c.targetSlots, key)), Key: &key, UploadId: &id,
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}, IfNoneMatch: aws.String("*")})
 	complete = err == nil
 	return err

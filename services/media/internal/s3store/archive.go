@@ -75,7 +75,7 @@ func (s *Store) putChecksummed(
 		result, err := s.client.UploadPart(
 			ctx,
 			&s3.UploadPartInput{
-				Bucket:         &s.bucket,
+				Bucket:         s.bucketFor(key),
 				Key:            &key,
 				UploadId:       &id,
 				PartNumber:     &partNumber,
@@ -97,7 +97,7 @@ func (s *Store) putChecksummed(
 	}
 	_, err = s.client.CompleteMultipartUpload(
 		ctx,
-		&s3.CompleteMultipartUploadInput{Bucket: &s.bucket, Key: &key, UploadId: &id,
+		&s3.CompleteMultipartUploadInput{Bucket: s.bucketFor(key), Key: &key, UploadId: &id,
 			MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}},
 	)
 	if err != nil {
