@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -15,7 +16,10 @@ import (
 	"memoryplanet/platform/shards"
 )
 
-const importBatchSize = 128
+const (
+	importBatchSize  = 128
+	importBatchBytes = 512 << 10
+)
 
 type stagingPrimary struct {
 	conn *pgx.Conn
@@ -23,16 +27,17 @@ type stagingPrimary struct {
 }
 
 type batchWriter struct {
-	table     importTable
-	batches   map[string][]json.RawMessage
-	expected  map[string]uint64
-	primaries map[string]stagingPrimary
+	table      importTable
+	batches    map[string][]json.RawMessage
+	batchBytes map[string]int
+	expected   map[string]uint64
+	primaries  map[string]stagingPrimary
 }
 
 // Stage copies an authentication snapshot into an unsealed first placement.
 // Existing rows on a retry must match all imported values. This operation
 // never creates the READY seal, enables a role or changes a bucket assignment.
-func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string) (Result, error) {
+func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Catalog, directory string, inboxEvidence io.Reader) (Result, error) {
 	set, err := uuid.Parse(sourceSet)
 	if err != nil || set == uuid.Nil || set.String() != sourceSet || catalog == nil ||
 		catalog.Service() != "identity" || catalog.Version() != 1 {
@@ -59,8 +64,10 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 			return err
 		}
 		var frozen bool
-		err := source.QueryRow(ctx, `SELECT phase='FROZEN' AND recovery_set_id=$1
-			FROM runtime.recovery_barrier WHERE singleton`, sourceSet).Scan(&frozen)
+		err := source.QueryRow(ctx, `SELECT b.phase='FROZEN' AND b.recovery_set_id=$1
+			AND c.recovery_epoch IS DISTINCT FROM $2::uuid
+			FROM runtime.recovery_barrier b CROSS JOIN app.runtime_control c
+			WHERE b.singleton AND c.singleton`, sourceSet, catalog.Epoch()).Scan(&frozen)
 		if err != nil || !frozen {
 			return errors.New("source snapshot is outside the selected frozen set")
 		}
@@ -101,6 +108,9 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 			return err
 		}
 		counts[tokenLocator.name] = n
+		if err := stageTransport(ctx, source, catalog, primaries, counts, inboxEvidence); err != nil {
+			return err
+		}
 		return restartAuditSequences(ctx, primaries)
 	})
 	if err != nil {
@@ -155,7 +165,8 @@ func stagingConnection(ctx context.Context, dsn string, catalog *shards.Catalog,
 		return stagingPrimary{}, errors.New("target must be initialized and unsealed")
 	}
 	tables := append(legacyTables(),
-		principalLocator, ownerReceipt, registrationParticipant, registrationWorkflow, tokenLocator)
+		principalLocator, ownerReceipt, registrationParticipant, registrationWorkflow, tokenLocator,
+		outboxHistory, inboxHistory, quarantineHistory, rejectedHistory, privacyReplayHistory)
 	names := make([]string, len(tables))
 	for i, table := range tables {
 		names[i] = table.qualified()
@@ -176,14 +187,15 @@ func closeStagingConnection(ctx context.Context, conn *pgx.Conn) {
 func stagingWriter(table importTable, primaries map[string]stagingPrimary) *batchWriter {
 	return &batchWriter{
 		table: table, primaries: primaries, batches: make(map[string][]json.RawMessage),
-		expected: make(map[string]uint64),
+		expected: make(map[string]uint64), batchBytes: make(map[string]int),
 	}
 }
 
 func (w *batchWriter) add(ctx context.Context, id string, row json.RawMessage) error {
 	w.batches[id] = append(w.batches[id], row)
 	w.expected[id]++
-	if len(w.batches[id]) == importBatchSize {
+	w.batchBytes[id] += len(row)
+	if len(w.batches[id]) == importBatchSize || w.batchBytes[id] >= importBatchBytes {
 		return w.flush(ctx, id)
 	}
 	return nil
@@ -204,6 +216,7 @@ func (w *batchWriter) flush(ctx context.Context, id string) error {
 		return fmt.Errorf("target %s changed historical %s rows", id, w.table.name)
 	}
 	delete(w.batches, id)
+	delete(w.batchBytes, id)
 	return nil
 }
 
