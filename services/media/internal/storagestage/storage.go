@@ -49,6 +49,9 @@ func prepareMedia(ctx context.Context, source pgx.Tx, primaries map[string]pgx.T
 	if err := verifyEpochs(ctx, source); err != nil {
 		return fmt.Errorf("source: %w", err)
 	}
+	if err := checkTransferJobs(ctx, source); err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
 	var limit, version int64
 	if err := source.QueryRow(ctx, `SELECT default_limit_bytes,version FROM app.storage_policy WHERE singleton`).
 		Scan(&limit, &version); err != nil || limit < 0 || version < 1 {

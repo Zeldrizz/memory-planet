@@ -19,9 +19,10 @@ type Target struct {
 }
 
 type Result struct {
-	Attachments uint64 `json:"attachments"`
-	Objects     uint64 `json:"objects"`
-	Bytes       uint64 `json:"bytes"`
+	Attachments    uint64 `json:"attachments"`
+	PendingUploads uint64 `json:"pending_uploads,omitempty"`
+	Objects        uint64 `json:"objects"`
+	Bytes          uint64 `json:"bytes"`
 }
 
 type shardPair struct {
@@ -48,7 +49,11 @@ func Verify(ctx context.Context, memories, media Target, store ObjectReader) (Re
 	for _, pair := range pairs {
 		err := memories.read(ctx, pair.memories, func(logical pgx.Tx, _ []int32) error {
 			return media.read(ctx, pair.media, func(physical pgx.Tx, _ []int32) error {
-				total, err := compareAttachments(ctx, logical, physical, buckets[pair], media.Catalogue.Epoch())
+				epoch := media.Catalogue.Epoch()
+				if err := comparePending(ctx, logical, physical, buckets[pair], epoch, store, &result); err != nil {
+					return err
+				}
+				total, err := compareAttachments(ctx, logical, physical, buckets[pair], epoch)
 				result.Attachments += total
 				return err
 			})

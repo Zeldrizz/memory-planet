@@ -35,7 +35,7 @@ WITH active_receipts AS (
            END AS target_id,
            CASE
                WHEN i.path[4]='memories' AND i.path[6]='uploads' THEN
-                   NOT coalesce(u.state='BOUND' AND u.actor_id=i.actor_id AND NOT (u.preparation ? 'import')
+                   NOT coalesce(u.state IN ('PENDING','BOUND') AND u.actor_id=i.actor_id AND NOT (u.preparation ? 'import')
                        AND NOT slot.terminal AND NOT upload_owner.tombstoned AND slot.memory_id::text=i.path[5],false)
                WHEN i.path[4]='media' AND i.path[6]='economy' THEN true
                ELSE false
@@ -55,7 +55,8 @@ SELECT ` + shardstage.Destination("actor_id") + `, jsonb_build_object(
     'target_id',target_id,'resource_id',resource_id,'result_status',result_status,
     'operation_id',operation_id,'privacy_owner_id',privacy_owner_id,
     'replayable', NOT coalesce(needs_workflow,false) AND target_id IS NOT NULL
-       AND (operation_id IS NOT NULL AND privacy_owner_id IS NOT NULL OR operation_id IS NULL AND state='SUCCEEDED')
+       AND (operation_id IS NOT NULL AND privacy_owner_id IS NOT NULL OR operation_id IS NULL AND
+            (state='SUCCEEDED' OR (state='PENDING' AND path[4]='memories' AND path[6]='uploads')))
 )
 FROM resolved`}
 }

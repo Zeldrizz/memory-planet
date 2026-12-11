@@ -28,7 +28,7 @@ JOIN app.subjects s ON s.id=a.owner_id
 JOIN app.memories m ON m.owner_id=a.owner_id AND m.id=a.memory_id
 LEFT JOIN app.upload_sagas u ON u.id=a.upload_session_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
   AND u.state='BOUND' AND NOT (u.preparation ? 'import')
-WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED')
+WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED','RESERVED','AWAITING_UPLOAD')
 ORDER BY a.id`
 
 const physicalAttachments = `
@@ -66,7 +66,7 @@ LEFT JOIN LATERAL (
   FROM app.physical_variants v JOIN app.blob_objects b ON b.id=v.blob_id
   WHERE v.asset_id=a.id AND v.manifest_id=a.manifest_id
 ) variants ON true
-WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED')
+WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED','AWAITING_UPLOAD')
 ORDER BY a.id`
 
 type attachment struct {

@@ -43,7 +43,10 @@ SELECT EXISTS (
 	if err := checkPrivacy(ctx, tx); err != nil {
 		return err
 	}
-	if err := checkPrivacyJobs(ctx, tx); err != nil {
+	if err := checkPendingUploads(ctx, tx); err != nil {
+		return err
+	}
+	if err := checkWorkflowJobs(ctx, tx); err != nil {
 		return err
 	}
 	return checkCommandReceipts(ctx, tx)
