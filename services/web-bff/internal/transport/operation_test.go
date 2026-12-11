@@ -59,6 +59,104 @@ func TestOperationRejectsAmbiguousOrUnknownOwner(t *testing.T) {
 	}
 }
 
+func TestOwnerlessOperationLookupHasBoundedCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		query    string
+		statuses map[string]int
+		want     int
+		lookups  int32
+	}{
+		{
+			name: "older link to Memories", statuses: map[string]int{"memories": 200},
+			want: 200, lookups: 3,
+		},
+		{
+			name: "older link to Identity", statuses: map[string]int{"identity": 200},
+			want: 200, lookups: 3,
+		},
+		{
+			name: "older link to Media", statuses: map[string]int{"media": 200},
+			want: 200, lookups: 3,
+		},
+		{name: "unknown or invisible operation", want: 404, lookups: 3},
+		{
+			name:     "incomplete lookup with an earlier success",
+			statuses: map[string]int{"identity": 200, "memories": 503}, want: 503, lookups: 2,
+		},
+		{
+			name: "ambiguous owners", statuses: map[string]int{"identity": 200, "memories": 200},
+			want: 503, lookups: 2,
+		},
+		{
+			name: "current client still calls only its owner", query: "?owner=memories",
+			statuses: map[string]int{"memories": 200}, want: 200, lookups: 1,
+		},
+		{name: "empty owner does not activate fallback", query: "?owner=", want: 400},
+		{name: "unknown owner does not activate fallback", query: "?owner=archives", want: 400},
+		{name: "repeated owner does not activate fallback", query: "?owner=memories&owner=media", want: 400},
+		{name: "malformed query does not activate fallback", query: "?owner=%ZZ", want: 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := facade(t, func(owner string, w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				path := "/internal/v1/public/api/v1/operations/" + actorID
+				auth := "Bearer " + owner + "-proof"
+				if owner == "identity" {
+					path = "/internal/v1/operations/" + actorID
+					auth = "Session browser-secret"
+				}
+				if r.Method != http.MethodGet || r.URL.Path != path || r.Header.Get("Authorization") != auth {
+					t.Error("operation status lost its original authorization boundary")
+				}
+				switch tc.statuses[owner] {
+				case 200:
+					_ = json.NewEncoder(w).Encode(operationStatus{OperationID: actorID, Owner: owner, PrivacyState: "DURABLE", Effective: true})
+				case 503:
+					w.WriteHeader(503)
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": "dependency_unavailable"})
+				default:
+					w.WriteHeader(404)
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": "resource_not_found"})
+				}
+			})
+			server.Config.AllowOwnerlessOperationLookup = true
+			response := request(t, server, "GET", "/api/v1/operations/"+actorID+tc.query, "", nil)
+			requireStatus(t, response, tc.want)
+			if calls.Load() != tc.lookups {
+				t.Fatalf("operation lookups: got %d, want %d", calls.Load(), tc.lookups)
+			}
+			if tc.want == 200 {
+				var status operationStatus
+				if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil ||
+					status.OperationID != actorID || tc.statuses[status.Owner] != 200 {
+					t.Fatal("response does not identify the matching owner", err)
+				}
+			}
+		})
+	}
+}
+
+func TestOwnerlessOperationSharesOneDeadline(t *testing.T) {
+	var lookups atomic.Int32
+	server := facade(t, func(owner string, w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
+		if owner != "identity" {
+			t.Error("lookup continued after an unavailable dependency")
+			return
+		}
+		<-r.Context().Done()
+	})
+	server.Config.AllowOwnerlessOperationLookup = true
+	start := time.Now()
+	response := request(t, server, "GET", "/api/v1/operations/"+actorID, "", nil)
+	requireStatus(t, response, 503)
+	if lookups.Load() != 1 || time.Since(start) > 3*time.Second {
+		t.Fatal("legacy lookup was not bounded by the common deadline")
+	}
+}
+
 func TestOperationRejectsMismatchedReceipt(t *testing.T) {
 	for _, result := range []operationStatus{
 		{OperationID: actorID, Owner: "media", PrivacyState: "DURABLE", Effective: true},
