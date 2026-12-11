@@ -21,6 +21,7 @@ type Repositories struct {
 	Attachments    *postgres.RoutedAttachments
 	Archives       *postgres.RoutedArchives
 	Jobs           *postgres.RoutedJobs
+	Trash          *postgres.RoutedTrash
 	ResourceOwners *postgres.ResourceOwners
 }
 
@@ -55,6 +56,9 @@ func NewRepositories(router *shards.Router, directory access.Directory, journal 
 		return nil, err
 	}
 	if r.Jobs, err = postgres.NewRoutedJobs(router); err != nil {
+		return nil, err
+	}
+	if r.Trash, err = postgres.NewRoutedTrash(router, journal); err != nil {
 		return nil, err
 	}
 	if r.ResourceOwners, err = postgres.NewResourceOwners(router); err != nil {

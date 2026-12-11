@@ -79,6 +79,7 @@ func Run(ctx context.Context, cfg config.Config, repo *app.Repositories, clients
 	group.Go(func() error { return runner.Run(work) })
 	group.Go(func() error { return repo.Requests.Run(work, logger) })
 	group.Go(func() error { return repo.ResourceOwners.Run(work, logger) })
+	group.Go(func() error { return runTrashExpiry(work, repo, logger) })
 	group.Go(func() error { return runOutbox(work, relay, logger) })
 	group.Go(func() error { return consumeMediaReady(work, stream, repo, cfg.Epoch, logger) })
 	return group.Wait()
@@ -94,6 +95,26 @@ func runOutbox(ctx context.Context, relay events.Relay, logger *slog.Logger) err
 			continue
 		}
 		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+	return nil
+}
+
+func runTrashExpiry(ctx context.Context, repo *app.Repositories, logger *slog.Logger) error {
+	for ctx.Err() == nil {
+		expired, err := repo.Trash.Expire(ctx)
+		if err != nil && ctx.Err() == nil {
+			logger.With(diagnostics.Cause(err)).Warn("trash expiry will retry")
+		}
+		if expired {
+			continue
+		}
+		timer := time.NewTimer(time.Minute)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
