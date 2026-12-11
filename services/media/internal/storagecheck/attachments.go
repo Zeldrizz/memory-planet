@@ -1,6 +1,7 @@
 package storagecheck
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	wire "memoryplanet/contracts/attachments"
+	uploadwire "memoryplanet/contracts/uploads"
+	"memoryplanet/media/internal/upload"
 )
 
 const logicalAttachments = `
@@ -18,10 +21,13 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, coalesce(a.upload_sessio
        a.state, a.kind, a.generation, a.owner_generation, a.memory_generation, a.physical_revision,
        coalesce(a.failure_code,''), a.descriptor,
        NOT a.terminal AND NOT s.tombstoned AND s.state='ACTIVE' AND s.generation=a.owner_generation
-         AND m.lifecycle_generation=a.memory_generation AND m.state NOT IN ('PURGING','PURGED')
+         AND m.lifecycle_generation=a.memory_generation AND m.state NOT IN ('PURGING','PURGED'),
+       u.preparation,NULL::bytea
 FROM app.attachment_slots a
 JOIN app.subjects s ON s.id=a.owner_id
 JOIN app.memories m ON m.owner_id=a.owner_id AND m.id=a.memory_id
+LEFT JOIN app.upload_sagas u ON u.id=a.upload_session_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
+  AND u.state='BOUND' AND NOT (u.preparation ? 'import')
 WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED')
 ORDER BY a.id`
 
@@ -42,9 +48,11 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, a.upload_id::text,
            WHERE b.id=a.original_blob_id AND b.owner_id=a.owner_id AND b.asset_id=a.id
              AND b.recovery_epoch=$2 AND b.state='AVAILABLE' AND b.health='HEALTHY'
              AND b.actual_bytes IS NOT NULL AND b.sha256 IS NOT NULL
-         ))
+         )), u.preparation, u.preparation_hash
 FROM app.physical_assets a
 JOIN app.storage_accounts q ON q.owner_id=a.owner_id
+LEFT JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
+  AND u.archive_workflow_id IS NULL AND u.preparation ? 'fence' AND NOT (u.preparation ? 'import')
 LEFT JOIN LATERAL (
   SELECT jsonb_agg(jsonb_build_object(
            'id', v.id, 'blob_id', v.blob_id, 'sha256', v.sha256, 'role', v.role, 'mime', v.mime,
@@ -67,13 +75,15 @@ type attachment struct {
 	generation, ownerGeneration, memoryGeneration int64
 	revision                                      int64
 	descriptor                                    wire.Descriptor
+	preparation                                   *uploadwire.Preparation
+	preparationHash                               []byte
 	integrity                                     bool
 }
 
 func scanAttachment(row pgx.Row) (attachment, error) {
 	var a attachment
 	err := row.Scan(&a.id, &a.owner, &a.memory, &a.upload, &a.state, &a.kind, &a.generation,
-		&a.ownerGeneration, &a.memoryGeneration, &a.revision, &a.failure, &a.descriptor, &a.integrity)
+		&a.ownerGeneration, &a.memoryGeneration, &a.revision, &a.failure, &a.descriptor, &a.integrity, &a.preparation, &a.preparationHash)
 	if err != nil {
 		return attachment{}, errors.New("invalid staged attachment row")
 	}
@@ -129,10 +139,33 @@ func compareAttachments(ctx context.Context, memories, media pgx.Tx, buckets []i
 		if !want.integrity || !got.integrity || got.memoryGeneration > want.memoryGeneration {
 			return 0, fmt.Errorf("attachment %s has an invalid owner, parent, generation or blob reference", want.id)
 		}
+		if err := verifyPreparation(want, got, epoch); err != nil {
+			return 0, fmt.Errorf("attachment %s: %w", want.id, err)
+		}
+		got.preparationHash = nil
 		got.memoryGeneration = want.memoryGeneration
 		if !reflect.DeepEqual(got, want) {
 			return 0, fmt.Errorf("attachment %s has different reference or descriptor in Memories and Media", want.id)
 		}
 		count++
 	}
+}
+
+func verifyPreparation(want, got attachment, epoch string) error {
+	if want.preparation == nil && got.preparation == nil {
+		return nil
+	}
+	if want.preparation == nil || got.preparation == nil || !reflect.DeepEqual(want.preparation, got.preparation) {
+		return errors.New("upload preparation differs between Memories and Media")
+	}
+	p := *got.preparation
+	f := p.Fence
+	digest := upload.Digest(p)
+	if !bytes.Equal(digest[:], got.preparationHash) || upload.ValidatePreparation(p, epoch, uploadwire.MaxBytes) != nil ||
+		f.AssetID != got.id || f.OwnerID != got.owner || f.MemoryID != got.memory || f.UploadID != got.upload ||
+		f.AssetGeneration > got.generation || f.MemoryGeneration > want.memoryGeneration ||
+		f.OwnerGeneration != got.ownerGeneration {
+		return errors.New("invalid staged upload fingerprint or lineage")
+	}
+	return nil
 }

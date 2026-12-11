@@ -20,8 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"memoryplanet/contracts/attachments"
+	"memoryplanet/contracts/identity"
+	wire "memoryplanet/contracts/uploads"
 	"memoryplanet/media/internal/postgres"
 	"memoryplanet/media/internal/storagestage"
+	"memoryplanet/media/internal/upload"
 	"memoryplanet/media/migrations"
 	"memoryplanet/platform/fault"
 	"memoryplanet/platform/recovery"
@@ -145,6 +148,18 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		t.Fatal("physical attachment, retained variant or ordinary quota changed", err)
 	}
 	verifyStagedContent(t, ctx, targets["shard-a"], entry, owner, fixture.Epoch)
+	newPreparation := storageStagePreparation(entry.upload, entry.asset, entry.memory, owner, fixture.Epoch, 70, "fixture.jpg")
+	store := postgres.Store{Pool: targets["shard-a"], Epoch: fixture.Epoch}
+	status := identity.AccountStatus{ID: owner, State: "ACTIVE", Generation: 1, Version: 1, Provisioned: true}
+	prepared, err := store.PrepareUpload(ctx, newPreparation, status)
+	if err != nil || !upload.SameReceipt(newPreparation, prepared) {
+		t.Fatal("staged upload reservation cannot be reused in the new epoch", err)
+	}
+	var reserved int64
+	if err := targets["shard-a"].QueryRow(ctx, `SELECT reserved_bytes FROM app.storage_accounts WHERE owner_id=$1`, owner).
+		Scan(&reserved); err != nil || reserved != 37 {
+		t.Fatal("replaying the staged upload changed its quota", err)
+	}
 
 	var budgets bool
 	err = targets["shard-b"].QueryRow(ctx, `SELECT q.committed_bytes=0 AND q.reserved_bytes=28
@@ -232,6 +247,13 @@ func verifyStagedContent(t *testing.T, ctx context.Context, db *pgx.Conn, entry 
 	})
 }
 
+func storageStagePreparation(id, asset, memory, owner, epoch string, bytes int64, filename string) wire.Preparation {
+	return wire.Preparation{Kind: "IMAGE", Input: wire.Input{Filename: filename, Bytes: bytes, MIME: "image/jpeg"},
+		RequestHash: make([]byte, 32), Fence: attachments.Fence{
+			UploadID: id, AssetID: asset, MemoryID: memory, OwnerID: owner,
+			AssetGeneration: 1, MemoryGeneration: 1, OwnerGeneration: 1, RecoveryEpoch: epoch}}
+}
+
 type stagedStorageFixture struct {
 	memory, variant, variantBlob, epoch, archive, archiveUpload string
 	asset, upload, manifest                                     string
@@ -253,24 +275,26 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.storage_accounts(owner_id,generation,identity_version,limit_bytes,override_bytes,
 		committed_bytes,reserved_bytes,version,usage_revision)
 		VALUES($1,1,1,500,500,100,37,5,7),($2,1,1,2147483648,NULL,0,28,2,4)`, owner, importer)
-	original, asset, upload := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	original, asset, uploadID := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	manifest := uuid.NewString()
-	out.asset, out.upload, out.manifest = asset, upload, manifest
+	out.asset, out.upload, out.manifest = asset, uploadID, manifest
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,state,expected_bytes,actual_bytes,sha256,accounted_bytes,recovery_epoch,asset_id)
 		VALUES($1,$2,'ORIGINAL','fixture/original','AVAILABLE',70,70,$6,70,$3,$4),
 			  ($5,$2,'VARIANT','fixture/variant','AVAILABLE',30,30,$7,30,$3,$4)`,
 		original, owner, out.epoch, asset, out.variantBlob, storageStageHash(strings.Repeat("a", 70)), storageStageHash(strings.Repeat("b", 30)))
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
 		recovery_epoch,kind,filename,original_blob_id,state,manifest_id,original_available)
-		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','fixture.jpg',$6,'READY',$7,true)`, asset, owner, out.memory, upload, out.epoch, original, manifest)
+		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','fixture.jpg',$6,'READY',$7,true)`, asset, owner, out.memory, uploadID, out.epoch, original, manifest)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_variants(id,asset_id,generation,manifest_id,blob_id,role,mime,bytes,sha256,metadata_sanitized)
 		VALUES($1,$2,1,$3,$4,'DOWNLOAD','image/jpeg',30,$5,true)`, out.variant, asset, manifest, out.variantBlob, storageStageHash(strings.Repeat("b", 30)))
 	mediaStageExec(t, ctx, tx, `UPDATE app.physical_assets SET economy_variant_id=$1 WHERE id=$2`, out.variant, asset)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.binding_receipts(asset_id,memory_id,owner_id,generation,logical_revision,last_event_id,recovery_epoch)
 		VALUES($1,$2,$3,1,3,gen_random_uuid(),$4)`, asset, out.memory, owner, out.epoch)
+	prepared := storageStagePreparation(uploadID, asset, out.memory, owner, out.epoch, 70, "fixture.jpg")
+	hash := upload.Digest(prepared)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,asset_id,blob_id,preparation,preparation_hash,expected_bytes,
 		reservation_bytes,reservation_settled,part_count,state)
-		VALUES($1,$2,$3,$4,'{}',sha256('input'),70,70,true,1,'STORED')`, upload, owner, asset, original)
+		VALUES($1,$2,$3,$4,$5,$6,70,70,true,1,'STORED')`, uploadID, owner, asset, original, prepared, hash[:])
 
 	pendingBlob, pendingAsset, pendingUpload := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,expected_bytes,recovery_epoch,asset_id)
@@ -278,8 +302,10 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
 		recovery_epoch,kind,filename,original_blob_id)
 		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','pending.jpg',$6)`, pendingAsset, owner, out.memory, pendingUpload, out.epoch, pendingBlob)
+	pendingPrepared := storageStagePreparation(pendingUpload, pendingAsset, out.memory, owner, out.epoch, 37, "pending.jpg")
+	pendingHash := upload.Digest(pendingPrepared)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.upload_sessions(id,owner_id,asset_id,blob_id,preparation,preparation_hash,expected_bytes,
-		reservation_bytes,part_count) VALUES($1,$2,$3,$4,'{}',sha256('pending'),37,37,1)`, pendingUpload, owner, pendingAsset, pendingBlob)
+		reservation_bytes,part_count) VALUES($1,$2,$3,$4,$5,$6,37,37,1)`, pendingUpload, owner, pendingAsset, pendingBlob, pendingPrepared, pendingHash[:])
 
 	archiveBlob, item := uuid.NewString(), uuid.NewString()
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.archive_workflows(id,owner_id,kind,generation,owner_generation,recovery_epoch,state,requested_bytes,reserved_bytes)
