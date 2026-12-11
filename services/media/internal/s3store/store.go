@@ -149,10 +149,19 @@ func (s *Store) CreateMultipart(ctx context.Context, key, mime string) (string, 
 	return aws.ToString(v.UploadId), nil
 }
 
-func (s *Store) PresignPart(ctx context.Context, key, id string, p blob.Part) (blob.SignedPart, error) {
+const maximumPartURLLifetime = 5 * time.Minute
+const signatureDateLayout = "20060102T150405Z"
+
+func (s *Store) PresignPart(ctx context.Context, key, id string, p blob.Part, uploadDeadline time.Time) (blob.SignedPart, error) {
 	hash, e := hex.DecodeString(p.SHA256)
 	if e != nil || len(hash) != 32 {
 		return blob.SignedPart{}, fault.New("invalid_request")
+	}
+	// SigV4 represents the lifetime in whole seconds. A shorter remaining
+	// interval cannot produce a usable link without extending the session.
+	lifetime := min(maximumPartURLLifetime, time.Until(uploadDeadline)).Truncate(time.Second)
+	if lifetime < time.Second {
+		return blob.SignedPart{}, fault.New("operation_expired")
 	}
 	sum := base64.StdEncoding.EncodeToString(hash)
 	v, e := s.signer.PresignUploadPart(
@@ -165,10 +174,24 @@ func (s *Store) PresignPart(ctx context.Context, key, id string, p blob.Part) (b
 			ContentLength:  &p.Bytes,
 			ChecksumSHA256: &sum,
 		},
-		func(o *s3.PresignOptions) { o.Expires = 15 * time.Minute },
+		func(o *s3.PresignOptions) { o.Expires = lifetime },
 	)
 	if e != nil {
 		return blob.SignedPart{}, translate(e)
+	}
+	// The signer may have crossed a second boundary after the lifetime was
+	// computed. Return the signed expiry only if it still fits the session.
+	link, err := url.Parse(v.URL)
+	if err != nil {
+		return blob.SignedPart{}, fault.New("dependency_unavailable")
+	}
+	signedAt, err := time.Parse(signatureDateLayout, link.Query().Get("X-Amz-Date"))
+	if err != nil {
+		return blob.SignedPart{}, fault.New("dependency_unavailable")
+	}
+	expiresAt := signedAt.Add(lifetime)
+	if expiresAt.After(uploadDeadline) || !expiresAt.After(time.Now()) {
+		return blob.SignedPart{}, fault.New("operation_expired")
 	}
 	headers := map[string]string{}
 	for name, values := range v.SignedHeader {
@@ -181,7 +204,7 @@ func (s *Store) PresignPart(ctx context.Context, key, id string, p blob.Part) (b
 		Number:    p.Number,
 		URL:       v.URL,
 		Headers:   headers,
-		ExpiresAt: time.Now().Add(15 * time.Minute),
+		ExpiresAt: expiresAt,
 	}, nil
 }
 

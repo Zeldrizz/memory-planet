@@ -49,7 +49,7 @@ type Store interface {
 	Multiparts(context.Context, string) ([]Multipart, error)
 	ExactMultiparts(context.Context, string) ([]Multipart, error)
 	CreateMultipart(context.Context, string, string) (string, error)
-	PresignPart(context.Context, string, string, Part) (SignedPart, error)
+	PresignPart(context.Context, string, string, Part, time.Time) (SignedPart, error)
 	ListParts(context.Context, string, string) ([]Part, error)
 	Complete(context.Context, string, string, []Part) error
 	Abort(context.Context, string, string) error
