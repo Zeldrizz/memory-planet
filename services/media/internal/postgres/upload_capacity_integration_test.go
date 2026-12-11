@@ -64,7 +64,7 @@ func TestMeasuredDerivativesMustFitRemainingQuota(t *testing.T) {
 	if err := store.ReserveVariants(ctx, job, []processing.Variant{variant}); fault.Code(err) != "quota_exceeded" {
 		t.Fatal("derivative exceeded quota", err)
 	}
-	if q := readQuota(t, store, status); q.ReservedBytes != 128 {
+	if q := readQuota(t, store, status); q.ReservedBytes != 0 || q.CommittedBytes != 128 {
 		t.Fatal("failed reservation charged bytes", q)
 	}
 	variant.Bytes = 128

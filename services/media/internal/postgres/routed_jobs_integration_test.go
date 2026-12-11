@@ -129,6 +129,17 @@ func TestRoutedMediaJobs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		var beforeCodec bool
+		err = admins[1].QueryRow(ctx, `SELECT q.reserved_bytes=0 AND q.committed_bytes=$3
+			AND u.state='STORED' AND u.reservation_settled AND a.state='VERIFYING'
+			AND NOT a.original_available AND b.state='RESERVED' AND b.accounted_bytes=$3
+			AND (SELECT count(*) FROM app.jobs j WHERE j.kind='MEDIA_ATTACHMENT' AND j.aggregate_id=a.id)=1
+			FROM app.upload_sessions u JOIN app.storage_accounts q ON q.owner_id=u.owner_id
+			JOIN app.physical_assets a ON a.id=u.asset_id JOIN app.blob_objects b ON b.id=u.blob_id
+			WHERE q.owner_id=$1 AND u.id=$2`, b, input.Fence.UploadID, input.Input.Bytes).Scan(&beforeCodec)
+		if err != nil || !beforeCodec {
+			t.Fatal("STORED did not settle once and fence the original until verification", err)
+		}
 		if err := queue.Finish(ctx, complete, "SUCCEEDED"); err != nil {
 			t.Fatal(err)
 		}

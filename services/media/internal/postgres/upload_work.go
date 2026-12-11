@@ -195,15 +195,13 @@ func markUploadStored(ctx context.Context, tx pgx.Tx, u processing.Upload) error
 	if u.State != "FINALIZING" {
 		return fault.New("state_conflict")
 	}
-	if _, err = tx.Exec(
-		ctx,
-		`UPDATE app.upload_sessions SET state='STORED',updated_at=now() WHERE id=$1`,
-		u.ID,
-	); err != nil {
+	var imported bool
+	if err = tx.QueryRow(ctx, `UPDATE app.upload_sessions SET state='STORED',updated_at=now()
+		WHERE id=$1 RETURNING preparation ? 'import'`, u.ID).Scan(&imported); err != nil {
 		return err
 	}
-	// The bytes remain covered by reservation until hash/codec verification
-	// settles accounting. No physical availability is inferred from S3 HEAD.
+	// Recording the original's size does not grant access. The codec
+	// verifies its hash before making the object available.
 	if _, err = tx.Exec(
 		ctx,
 		`UPDATE app.blob_objects SET actual_bytes=$2 WHERE id=$1`,
@@ -225,6 +223,13 @@ func markUploadStored(ctx context.Context, tx pgx.Tx, u processing.Upload) error
 		}
 		_, err = tx.Exec(ctx, `UPDATE app.upload_sessions SET reservation_settled=true WHERE id=$1`, u.ID)
 		return err
+	}
+	// An archive item's existing budget also covers derivative writes.
+	// An ordinary upload reserves only the original.
+	if !imported {
+		if err = settleQuota(ctx, tx, u.OwnerID, u.AssetID, u.ID); err != nil {
+			return err
+		}
 	}
 	var generation int64
 	if err = tx.QueryRow(ctx, `UPDATE app.physical_assets SET state='VERIFYING',revision=revision+1,updated_at=now()

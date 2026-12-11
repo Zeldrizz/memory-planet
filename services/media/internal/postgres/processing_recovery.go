@@ -99,7 +99,7 @@ func (s *Store) reconcileFailedMedia(ctx context.Context, owner, assetID, jobID 
 			return err
 		}
 		if !tombstoned && ownerGeneration == generation && failedGeneration == asset.Generation && (state == "VERIFYING" || state == "PROCESSING") {
-			if err := settleQuota(ctx, tx, asset); err != nil {
+			if err := settleQuota(ctx, tx, asset.OwnerID, asset.ID, asset.UploadID); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE app.physical_assets SET state='FAILED',failure_code='processing_interrupted',revision=revision+1,updated_at=now() WHERE id=$1 AND owner_id=$2`, assetID, owner); err != nil {
