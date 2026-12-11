@@ -66,6 +66,7 @@ var runtimePolicy = migration.RuntimePolicy{
 		"runtime.rejected_messages",
 	},
 	ReadOnly: []string{
+		"app.legacy_import_file_epochs",
 		"app.legacy_command_receipts",
 		"app.import_file_continuations",
 		"app.restore_account_fences",

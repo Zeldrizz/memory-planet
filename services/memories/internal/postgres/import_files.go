@@ -64,14 +64,27 @@ func (s *Store) ImportFile(
 		}
 		var previous []byte
 		var state string
-		err = tx.QueryRow(ctx, `SELECT preparation,state FROM app.upload_sagas WHERE id=$1`, uploadID).
-			Scan(&previous, &state)
+		var admission *string
+		err = tx.QueryRow(ctx, `SELECT u.preparation,u.state,e.admission_epoch::text
+			FROM app.upload_sagas u LEFT JOIN app.legacy_import_file_epochs e ON e.upload_id=u.id AND e.destination_epoch=$2
+			WHERE u.id=$1`, uploadID, s.Epoch).
+			Scan(&previous, &state, &admission)
 		if err == nil {
 			if err = json.Unmarshal(previous, &out); err != nil {
 				return err
 			}
+			acceptedHash := hash
+			if admission != nil {
+				original := q
+				original.RecoveryEpoch = *admission
+				payload, err := json.Marshal(original)
+				if err != nil {
+					return err
+				}
+				acceptedHash = sha256.Sum256(payload)
+			}
 			if out.Import == nil || *out.Import != q.ImportFileRef || out.Input != input ||
-				!bytes.Equal(out.RequestHash, hash[:]) {
+				!bytes.Equal(out.RequestHash, acceptedHash[:]) {
 				return fault.New("idempotency_conflict")
 			}
 			slot, active, err := lockAttachment(ctx, tx, out.Fence, s.Epoch)

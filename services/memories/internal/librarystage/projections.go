@@ -89,6 +89,7 @@ func projections(epoch string) []shardstage.Projection {
 		owned("collection_memories", "owner_id", "collection_id memory_id", "owner_id collection_id memory_id position"),
 		attachmentSlots(epoch),
 		uploadSagas(epoch),
+		importFileEpochs(epoch),
 		owned("projection_changes", "owner_id", "owner_id revision", "owner_id revision memory_id requires_snapshot"),
 		owned("privacy_intents", "owner_id", "id",
 			"id owner_id action targets payload_digest state journal_reference created_at acknowledged_at envelope envelope_hash"),

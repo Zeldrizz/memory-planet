@@ -42,8 +42,10 @@ func RewriteUploadPreparation(raw json.RawMessage, target string, check func(Upl
 	if err != nil {
 		return nil, fmt.Errorf("upload %s: %w", row.ID, err)
 	}
-	if err := check(row, preparation); err != nil {
-		return nil, fmt.Errorf("upload %s: %w", row.ID, err)
+	if check != nil {
+		if err := check(row, preparation); err != nil {
+			return nil, fmt.Errorf("upload %s: %w", row.ID, err)
+		}
 	}
 	encoded, err := json.Marshal(preparation)
 	if err != nil {

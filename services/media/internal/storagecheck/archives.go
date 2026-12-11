@@ -19,9 +19,7 @@ import (
 const archiveLogical = `
 SELECT w.id::text,w.owner_id::text,w.kind,w.generation,w.owner_generation,w.recovery_epoch::text,
        w.state,w.phase,w.closed,w.admitted,w.cleanup_complete,w.reservation_bytes,w.output,
-       coalesce(s.upload_id::text,''),s.input,s.verified_bytes,s.verified_sha256,
-       EXISTS(SELECT FROM app.import_item_files f WHERE f.workflow_id=w.id AND NOT f.stored),
-       EXISTS(SELECT FROM app.import_items i WHERE i.workflow_id=w.id AND i.memory_id IS NOT NULL AND i.state<>'APPLIED')
+       coalesce(s.upload_id::text,''),s.input,s.verified_bytes,s.verified_sha256
 FROM app.workflows w LEFT JOIN app.import_sources s ON s.workflow_id=w.id
 WHERE runtime.owner_bucket(w.owner_id)=ANY($1::int[])
 ORDER BY w.id`
@@ -38,7 +36,6 @@ SELECT w.id::text,w.owner_id::text,w.kind,w.generation,w.owner_generation,w.reco
            'sha256',p.expected_sha256,'etag',p.reported_etag) ORDER BY p.part_number)
            FROM app.upload_parts p WHERE p.upload_id=u.id),'[]'::jsonb),
        EXISTS(SELECT FROM app.archive_writes aw WHERE aw.workflow_id=w.id AND aw.blob_id=b.id),
-       EXISTS(SELECT FROM app.import_item_budgets ib WHERE ib.workflow_id=w.id AND NOT ib.closed),
        NOT q.tombstoned AND q.generation=w.owner_generation
          AND (SELECT count(*) FROM app.blob_objects o WHERE o.archive_workflow_id=w.id)<=1
          AND (b.id IS NULL OR (b.owner_id=w.owner_id AND b.recovery_epoch=w.recovery_epoch AND b.health='HEALTHY'))
@@ -60,21 +57,20 @@ WHERE runtime.owner_bucket(w.owner_id)=ANY($1::int[])
 ORDER BY w.id`
 
 type archiveHistory struct {
-	workflow                       wire.Workflow
-	state, phase, source           string
-	closed, admitted, cleaned      bool
-	reserved                       int64
-	output                         *wire.Output
-	input                          *uploads.Input
-	verifiedBytes                  *int64
-	verifiedSHA                    *string
-	pendingFile, mappedPendingItem bool
+	workflow                  wire.Workflow
+	state, phase, source      string
+	closed, admitted, cleaned bool
+	reserved                  int64
+	output                    *wire.Output
+	input                     *uploads.Input
+	verifiedBytes             *int64
+	verifiedSHA               *string
 }
 
 type archiveStorage struct {
 	workflow                        wire.Workflow
 	state, blob, purpose, blobState string
-	released, writing, itemBudget   bool
+	released, writing               bool
 	integrity                       *bool
 	requested, reserved, expected   int64
 	actual                          *int64
@@ -90,7 +86,7 @@ func readArchiveHistory(row pgx.Rows) (archiveHistory, error) {
 	w := &r.workflow
 	err := row.Scan(&w.ID, &w.OwnerID, &w.Kind, &w.Generation, &w.OwnerGeneration, &w.RecoveryEpoch,
 		&r.state, &r.phase, &r.closed, &r.admitted, &r.cleaned, &r.reserved, &r.output,
-		&r.source, &r.input, &r.verifiedBytes, &r.verifiedSHA, &r.pendingFile, &r.mappedPendingItem)
+		&r.source, &r.input, &r.verifiedBytes, &r.verifiedSHA)
 	return r, err
 }
 
@@ -103,7 +99,7 @@ func readArchiveStorage(row pgx.Rows) (archiveStorage, bool, error) {
 	err := row.Scan(&w.ID, &w.OwnerID, &w.Kind, &w.Generation, &w.OwnerGeneration, &w.RecoveryEpoch, &r.state,
 		&r.released, &r.requested, &r.reserved, &r.blob, &r.purpose, &u.Key, &r.blobState, &r.expected, &r.actual, &r.digest,
 		&u.ID, &u.State, &u.StorageID, &u.Bytes, &u.SHA256, &u.PartSize, &u.PartCount,
-		&r.preparation, &r.fingerprint, &r.manifest, &u.Parts, &r.writing, &r.itemBudget, &r.integrity)
+		&r.preparation, &r.fingerprint, &r.manifest, &u.Parts, &r.writing, &r.integrity)
 	return r, true, err
 }
 
@@ -134,7 +130,10 @@ func VerifyArchives(ctx context.Context, archives, memories, media Target, store
 			return 0, err
 		}
 	}
-	return count, compareExportSnapshots(ctx, archives, memories)
+	if err := compareExportSnapshots(ctx, archives, memories); err != nil {
+		return 0, err
+	}
+	return count, verifyArchiveImports(ctx, archives, memories, media)
 }
 
 func compareArchives(ctx context.Context, logical, physical pgx.Tx, buckets []int32, epoch string, store ObjectReader) (uint64, error) {
@@ -237,9 +236,6 @@ func (r archiveStorage) verifyExport(ctx context.Context, want archiveHistory, s
 }
 
 func (r archiveStorage) verifyImport(ctx context.Context, want archiveHistory, store ObjectReader) error {
-	if want.state == "APPLYING" && (want.pendingFile || want.mappedPendingItem || r.itemBudget) {
-		return errors.New("partially applied import requires agreement on its item budgets and file continuations")
-	}
 	u := r.upload
 	if u.ID == "" && (want.phase == "IMPORT_RESERVE" || want.phase == "IMPORT_UPLOAD") && !want.admitted && r.blob == "" {
 		return nil

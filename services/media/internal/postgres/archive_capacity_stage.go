@@ -21,9 +21,22 @@ func StageLegacyArchiveAdmissions(ctx context.Context, source pgx.Tx, primaries 
 	if err := requireUnshardedArchiveHistory(ctx, source); err != nil {
 		return err
 	}
-	var limit int64
-	if err := source.QueryRow(ctx, `SELECT deployment_temporary_bytes FROM app.archive_capacity WHERE singleton`).Scan(&limit); err != nil || limit <= 0 {
+	var ownerLimit, limit int64
+	var activeLimit int
+	err := source.QueryRow(ctx, `SELECT owner_temporary_bytes,deployment_temporary_bytes,owner_active_operations
+		FROM app.archive_capacity WHERE singleton`).Scan(&ownerLimit, &limit, &activeLimit)
+	if err != nil || ownerLimit < 1 || limit < ownerLimit || activeLimit < 1 {
 		return errors.New("source archive capacity unavailable")
+	}
+	for id, target := range primaries {
+		tag, err := target.Exec(ctx, `UPDATE app.archive_capacity
+			SET owner_temporary_bytes=$1,deployment_temporary_bytes=$2,owner_active_operations=$3
+			WHERE singleton AND ((owner_temporary_bytes=$1 AND deployment_temporary_bytes=$2 AND owner_active_operations=$3)
+				OR (owner_temporary_bytes=68719476736 AND deployment_temporary_bytes=274877906944 AND owner_active_operations=2))`,
+			ownerLimit, limit, activeLimit)
+		if err != nil || tag.RowsAffected() != 1 {
+			return fmt.Errorf("target %s archive limits differ from source", id)
+		}
 	}
 	var ready bool
 	if err := control.QueryRow(ctx, `SELECT ready FROM runtime.control_placement WHERE singleton`).Scan(&ready); err != nil || ready {

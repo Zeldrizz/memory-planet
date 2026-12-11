@@ -4,6 +4,7 @@ package archivestage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -30,8 +31,7 @@ func Copy(ctx context.Context, dsn, set string, catalogue *shards.Catalog, direc
 				"w.owner_id", "app.import_sources t JOIN app.workflows w ON w.id=t.workflow_id"),
 			table("import_items", "workflow_id source_key", "workflow_id source_key ordinal source_hash source_snapshot state memory_id error_code payload_erased applied_round",
 				"w.owner_id", "app.import_items t JOIN app.workflows w ON w.id=t.workflow_id"),
-			table("import_item_files", "workflow_id item_key file_key", "workflow_id item_key file_key upload_id asset_id memory_id preparation stored",
-				"w.owner_id", "app.import_item_files t JOIN app.workflows w ON w.id=t.workflow_id"),
+			importFiles(epoch),
 			accountDeletions(epoch),
 			table("audit_events", "id", "id owner_id actor_id action entity_type entity_id entity_version safe_details created_at correlation_id",
 				"t.owner_id", "app.audit_events t"),
@@ -112,7 +112,14 @@ SELECT EXISTS (
 	SELECT FROM app.import_items i JOIN app.workflows w ON w.id=i.workflow_id WHERE w.kind<>'IMPORT'
 ) OR EXISTS (
 	SELECT FROM app.import_item_files f JOIN app.import_items i ON i.workflow_id=f.workflow_id AND i.source_key=f.item_key
+	JOIN app.workflows w ON w.id=f.workflow_id
 	WHERE f.memory_id IS DISTINCT FROM i.memory_id
+	OR (NOT f.stored AND NOT w.closed AND w.state IN ('APPLYING','PARTIAL') AND (
+		f.preparation#>>'{import,id}' IS DISTINCT FROM w.id::text
+		OR f.preparation#>>'{import,item_key}' IS DISTINCT FROM f.item_key::text
+		OR f.preparation#>>'{import,file_key}' IS DISTINCT FROM f.file_key::text
+		OR f.preparation#>>'{import,generation}' IS DISTINCT FROM w.generation::text
+	))
 ) OR EXISTS (
 	SELECT FROM app.import_file_continuations f JOIN app.workflows w ON w.id=f.workflow_id
 	WHERE NOT w.closed AND f.activated
@@ -124,4 +131,20 @@ SELECT EXISTS (
 		return errors.New("archive history has inconsistent workflow, owner, receipt or snapshot")
 	}
 	return nil
+}
+
+func importFiles(epoch string) shardstage.Projection {
+	p := table("import_item_files", "workflow_id item_key file_key", "workflow_id item_key file_key upload_id asset_id memory_id preparation stored",
+		"w.owner_id", "")
+	p.Source = `SELECT ` + shardstage.Destination("w.owner_id") + `,jsonb_build_object(
+		'id',t.upload_id,'owner',w.owner_id,'asset',t.asset_id,'memory',t.memory_id,
+		'source_epoch',c.recovery_epoch,
+		'active',NOT t.stored AND NOT w.closed AND w.state IN ('APPLYING','PARTIAL'),
+		'record',to_jsonb(t)
+	) FROM app.import_item_files t JOIN app.workflows w ON w.id=t.workflow_id
+	CROSS JOIN app.runtime_control c WHERE c.singleton`
+	p.Transform = func(raw json.RawMessage) (json.RawMessage, error) {
+		return shardstage.RewriteUploadPreparation(raw, epoch, nil)
+	}
+	return p
 }

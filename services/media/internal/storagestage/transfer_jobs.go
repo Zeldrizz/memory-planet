@@ -24,6 +24,11 @@ SELECT EXISTS (
     WHERE aw.owner_id<>w.owner_id OR b.owner_id<>w.owner_id OR b.archive_workflow_id IS DISTINCT FROM w.id
     OR b.purpose<>'EXPORT' OR aw.generation>w.generation
 ) OR EXISTS (
+    SELECT FROM app.import_file_writes f JOIN app.upload_sessions u ON u.id=f.upload_id
+    JOIN app.archive_workflows w ON w.id=f.workflow_id
+    WHERE f.owner_id<>w.owner_id OR f.owner_id<>u.owner_id OR f.blob_id<>u.blob_id
+       OR f.generation>w.generation OR u.preparation#>>'{import,id}' IS DISTINCT FROM w.id::text
+) OR EXISTS (
     SELECT FROM app.upload_sessions u LEFT JOIN app.physical_assets a ON a.id=u.asset_id
     LEFT JOIN app.archive_workflows w ON w.id=u.archive_workflow_id
     WHERE (u.archive_workflow_id IS NULL AND NOT (u.preparation ? 'import') AND a.state='AWAITING_UPLOAD'

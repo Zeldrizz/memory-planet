@@ -111,6 +111,15 @@ func (s *Store) BeginImportFileWrite(
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		var interrupted bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app.import_file_writes
+			WHERE blob_id=$1 AND recovery_epoch<>$2 AND state<>'SETTLED' AND not_before>clock_timestamp())`,
+			current.BlobID, s.Epoch).Scan(&interrupted); err != nil {
+			return err
+		}
+		if interrupted {
+			return fault.New("dependency_unavailable")
+		}
 		var active int
 		if err = tx.QueryRow(ctx, `SELECT count(*) FROM app.import_file_writes WHERE blob_id=$1
    AND state='IN_FLIGHT' AND not_before>clock_timestamp()`, current.BlobID).Scan(&active); err != nil {

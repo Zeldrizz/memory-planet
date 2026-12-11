@@ -26,6 +26,7 @@ func Copy(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cata
 			{Schema: "app", Name: "storage_policy"},
 			{Schema: "app", Name: "quota_policy_genesis"},
 			{Schema: "app", Name: "archive_global_capacity"},
+			{Schema: "app", Name: "archive_capacity"},
 			{Schema: "app", Name: "archive_global_reservations"},
 			{Schema: "app", Name: "archive_admission_receipts"},
 		},
