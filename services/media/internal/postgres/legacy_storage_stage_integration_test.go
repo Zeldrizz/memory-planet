@@ -4,7 +4,10 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,8 +19,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"memoryplanet/contracts/attachments"
+	"memoryplanet/media/internal/postgres"
 	"memoryplanet/media/internal/storagestage"
 	"memoryplanet/media/migrations"
+	"memoryplanet/platform/fault"
 	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
@@ -65,6 +71,14 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		t.Fatal("fixture requires owners on both primaries")
 	}
 	entry := seedStorageStage(t, ctx, source, owner, importer)
+	if os.Getenv("MP_TEST_OBJECT_STORE") != "" {
+		objects := inventoryObjectStore(t)
+		for key, data := range map[string]string{"fixture/original": strings.Repeat("a", 70), "fixture/variant": strings.Repeat("b", 30)} {
+			if err := objects.Put(ctx, key, "image/jpeg", strings.NewReader(data), int64(len(data))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	mediaStageExec(t, ctx, source, `UPDATE app.storage_accounts SET committed_bytes=99 WHERE owner_id=$1`, owner)
 	wrongCut := recovery.Fence{SetID: uuid.NewString(), Epoch: 1}
 	if _, err := recovery.Change(ctx, source, wrongCut, true); err != nil {
@@ -84,11 +98,24 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 		t.Fatal(err)
 	}
 	mediaStageExec(t, ctx, source, `UPDATE app.storage_accounts SET committed_bytes=100 WHERE owner_id=$1`, owner)
+	mediaStageExec(t, ctx, source, `UPDATE app.blob_objects SET recovery_epoch=gen_random_uuid() WHERE id=$1`, entry.variantBlob)
+	wrongLineage := recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	if _, err := recovery.Change(ctx, source, wrongLineage, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storagestage.Copy(ctx, sourceDSN, wrongLineage.SetID, catalog, directory); err == nil ||
+		!strings.Contains(err.Error(), "live Media rows belong to a different epoch") {
+		t.Fatal("staging accepted an object outside the frozen source epoch", err)
+	}
+	if _, err := recovery.Change(ctx, source, wrongLineage, false); err != nil {
+		t.Fatal(err)
+	}
+	mediaStageExec(t, ctx, source, `UPDATE app.blob_objects SET recovery_epoch=$2 WHERE id=$1`, entry.variantBlob, entry.epoch)
 	var expectedRevision int64
 	if err := source.QueryRow(ctx, `SELECT usage_revision FROM app.storage_accounts WHERE owner_id=$1`, owner).Scan(&expectedRevision); err != nil {
 		t.Fatal(err)
 	}
-	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 2}
+	set := recovery.Fence{SetID: uuid.NewString(), Epoch: 3}
 	if _, err := recovery.Change(ctx, source, set, true); err != nil {
 		t.Fatal(err)
 	}
@@ -107,16 +134,18 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 	var files bool
 	err = targets["shard-a"].QueryRow(ctx, `SELECT q.committed_bytes=100 AND q.reserved_bytes=37 AND q.usage_revision=$6
 		AND q.override_bytes=500 AND a.memory_id=$2 AND a.economy_variant_id=$3 AND a.recovery_epoch=$4
-		AND b.object_key='fixture/original' AND b.accounted_bytes=70 AND b.sha256=repeat('a',64)
+		AND b.object_key='fixture/original' AND b.accounted_bytes=70 AND b.recovery_epoch=$4 AND b.sha256=$7
 		AND v.blob_id=$5 AND v.bytes=30
-		AND EXISTS(SELECT FROM app.binding_receipts r WHERE r.asset_id=a.id AND r.memory_id=a.memory_id AND r.owner_id=q.owner_id)
+		AND EXISTS(SELECT FROM app.binding_receipts r WHERE r.asset_id=a.id AND r.memory_id=a.memory_id AND r.owner_id=q.owner_id AND r.recovery_epoch=$4)
 		AND EXISTS(SELECT FROM app.upload_sessions u WHERE u.owner_id=q.owner_id AND NOT u.reservation_settled AND u.reservation_bytes=37)
 		FROM app.storage_accounts q JOIN app.physical_assets a ON a.owner_id=q.owner_id
 		JOIN app.blob_objects b ON b.id=a.original_blob_id JOIN app.physical_variants v ON v.id=a.economy_variant_id
-		WHERE q.owner_id=$1`, owner, entry.memory, entry.variant, entry.epoch, entry.variantBlob, expectedRevision).Scan(&files)
+		WHERE q.owner_id=$1`, owner, entry.memory, entry.variant, fixture.Epoch, entry.variantBlob, expectedRevision, storageStageHash(strings.Repeat("a", 70))).Scan(&files)
 	if err != nil || !files {
 		t.Fatal("physical attachment, retained variant or ordinary quota changed", err)
 	}
+	verifyStagedContent(t, ctx, targets["shard-a"], entry, owner, fixture.Epoch)
+
 	var budgets bool
 	err = targets["shard-b"].QueryRow(ctx, `SELECT q.committed_bytes=0 AND q.reserved_bytes=28
 		AND w.reserved_bytes=99 AND NOT w.released AND r.remaining_bytes=28 AND w.recovery_epoch=$4
@@ -154,8 +183,58 @@ func TestStageLegacyMediaPreservesPhysicalAndQuotaLedgers(t *testing.T) {
 	}
 }
 
+func storageStageHash(data string) string {
+	digest := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(digest[:])
+}
+
+func verifyStagedContent(t *testing.T, ctx context.Context, db *pgx.Conn, entry stagedStorageFixture, owner, epoch string) {
+	t.Helper()
+	store := &postgres.Store{Pool: db, Epoch: epoch}
+	original := attachments.Permission{Owner: true, Filename: "original.jpg", Fence: attachments.Fence{
+		AssetID: entry.asset, UploadID: entry.upload, MemoryID: entry.memory, OwnerID: owner,
+		OwnerGeneration: 1, MemoryGeneration: 1, AssetGeneration: 1, RecoveryEpoch: epoch,
+	}}
+	content, err := store.Content(ctx, original)
+	if err != nil || content.Key != "fixture/original" || content.Bytes != 70 || content.SHA256 != storageStageHash(strings.Repeat("a", 70)) {
+		t.Fatal("staged original is not readable in the new epoch", err)
+	}
+	old := original
+	old.Fence.RecoveryEpoch = entry.epoch
+	if _, err := store.Content(ctx, old); fault.Code(err) != "resource_not_found" {
+		t.Fatal("new primary accepted access from the previous epoch", err)
+	}
+	variant := original
+	variant.Owner = false
+	variant.ManifestID = entry.manifest
+	variant.Variant = &attachments.Variant{ID: entry.variant, BlobID: entry.variantBlob, Role: "DOWNLOAD", Bytes: 30,
+		SHA256: storageStageHash(strings.Repeat("b", 30)), MIME: "image/jpeg", MetadataSanitized: true}
+	shared, err := store.Content(ctx, variant)
+	if err != nil || shared.Key != "fixture/variant" || shared.Bytes != 30 || shared.SHA256 != variant.Variant.SHA256 {
+		t.Fatal("staged rendition is not readable with a valid permission", err)
+	}
+	t.Run("reads_staged_bytes_from_garage", func(t *testing.T) {
+		objects := inventoryObjectStore(t)
+		for _, fixture := range []struct{ key, content, hash string }{
+			{content.Key, strings.Repeat("a", 70), content.SHA256},
+			{shared.Key, strings.Repeat("b", 30), shared.SHA256},
+		} {
+			body, _, err := objects.Read(ctx, fixture.key, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := io.ReadAll(io.LimitReader(body, 1024))
+			_ = body.Close()
+			if err != nil || len(data) != len(fixture.content) || storageStageHash(string(data)) != fixture.hash {
+				t.Fatal("object bytes differ from the staged catalogue", err)
+			}
+		}
+	})
+}
+
 type stagedStorageFixture struct {
 	memory, variant, variantBlob, epoch, archive, archiveUpload string
+	asset, upload, manifest                                     string
 }
 
 func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, importer string) stagedStorageFixture {
@@ -176,15 +255,16 @@ func seedStorageStage(t *testing.T, ctx context.Context, conn *pgx.Conn, owner, 
 		VALUES($1,1,1,500,500,100,37,5,7),($2,1,1,2147483648,NULL,0,28,2,4)`, owner, importer)
 	original, asset, upload := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	manifest := uuid.NewString()
+	out.asset, out.upload, out.manifest = asset, upload, manifest
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.blob_objects(id,owner_id,purpose,object_key,state,expected_bytes,actual_bytes,sha256,accounted_bytes,recovery_epoch,asset_id)
-		VALUES($1,$2,'ORIGINAL','fixture/original','AVAILABLE',70,70,repeat('a',64),70,$3,$4),
-			  ($5,$2,'VARIANT','fixture/variant','AVAILABLE',30,30,repeat('b',64),30,$3,$4)`,
-		original, owner, out.epoch, asset, out.variantBlob)
+		VALUES($1,$2,'ORIGINAL','fixture/original','AVAILABLE',70,70,$6,70,$3,$4),
+			  ($5,$2,'VARIANT','fixture/variant','AVAILABLE',30,30,$7,30,$3,$4)`,
+		original, owner, out.epoch, asset, out.variantBlob, storageStageHash(strings.Repeat("a", 70)), storageStageHash(strings.Repeat("b", 30)))
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_assets(id,owner_id,memory_id,upload_id,owner_generation,memory_generation,generation,
 		recovery_epoch,kind,filename,original_blob_id,state,manifest_id,original_available)
 		VALUES($1,$2,$3,$4,1,1,1,$5,'IMAGE','fixture.jpg',$6,'READY',$7,true)`, asset, owner, out.memory, upload, out.epoch, original, manifest)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.physical_variants(id,asset_id,generation,manifest_id,blob_id,role,mime,bytes,sha256,metadata_sanitized)
-		VALUES($1,$2,1,$3,$4,'DOWNLOAD','image/jpeg',30,repeat('b',64),true)`, out.variant, asset, manifest, out.variantBlob)
+		VALUES($1,$2,1,$3,$4,'DOWNLOAD','image/jpeg',30,$5,true)`, out.variant, asset, manifest, out.variantBlob, storageStageHash(strings.Repeat("b", 30)))
 	mediaStageExec(t, ctx, tx, `UPDATE app.physical_assets SET economy_variant_id=$1 WHERE id=$2`, out.variant, asset)
 	mediaStageExec(t, ctx, tx, `INSERT INTO app.binding_receipts(asset_id,memory_id,owner_id,generation,logical_revision,last_event_id,recovery_epoch)
 		VALUES($1,$2,$3,1,3,gen_random_uuid(),$4)`, asset, out.memory, owner, out.epoch)

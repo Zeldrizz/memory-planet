@@ -46,6 +46,9 @@ func prepareMedia(ctx context.Context, source pgx.Tx, primaries map[string]pgx.T
 	if err := verifyLedger(ctx, source); err != nil {
 		return fmt.Errorf("source: %w", err)
 	}
+	if err := verifyEpochs(ctx, source); err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
 	var limit, version int64
 	if err := source.QueryRow(ctx, `SELECT default_limit_bytes,version FROM app.storage_policy WHERE singleton`).
 		Scan(&limit, &version); err != nil || limit < 0 || version < 1 {
@@ -87,6 +90,9 @@ func verifyCopiedMedia(ctx context.Context, primaries map[string]pgx.Tx) error {
 			return fmt.Errorf("target %s could not restore its usage revisions", id)
 		}
 		if err := verifyLedger(ctx, target); err != nil {
+			return fmt.Errorf("target %s: %w", id, err)
+		}
+		if err := verifyEpochs(ctx, target); err != nil {
 			return fmt.Errorf("target %s: %w", id, err)
 		}
 	}
