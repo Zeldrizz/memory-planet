@@ -32,5 +32,8 @@ func checkLibrary(ctx context.Context, tx pgx.Tx, _ map[string]pgx.Tx) error {
 	if err := checkPrivacy(ctx, tx); err != nil {
 		return err
 	}
-	return checkPrivacyJobs(ctx, tx)
+	if err := checkPrivacyJobs(ctx, tx); err != nil {
+		return err
+	}
+	return checkCommandReceipts(ctx, tx)
 }

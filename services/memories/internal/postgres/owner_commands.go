@@ -75,14 +75,22 @@ func (r *RoutedCommands) mutate(ctx context.Context, snapshot access.Snapshot, o
 	binding := ownerBinding(candidate)
 	candidate.binding = binding[:]
 	var w ownerCommandWorkflow
-	replayed := false
+	var previous memory.Mutation
+	var historical, replayed bool
 	err = r.reads.withOwners(ctx, snapshot, []string{c.Actor}, func(s *Store) error {
 		var err error
+		previous, historical, err = readLegacyCommand(ctx, s.Pool, owner, c, keyHash[:])
+		if err != nil || historical {
+			return err
+		}
 		w, replayed, err = r.accept(ctx, s, candidate, raw, c)
 		return err
 	})
 	if err != nil {
 		return memory.Mutation{}, err
+	}
+	if historical {
+		return previous, nil
 	}
 	outcome, err := r.executeWorkflow(ctx, w, &snapshot)
 	if err != nil {

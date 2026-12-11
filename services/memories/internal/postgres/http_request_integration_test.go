@@ -5,6 +5,7 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"io"
@@ -315,6 +316,58 @@ func TestRoutedPublicHTTPRequests(t *testing.T) {
 		checkOwner("")
 	})
 
+	t.Run("historical_public_receipt_reuses_result_without_admitting_a_second_command", func(t *testing.T) {
+		id, key := f.records[f.b][0], uuid.NewString()
+		input := createInput("Already committed before migration")
+		hash := historicalFrameHash(t, input, "")
+		keyHash := sha256.Sum256([]byte(key))
+		if _, err := f.admins[0].Exec(t.Context(), `INSERT INTO app.legacy_command_receipts
+			(actor_id,route_scope,key_hash,request_hash,target_id,resource_id,result_status,replayable)
+			VALUES ($1,'POST /api/v1/memories',$2,$3,$4,$5,201,true)`, f.actor, keyHash[:], hash[:], f.b, id); err != nil {
+			t.Fatal(err)
+		}
+		create := func(path string, body any) requestHTTPResponse {
+			return publicMemoryHTTP(t, client, api.URL, f.actor, "POST", path, body,
+				http.Header{"Idempotency-Key": []string{key}})
+		}
+		replayed := create("/api/v1/memories?owner_id="+f.b, input)
+		var record memory.Record
+		if err := json.Unmarshal(replayed.body, &record); err != nil || replayed.status != 201 || record.ID != id ||
+			replayed.headers.Get("Location") != "/api/v1/memories/"+id+"?owner_id="+f.b {
+			t.Fatal("historical result was lost", replayed.status, string(replayed.body), err)
+		}
+		if changed := create("/api/v1/memories?owner_id="+f.b, createInput("Conflicting body")); changed.status != 409 {
+			t.Fatal("a different body reused the historical key", changed.status)
+		}
+		if wrong := create("/api/v1/memories?owner_id="+f.a, input); wrong.status != 409 {
+			t.Fatal("another owner reused the historical key", wrong.status)
+		}
+		var duplicates int
+		err := f.admins[0].QueryRow(t.Context(), `SELECT count(*) FROM app.owner_commands
+			WHERE actor_id=$1 AND key_hash=$2`, f.actor, keyHash[:]).Scan(&duplicates)
+		if err != nil || duplicates != 0 {
+			t.Fatal("historical operation entered new workflow", duplicates, err)
+		}
+	})
+
+	t.Run("historical_cancel_does_not_depend_on_the_deleted_relationship", func(t *testing.T) {
+		id, key := uuid.NewString(), uuid.NewString()
+		path := "/api/v1/friend-requests/" + id
+		version := `"friendship:` + id + `:1"`
+		hash := historicalFrameHash(t, false, version)
+		keyHash := sha256.Sum256([]byte(key))
+		if _, err := f.admins[0].Exec(t.Context(), `INSERT INTO app.legacy_command_receipts
+			(actor_id,route_scope,key_hash,request_hash,target_id,resource_id,result_status,replayable)
+			VALUES ($1,$2,$3,$4,$1,$5,204,true)`, f.actor, "DELETE "+path, keyHash[:], hash[:], id); err != nil {
+			t.Fatal(err)
+		}
+		out := publicMemoryHTTP(t, client, api.URL, f.actor, "DELETE", path, nil,
+			http.Header{"Idempotency-Key": []string{key}, "If-Match": []string{version}})
+		if out.status != 204 {
+			t.Fatal("historical cancellation was lost", out.status, string(out.body))
+		}
+	})
+
 	t.Run("public_routes_reject_another_mtls_workload", func(t *testing.T) {
 		out := publicMemoryHTTP(t, requestHTTPClient(t, "media"), api.URL, f.b, "GET", "/api/v1/memories/"+f.records[f.b][0], nil, nil)
 		if out.status != 403 {
@@ -343,4 +396,16 @@ func TestPublicHTTPWithUnrelatedPausedPrimary(t *testing.T) {
 		t.Fatal(out.status, string(out.body))
 	}
 	t.Logf("Real mTLS public HTTP created and read healthy B data with A physically paused in %s", time.Since(started))
+}
+
+func historicalFrameHash(t *testing.T, body any, version string) [32]byte {
+	t.Helper()
+	raw, err := json.Marshal(struct {
+		Body    any    `json:"body"`
+		Version string `json:"version"`
+	}{body, version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(raw)
 }

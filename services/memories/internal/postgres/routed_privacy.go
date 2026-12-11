@@ -77,8 +77,7 @@ func operationOwner(ctx context.Context, s *Store, actor, operation string) (str
 		return "", err
 	}
 	if len(ids) == 0 {
-		// No fan-out: an unmapped operation can only be the caller's own intent.
-		return actor, nil
+		return historicOperationOwner(ctx, s.Pool, actor, operation)
 	}
 	if len(ids) != 1 {
 		// The limit detects conflicting targets; it never truncates a valid list.

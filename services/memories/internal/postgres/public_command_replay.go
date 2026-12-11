@@ -25,9 +25,14 @@ func (r *RoutedCommands) ReplayPublicCommand(ctx context.Context, snapshot acces
 	}
 	key := sha256.Sum256([]byte(c.Key))
 	var w ownerCommandWorkflow
-	found := false
+	var previous memory.Mutation
+	var historical, found bool
 	err := r.reads.withOwners(ctx, snapshot, []string{c.Actor}, func(s *Store) error {
 		var err error
+		previous, historical, err = readLegacyCommand(ctx, s.Pool, owner, c, key[:])
+		if err != nil || historical {
+			return err
+		}
 		w, err = readOwnerWorkflow(ctx, s, c.Actor, "", c.Scope, key[:])
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -41,8 +46,11 @@ func (r *RoutedCommands) ReplayPublicCommand(ctx context.Context, snapshot acces
 		}
 		return nil
 	})
-	if err != nil || !found {
-		return memory.Mutation{}, found, err
+	if err != nil {
+		return memory.Mutation{}, historical || found, err
+	}
+	if historical || !found {
+		return previous, historical, nil
 	}
 	// No SQL lead or connection is retained across the execution/recovery RPCs.
 	outcome, err := r.executeWorkflow(ctx, w, &snapshot)
