@@ -420,19 +420,7 @@ func (s *Store) TransitionMemory(
 			}
 		}
 		if change.Restore {
-			// A restored record keeps its contents, but starts without the
-			// album grants that applied before it was moved to the trash.
-			_, err = tx.Exec(ctx, `
-				WITH detached AS (
-				    DELETE FROM app.collection_memories
-				    WHERE owner_id=$1 AND memory_id=$2
-				    RETURNING collection_id
-				)
-				UPDATE app.collections AS c
-				SET version=c.version+1,updated_at=now()
-				FROM detached
-				WHERE c.id=detached.collection_id`, r.OwnerID, id)
-			if err != nil {
+			if err = detachMemoryFromCollections(ctx, tx, r.OwnerID, id); err != nil {
 				return out, err
 			}
 		}

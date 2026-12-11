@@ -138,3 +138,18 @@ func (s *Store) SetCollectionMemory(
 		)
 	})
 }
+
+// Detaching a single memory invalidates album revisions in the same transaction.
+func detachMemoryFromCollections(ctx context.Context, tx pgx.Tx, owner, memoryID string) error {
+	_, err := tx.Exec(ctx, `
+		WITH detached AS (
+		    DELETE FROM app.collection_memories
+		    WHERE owner_id=$1 AND memory_id=$2
+		    RETURNING collection_id
+		)
+		UPDATE app.collections AS c
+		SET version=c.version+1,updated_at=now()
+		FROM detached
+		WHERE c.id=detached.collection_id`, owner, memoryID)
+	return err
+}

@@ -70,7 +70,7 @@ func replayMemory(ctx context.Context, tx pgx.Tx, event privacysink.Verified, t 
 	if i.Action == "MEMORY_PURGE" {
 		state = "PURGING"
 	}
-	_, err := tx.Exec(ctx, `UPDATE app.memories SET access_category_id=(SELECT id FROM app.access_categories
+	updated, err := tx.Exec(ctx, `UPDATE app.memories SET access_category_id=(SELECT id FROM app.access_categories
   WHERE owner_id=$1 AND is_private_system),state=CASE WHEN state='TRASHED' AND $3='DRAFT' THEN state ELSE $3 END,
   lifecycle_generation=lifecycle_generation+1,version=version+1,updated_at=now(),
   approved_location=CASE WHEN $4 THEN NULL ELSE approved_location END,
@@ -85,6 +85,12 @@ func replayMemory(ctx context.Context, tx pgx.Tx, event privacysink.Verified, t 
   WHERE owner_id=$1 AND id=$2 AND state NOT IN ('PURGING','PURGED')`, i.OwnerID, t.MemoryID, state, t.ClearLocation, i.CreatedAt)
 	if err != nil {
 		return err
+	}
+	// A stale album grant bypasses the private category, even for a draft.
+	if i.Action == "MEMORY_PRIVATE" && updated.RowsAffected() > 0 {
+		if err := detachMemoryFromCollections(ctx, tx, i.OwnerID, t.MemoryID); err != nil {
+			return err
+		}
 	}
 	// Retained READY descriptors follow the new lifecycle; incomplete callbacks
 	// stay fenced until the cross-owner restore reconciler assigns a new epoch.
