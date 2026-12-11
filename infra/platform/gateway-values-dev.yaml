@@ -1,0 +1,26 @@
+replicaCount: 1
+autoscaling:
+  enabled: false
+resources:
+  requests:
+    cpu: 300m
+    memory: 256Mi
+  limits:
+    cpu: '2'
+    memory: 1Gi
+service:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  annotations:
+    loadbalancer.openstack.org/keep-floatingip: 'true'
+  ports:
+  - name: http2
+    port: 80
+    targetPort: 8080
+  - name: https
+    port: 443
+    targetPort: 8443
+topologySpreadConstraints: []
+terminationGracePeriodSeconds: 60
+nodeSelector:
+  memoryplanet.io/workload: data

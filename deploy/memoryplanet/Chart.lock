@@ -1,0 +1,45 @@
+dependencies:
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+- name: memoryplanet-service
+  repository: file://../charts/service
+  version: 0.1.0
+digest: sha256:136945a734806bec8e5e40f7598b012fb65da11be86d9742377b110a35522a42
+generated: "2026-12-07T19:19:39.726359919+03:00"

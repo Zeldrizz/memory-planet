@@ -1,0 +1,71 @@
+{{- if eq .Values.role "common" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+data:
+  {{- include "cache.configuration" . | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-plan
+  namespace: {{ .Release.Namespace }}
+data:
+  plan.json: {{ include "cache.plan" . | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  namespace: {{ .Release.Namespace }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - {name: redis-tls, port: 6379, targetPort: redis-tls}
+    - {name: redis-bus, port: 16379, targetPort: redis-bus}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: redis
+spec:
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - {name: metrics, port: 9121, targetPort: metrics}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: redis-configure
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  endpoints:
+    - port: metrics
+      interval: 30s
+      scrapeTimeout: 5s
+  targetLabels:
+    - app.kubernetes.io/name
+{{- end }}

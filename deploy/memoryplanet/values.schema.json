@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": [
+    "gateway"
+  ],
+  "properties": {
+    "privateS3IPv4": {
+      "type": "array",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "format": "ipv4"
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "namespace",
+        "hostname",
+        "credentialSecret"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "hostname": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "credentialSecret": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{0,62}$"
+        }
+      }
+    },
+    "journalCheckpoint": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "existingConfigSecret"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "existingConfigSecret": {
+          "const": "privacy-journal-control"
+        }
+      }
+    }
+  }
+}

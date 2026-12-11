@@ -1,0 +1,14 @@
+environment: prod
+namespaces:
+  memoryplanet-journal:
+    security: restricted
+    injection: false
+  monitoring:
+    security: baseline
+    injection: false
+storage:
+  name: fast-retain
+  type: fast.ru-1
+  zones:
+  - ru-1a
+region: ru-1

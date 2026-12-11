@@ -1,0 +1,42 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.storage.name }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+provisioner: cinder.csi.openstack.org
+parameters:
+  type: {{ .Values.storage.type | quote }}
+  fsType: ext4
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: topology.cinder.csi.openstack.org/zone
+        values:
+          {{- toYaml .Values.storage.zones | nindent 10 }}
+
+---
+# Disposable checkpoint indexes have no recovery authority. Delete their
+# dynamically provisioned volume together with the owning Pod/PVC.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: scratch-delete
+  labels:
+    app.kubernetes.io/part-of: memoryplanet
+provisioner: cinder.csi.openstack.org
+parameters:
+  type: {{ .Values.storage.type | quote }}
+  fsType: ext4
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: topology.cinder.csi.openstack.org/zone
+        values:
+          {{- toYaml .Values.storage.zones | nindent 10 }}
