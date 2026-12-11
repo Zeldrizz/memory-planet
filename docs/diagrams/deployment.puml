@@ -23,19 +23,19 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
         Container(ingress, "istio-ingressgateway ×108", "Envoy · Istio", "HTTPS; 36 реплик на зону, по одной на узел")
       }
       Deployment_Node(appnodes, "Пул приложений · 234 узла", "78 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; Cinder boot 150 ГБ") {
-        Container(bff, "Web BFF · 132–165", "Go · HTTPS · Istio sidecar", "Публичный API; вход, маршрутизация и выдача Web")
-        Container(identity, "Identity · 330–414", "Go · mTLS · Istio sidecar", "Аккаунты, сеансы, факты статуса и делегирование")
-        Container(memories, "Memories · 378–474", "Go · mTLS · Istio sidecar", "Записи, библиотека и актуальные права")
-        Container(discovery, "Discovery · 126–159", "Go · mTLS · Istio sidecar", "Индекс кандидатов карты и справочник мест")
-        Container(media, "Media API · 3–6", "Go · mTLS · Istio sidecar", "Загрузка, файлы и квота")
-        Container(archives, "Archives API · 3–6", "Go · mTLS · Istio sidecar", "Импорт, экспорт и состояние операций")
-        Container(workers, "Постоянные обработчики", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 6–9; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
+        Container(bff, "Web BFF · 132–165 реплик", "Go · HTTPS · Istio sidecar", "Публичный API; вход, маршрутизация и выдача Web")
+        Container(identity, "Identity · 330–414 реплик", "Go · mTLS · Istio sidecar", "Аккаунты, сеансы, факты статуса и делегирование")
+        Container(memories, "Memories · 378–474 реплик", "Go · mTLS · Istio sidecar", "Записи, библиотека и актуальные права")
+        Container(discovery, "Discovery · 126–159 реплик", "Go · mTLS · Istio sidecar", "Индекс кандидатов карты и справочник мест")
+        Container(media, "Media API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Загрузка, файлы и квота")
+        Container(archives, "Archives API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Импорт, экспорт и состояние операций")
+        Container(workers, "Постоянные обработчики · число реплик", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 6–9; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
       }
       Deployment_Node(datanodes, "Пул данных · 138 узлов", "46 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; отдельные Cinder PVC") {
         ContainerDb(postgres, "PostgreSQL · 97 шардов ×3", "CloudNativePG · PostGIS", "Identity 64, Media 16, Discovery 16, Archives 1; копии по зонам")
         Container(poolers, "PgBouncer · 97 ×3", "Transaction pooling · TLS 1.3 · SCRAM", "Отдельный пул на шард; миграции идут напрямую")
         ContainerQueue(nats, "NATS JetStream ×3", "NATS · TLS · explicit ACK", "Outbox/inbox; ограниченные потоки и постоянные pull-consumer")
-        Container(journal, "Privacy Journal · 3–6", "Go · mTLS · Istio sidecar", "Координатор подтверждения региональных копий и независимого свидетеля")
+        Container(journal, "Privacy Journal · 3–6 реплик", "Go · mTLS · Istio sidecar", "Координатор подтверждения региональных копий и независимого свидетеля")
       }
       Deployment_Node(redispool, "Пул Redis · 111 узлов", "37 узлов в каждой зоне") {
         ContainerDb(redis, "Redis Cluster · 36 шардов ×3", "Redis · TLS · ACL", "Кандидаты карты; primary и две копии")
