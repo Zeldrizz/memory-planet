@@ -4,11 +4,18 @@ package restorecli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
 	"os"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"memoryplanet/platform/database"
 
 	"memoryplanet/platform/identitytls"
 	"memoryplanet/platform/recovery"
@@ -59,6 +66,10 @@ func load(path, owner string) (Config, error) {
 		address.Path != "/"+c.Target.TargetDatabase {
 		return c, errors.New("restore owner connection mismatch")
 	}
+	connection, err := database.DedicatedConfig(c.DSN, owner, "migration")
+	if err != nil || connection.ConnConfig.Database != c.Target.TargetDatabase {
+		return c, errors.New("restore requires a verified TLS connection to the target database")
+	}
 	if _, err = identitytls.ParseEndpoint(c.JournalURL); err != nil {
 		return c, err
 	}
@@ -81,4 +92,30 @@ func load(path, owner string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// openDatabase applies the same authentication and primary ownership checks
+// as schema migration. Long restore scans remain bounded by the step deadline.
+func (c Config) openDatabase(ctx context.Context) (*pgx.Conn, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil, errors.New("restore database deadline required")
+	}
+	conn, err := database.OpenMigration(ctx, c.DSN, c.Target.Owner)
+	if err != nil {
+		return nil, err
+	}
+	role := pgx.Identifier{"mp_" + c.Target.Owner + "_owner"}.Sanitize()
+	_, err = conn.Exec(ctx, "SET ROLE "+role)
+	if err == nil {
+		timeout := strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()), 10)
+		_, err = conn.Exec(ctx, "SELECT set_config('statement_timeout',$1,false)", timeout)
+	}
+	if err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = conn.Close(cleanup)
+		return nil, errors.New("restore database session could not be initialized")
+	}
+	return conn, nil
 }
