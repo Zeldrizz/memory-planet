@@ -18,6 +18,10 @@ WITH work AS (
 	LEFT JOIN app.storage_writes w ON w.job_id=j.id
 	WHERE j.aggregate_type='asset' AND j.kind IN (` + codecKinds + `,'ASSET_RESULT')
 	GROUP BY j.id,a.owner_id
+	UNION ALL
+	SELECT j.id,r.owner_id,NULL::timestamptz
+	FROM app.jobs j JOIN app.attachment_actions r ON r.id=j.aggregate_id
+	WHERE j.aggregate_type='attachment_action' AND j.kind='ACTION_RECEIPT' AND r.action->>'kind'='REPROCESS'
 )`
 
 const codecKinds = `'MEDIA_IMAGE','MEDIA_VIDEO','MEDIA_AUDIO','MEDIA_ATTACHMENT','MEDIA_PROCESS'`

@@ -24,13 +24,26 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, coalesce(a.upload_sessio
        a.state, a.kind, a.generation, a.owner_generation, a.memory_generation, a.physical_revision,
        coalesce(a.failure_code,''), a.descriptor,
        NOT a.terminal AND NOT s.tombstoned AND s.state='ACTIVE' AND s.generation=a.owner_generation
-         AND m.lifecycle_generation=a.memory_generation AND m.state NOT IN ('PURGING','PURGED'),
-       u.preparation,NULL::bytea,a.physical_hash,false,''::text,0::bigint,''::text
+         AND m.lifecycle_generation=a.memory_generation AND m.state NOT IN ('PURGING','PURGED')
+         AND (reprocess.action IS NULL OR reprocess.receipt IS NOT NULL OR EXISTS(
+           SELECT FROM app.jobs j WHERE j.owner_id=a.owner_id AND j.kind='ATTACHMENT_ACTION'
+             AND j.aggregate_type='attachment_action' AND j.aggregate_id::text=reprocess.action->>'id'
+             AND j.aggregate_generation=a.generation-1 AND j.state IN ('PENDING','RETRY_WAIT')
+             AND j.attempt_count<j.max_attempts
+         )),
+       u.preparation,NULL::bytea,a.physical_hash,false,''::text,0::bigint,''::text,
+       reprocess.action,reprocess.receipt,''::text
 FROM app.attachment_slots a
 JOIN app.subjects s ON s.id=a.owner_id
 JOIN app.memories m ON m.owner_id=a.owner_id AND m.id=a.memory_id
 LEFT JOIN app.upload_sagas u ON u.id=a.upload_session_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
   AND u.state='BOUND'
+LEFT JOIN LATERAL (
+  SELECT jsonb_build_object('id',r.id,'kind',r.kind,'fence',r.fence,
+           'manifest_id',coalesce(r.manifest_id::text,''),'next_generation',r.next_generation) AS action,r.receipt
+  FROM app.attachment_actions r WHERE r.asset_id=a.id AND r.owner_id=a.owner_id
+    AND r.kind='REPROCESS' AND r.next_generation=a.generation
+) reprocess ON true
 WHERE runtime.owner_bucket(a.owner_id)=ANY($1::int[]) AND a.state NOT IN ('CANCELLED','PURGED','RESERVED')
 ORDER BY a.id`
 
@@ -60,7 +73,10 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, a.upload_id::text,
                  OR b.state='AVAILABLE' AND a.original_available AND b.sha256=u.expected_sha256)
                AND (SELECT count(*) FROM app.jobs j
                  WHERE j.owner_id=a.owner_id AND j.aggregate_type='asset' AND j.aggregate_id=a.id
-                   AND j.aggregate_generation=a.generation AND j.kind='MEDIA_'||a.kind
+                   AND j.aggregate_generation=a.generation AND (
+                     j.kind='MEDIA_'||a.kind OR (j.kind='MEDIA_PROCESS' AND reprocess.state='ACCEPTED'
+                        AND j.dedupe_key='reprocess:'||(reprocess.action->>'id'))
+                   )
                    AND j.state IN ('PENDING','RETRY_WAIT') AND j.attempt_count<j.max_attempts)=1
            )
          ), u.preparation, u.preparation_hash, NULL::bytea,
@@ -68,12 +84,18 @@ SELECT a.id::text, a.owner_id::text, a.memory_id::text, a.upload_id::text,
          AND j.aggregate_type='asset' AND j.kind='ASSET_RESULT' AND j.state IN ('PENDING','RETRY_WAIT')),
        CASE WHEN a.state='VERIFYING' AND b.state='RESERVED' THEN coalesce(b.object_key,'') ELSE '' END,
        CASE WHEN a.state='VERIFYING' AND b.state='RESERVED' THEN coalesce(u.expected_bytes,0) ELSE 0 END,
-       CASE WHEN a.state='VERIFYING' AND b.state='RESERVED' THEN coalesce(u.expected_sha256,'') ELSE '' END
+       CASE WHEN a.state='VERIFYING' AND b.state='RESERVED' THEN coalesce(u.expected_sha256,'') ELSE '' END,
+       reprocess.action,NULL::jsonb,coalesce(reprocess.state,'')
 FROM app.physical_assets a
 JOIN app.storage_accounts q ON q.owner_id=a.owner_id
 LEFT JOIN app.upload_sessions u ON u.id=a.upload_id AND u.owner_id=a.owner_id AND u.asset_id=a.id
   AND u.archive_workflow_id IS NULL AND u.preparation ? 'fence'
 LEFT JOIN app.blob_objects b ON b.id=a.original_blob_id
+LEFT JOIN LATERAL (
+  SELECT r.action,r.state FROM app.attachment_actions r
+  WHERE r.asset_id=a.id AND r.owner_id=a.owner_id AND r.action->>'kind'='REPROCESS'
+    AND r.action->>'next_generation'=a.generation::text AND r.state IN ('ACCEPTED','COMPLETE')
+) reprocess ON true
 LEFT JOIN LATERAL (
   SELECT jsonb_agg(jsonb_build_object(
            'id', v.id, 'blob_id', v.blob_id, 'sha256', v.sha256, 'role', v.role, 'mime', v.mime,
@@ -102,13 +124,16 @@ type attachment struct {
 	originalKey, originalDigest                   string
 	originalSize                                  int64
 	integrity                                     bool
+	reprocess                                     *wire.Action
+	actionReceipt                                 *wire.ActionReceipt
+	actionState                                   string
 }
 
 func scanAttachment(row pgx.Row) (attachment, error) {
 	var a attachment
 	err := row.Scan(&a.id, &a.owner, &a.memory, &a.upload, &a.state, &a.kind, &a.generation,
 		&a.ownerGeneration, &a.memoryGeneration, &a.revision, &a.failure, &a.descriptor, &a.integrity, &a.preparation, &a.preparationHash, &a.resultHash, &a.delivery,
-		&a.originalKey, &a.originalSize, &a.originalDigest)
+		&a.originalKey, &a.originalSize, &a.originalDigest, &a.reprocess, &a.actionReceipt, &a.actionState)
 	if err != nil {
 		return attachment{}, errors.New("invalid staged attachment row")
 	}
@@ -181,6 +206,10 @@ func compareAttachments(ctx context.Context, memories, media pgx.Tx, buckets []i
 		if err := verifyPreparation(want, got, epoch); err != nil {
 			return fmt.Errorf("attachment %s: %w", want.id, err)
 		}
+		processing := got.state == "VERIFYING" || got.state == "PROCESSING"
+		if err := reconcileReprocess(&want, &got, epoch); err != nil {
+			return fmt.Errorf("attachment %s: %w", got.id, err)
+		}
 		if err := compareDeliveredState(&want, got, epoch); err != nil {
 			return fmt.Errorf("attachment %s: %w", got.id, err)
 		}
@@ -205,7 +234,7 @@ func compareAttachments(ctx context.Context, memories, media pgx.Tx, buckets []i
 			return fmt.Errorf("attachment %s has different reference or descriptor in Memories and Media", want.id)
 		}
 		result.Attachments++
-		if got.state == "VERIFYING" || got.state == "PROCESSING" {
+		if processing {
 			result.Processing++
 		}
 		if err := advance(); err != nil {
