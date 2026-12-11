@@ -164,6 +164,13 @@ func seedPlacementAccount(t *testing.T, ctx context.Context, conn *pgx.Conn, row
 
 func newIdentityDB(t *testing.T, ctx context.Context, node testkit.SQLShardNode) (string, *pgx.Conn) {
 	t.Helper()
+	return preparePlacementDB(t, ctx, node, migrations.Apply)
+}
+
+func preparePlacementDB(t *testing.T, ctx context.Context, node testkit.SQLShardNode,
+	apply func(context.Context, string) error,
+) (string, *pgx.Conn) {
+	t.Helper()
 	name := pgx.Identifier{"placement_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
 	admin, err := pgx.Connect(ctx, node.AdminDSN)
 	if err != nil {
@@ -203,7 +210,7 @@ func newIdentityDB(t *testing.T, ctx context.Context, node testkit.SQLShardNode)
 		CREATE SCHEMA app;
 		CREATE SCHEMA runtime;
 		GRANT USAGE ON SCHEMA app,runtime TO mp_identity_runtime`)
-	if err := migrations.Apply(ctx, dsn); err != nil {
+	if err := apply(ctx, dsn); err != nil {
 		t.Fatal(err)
 	}
 	return dsn, conn
@@ -248,7 +255,7 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		return db
 	}
 	targets := map[string]*pgx.Conn{"shard-a": stageTarget(0), "shard-b": stageTarget(1)}
-	sourceDSN, source := newIdentityDB(t, ctx, fixture.Nodes[0])
+	sourceDSN, source := legacyPlacementDB(t, ctx, fixture.Nodes[0])
 	row := fixtureAccount{
 		owner: "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93", email: "legacy@example.test", handle: "legacy_fixture",
 		session: uuid.NewString(), challenge: uuid.NewString(),
@@ -354,9 +361,10 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		AND EXISTS(SELECT FROM app.admin_commands WHERE id=$3 AND target_id=$2 AND state='SUCCEEDED')
 		AND EXISTS(SELECT FROM app.idempotency_records WHERE resource_id=$3 AND safe_result='{"ok":true}'::jsonb)
 		AND EXISTS(SELECT FROM app.account_admin_audit WHERE id=17 AND target_id=$2 AND entry_id IS NOT NULL)
-		AND EXISTS(SELECT FROM app.jobs j JOIN app.job_attempts a ON j.id=a.job_id WHERE j.aggregate_id=$3 AND a.outcome='SUCCEEDED')
+		AND EXISTS(SELECT FROM app.jobs j JOIN app.job_attempts a ON j.id=a.job_id
+			WHERE j.aggregate_id=$3 AND j.owner_id=$4 AND a.outcome='SUCCEEDED')
 		AND (SELECT last_value=18 AND NOT is_called FROM app.account_admin_audit_id_seq)`,
-		historical.audit, tombstone, historical.command).Scan(&historyKept)
+		historical.audit, tombstone, historical.command, row.owner).Scan(&historyKept)
 	if err != nil || !historyKept {
 		t.Fatal("historical authorship, command result or sequence changed", err)
 	}
@@ -391,7 +399,7 @@ func seedPlacementHistory(t *testing.T, ctx context.Context, conn *pgx.Conn, row
 		OVERRIDING SYSTEM VALUE VALUES(17,$1,$2,'quota.override','Fixture quota approval')`, row.owner, tombstone)
 	job := uuid.NewString()
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.jobs(id,owner_id,kind,aggregate_type,aggregate_id,dedupe_key,state,attempt_count)
-		VALUES($1,$2,'ADMIN_QUOTA','admin_command',$3,'quota-fixture','SUCCEEDED',1)`, job, row.owner, h.command)
+		VALUES($1,NULL,'ADMIN_QUOTA','admin_command',$2,'quota-fixture','SUCCEEDED',1)`, job, h.command)
 	execPlacementFixture(t, ctx, conn, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role,started_at,finished_at,outcome)
 		VALUES($1,1,gen_random_uuid(),'fixture',now(),now(),'SUCCEEDED')`, job)
 	workflow := uuid.NewString()
