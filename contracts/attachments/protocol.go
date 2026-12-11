@@ -83,3 +83,21 @@ type ActionReceipt struct {
 	ActionHash string `json:"action_hash"`
 	State      string `json:"state"`
 }
+
+// Follows reports whether a newer physical result can update this slot's state.
+func (r Result) Follows(current string) bool {
+	next := r.State
+	switch current {
+	case "AWAITING_UPLOAD":
+		return next == "VERIFYING" || next == "PROCESSING" || next == "READY" || next == "FAILED"
+	case "VERIFYING":
+		return next == "VERIFYING" || next == "PROCESSING" || next == "READY" || next == "FAILED"
+	case "PROCESSING":
+		return next == "PROCESSING" || next == "READY" || next == "FAILED"
+	case "READY":
+		return next == "READY"
+	case "FAILED":
+		return next == "FAILED"
+	}
+	return false
+}

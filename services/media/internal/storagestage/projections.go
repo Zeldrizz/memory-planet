@@ -44,9 +44,7 @@ func projections(epoch string) []shardstage.Projection {
 		owned("account_provisioning", "workflow_id", "workflow_id owner_id generation recovery_epoch created_at"),
 		inEpoch(owned("archive_workflows", "id", `
 			id owner_id kind generation owner_generation recovery_epoch state requested_bytes reserved_bytes released created_at updated_at`), epoch),
-		inEpoch(owned("blob_objects", "id", `
-		id owner_id purpose object_key state expected_bytes actual_bytes sha256 mime recovery_epoch retirement_id
-		delete_claim deleted_at created_at accounted_bytes write_job_id write_lease_token asset_id archive_workflow_id health`), epoch),
+		blobs(epoch),
 		inEpoch(owned("physical_assets", "id", `
 		id owner_id memory_id upload_id owner_generation memory_generation generation recovery_epoch kind filename
 		original_blob_id state revision manifest_id original_available source_quality failure_code metadata created_at updated_at
@@ -69,9 +67,10 @@ func projections(epoch string) []shardstage.Projection {
 		project("import_budget_files", "workflow_id item_key file_key", `
 		workflow_id item_key file_key input reservation_bytes upload_id`, "b.owner_id",
 			"app.import_budget_files t JOIN app.import_item_budgets b USING(workflow_id,item_key)"),
-		transferJobs(),
-		transferAttempts(),
-		transferWrites(),
+		mediaJobs(),
+		mediaAttempts(),
+		mediaWrites(),
+		retirements(epoch),
 		bindings(epoch),
 	}
 }

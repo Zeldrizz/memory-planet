@@ -5,8 +5,6 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
-
-	"memoryplanet/platform/shardstage"
 )
 
 const ordinaryTransfer = `j.kind IN ('UPLOAD_INIT','UPLOAD_COMPLETE') AND j.aggregate_type='upload'
@@ -51,44 +49,4 @@ SELECT EXISTS (
 		return errors.New("Media transfer has a conflicting job, lease or write receipt")
 	}
 	return nil
-}
-
-func transferJobs() shardstage.Projection {
-	p := project("jobs", "id", `
-		id owner_id kind aggregate_type aggregate_id aggregate_generation dedupe_key
-		payload_version payload sensitive_payload_encrypted sensitive_payload_key_id
-		state attempt_count max_attempts available_at lease_token lease_until heartbeat_at
-		last_error_code created_at updated_at correlation_id repair_completed_at`, "u.owner_id", "")
-	p.Source = `SELECT ` + shardstage.Destination("u.owner_id") + `, to_jsonb(j) || jsonb_build_object(
-		'owner_id',u.owner_id,'lease_token',NULL,'lease_until',NULL,'heartbeat_at',NULL,
-		'state',CASE WHEN j.state='RUNNING' THEN 'RETRY_WAIT' ELSE j.state END,
-		'available_at',greatest(j.available_at,(SELECT max(w.not_before) FROM app.storage_writes w
-			WHERE w.blob_id=u.blob_id AND w.state<>'SETTLED'))
-	)
-	FROM app.jobs j JOIN app.upload_sessions u ON u.id=j.aggregate_id WHERE ` + ordinaryTransfer
-	return p
-}
-
-func transferAttempts() shardstage.Projection {
-	p := project("job_attempts", "id",
-		"id job_id attempt_no lease_token worker_role started_at finished_at outcome error_code", "u.owner_id", "")
-	p.Source = `SELECT ` + shardstage.Destination("u.owner_id") + `,
-		to_jsonb(a) || CASE WHEN a.finished_at IS NULL THEN jsonb_build_object(
-			'finished_at',greatest(j.updated_at,a.started_at),'outcome','RETRY_WAIT','error_code','migration_interrupted')
-		ELSE '{}'::jsonb END
-		FROM app.job_attempts a JOIN app.jobs j ON j.id=a.job_id JOIN app.upload_sessions u ON u.id=j.aggregate_id
-		WHERE ` + ordinaryTransfer
-	return p
-}
-
-func transferWrites() shardstage.Projection {
-	p := project("storage_writes", "id",
-		"id owner_id blob_id job_id lease_token recovery_epoch state not_before created_at finished_at", "u.owner_id", "")
-	p.Source = `SELECT ` + shardstage.Destination("u.owner_id") + `,
-		to_jsonb(w) || CASE WHEN w.state='IN_FLIGHT' THEN jsonb_build_object(
-			'state','UNCERTAIN','finished_at',greatest(w.created_at,j.updated_at))
-		ELSE '{}'::jsonb END
-		FROM app.storage_writes w JOIN app.jobs j ON j.id=w.job_id JOIN app.upload_sessions u ON u.id=j.aggregate_id
-		WHERE ` + ordinaryTransfer
-	return p
 }
