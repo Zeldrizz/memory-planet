@@ -5,6 +5,8 @@ package postgres_test
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/google/uuid"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -37,12 +39,35 @@ func TestRestorePreservesLaterStateWhenOriginalRestrictionIsInBackup(t *testing.
 			defer pool.Close()
 			store := &postgres.Store{Pool: pool, Epoch: db.RecoveryEpoch}
 			dir := directory{statuses: map[string]identity.AccountStatus{}}
-			owner := seed(t, store, dir)
-			var id, operation string
+			owner, editor := seed(t, store, dir), seed(t, store, dir)
+			album := uuid.NewString()
+			if _, err := pool.Exec(ctx, `INSERT INTO app.friendships(user_low_id,user_high_id,requested_by,state,accepted_at)
+			    VALUES(least($1::uuid,$2::uuid),greatest($1::uuid,$2::uuid),$1,'ACCEPTED',now())`, owner, editor); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO app.collections(id,owner_id,title) VALUES($1,$2,'A shared album')`, album, owner); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO app.collection_members(collection_id,user_id,role) VALUES($1,$2,'editor')`, album, editor); err != nil {
+				t.Fatal(err)
+			}
+			var id, unaffected, operation string
 			if err := scoped(t, store, dir, owner, func(repo *postgres.Store) error {
-				result, err := repo.CreateMemory(ctx, command(owner, "POST /api/v1/memories"), memory.Input{Title: "A later approved location", Location: &memory.Location{Lon: 37, Lat: 55, Source: "MANUAL"}})
-				id = result.ID
-				return err
+				for _, title := range []string{"A later approved location", "An unrelated memory"} {
+					result, err := repo.CreateMemory(ctx, command(owner, "POST /api/v1/memories"), memory.Input{
+						Title: title, CollectionIDs: []string{album},
+						Location: &memory.Location{Lon: 37, Lat: 55, Source: "MANUAL"},
+					})
+					if err != nil {
+						return err
+					}
+					if id == "" {
+						id = result.ID
+					} else {
+						unaffected = result.ID
+					}
+				}
+				return nil
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -59,6 +84,16 @@ func TestRestorePreservesLaterStateWhenOriginalRestrictionIsInBackup(t *testing.
 				_, err := repo.TransitionMemory(ctx, command(owner, "POST /api/v1/memories/"+id+"/publish"), id, 2, "publish", keyring())
 				return err
 			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := scoped(t, store, dir, editor, func(repo *postgres.Store) error {
+				_, err := repo.Memory(ctx, editor, id)
+				return err
+			}); err != nil {
+				t.Fatal("fixture editor must be able to read the initially shared record", err)
+			}
+			var originalAlbumVersion int64
+			if err := pool.QueryRow(ctx, `SELECT version FROM app.collections WHERE id=$1`, album).Scan(&originalAlbumVersion); err != nil {
 				t.Fatal(err)
 			}
 			var raw []byte
@@ -121,6 +156,26 @@ func TestRestorePreservesLaterStateWhenOriginalRestrictionIsInBackup(t *testing.
 					t.Fatal("conflicting event left a replay receipt", count, err)
 				}
 				return
+			}
+			if err := recovery.ReplayEvent(ctx, conn, target, event, postgres.ReplayRestriction); err != nil {
+				t.Fatal("an already replayed restriction must be idempotent", err)
+			}
+			if _, err := conn.Exec(ctx, `SELECT set_config('app.readable_owners',jsonb_build_array($1::uuid,$2::uuid)::text,false)`, owner, editor); err != nil {
+				t.Fatal(err)
+			}
+			var editorCanRead, otherVisible, albumMember bool
+			var version int64
+			err = conn.QueryRow(ctx, `SELECT app.can_view_memory($1,m),app.can_view_memory($1,other),
+			    EXISTS(SELECT 1 FROM app.collection_members WHERE collection_id=c.id AND user_id=$1),c.version
+			    FROM app.memories AS m,app.memories AS other,app.collections AS c
+			    WHERE m.id=$2 AND other.id=$3 AND c.id=$4`, editor, id, unaffected, album).
+				Scan(&editorCanRead, &otherVisible, &albumMember, &version)
+			wantEditorAccess, wantVersion := mode == "covered", originalAlbumVersion
+			if mode == "missing" {
+				wantVersion++
+			}
+			if err != nil || editorCanRead != wantEditorAccess || !otherVisible || !albumMember || version != wantVersion {
+				t.Fatal("replay did not preserve the intended album grants", mode, editorCanRead, otherVisible, albumMember, version, err)
 			}
 			if err := recovery.FinishReplay(ctx, conn, target, manifest); err != nil {
 				t.Fatal(err)
