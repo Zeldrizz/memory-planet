@@ -113,13 +113,19 @@ func (r *RoutedRelations) mutate(ctx context.Context, snapshot access.Snapshot, 
 		return memory.Mutation{}, err
 	}
 	var w relationCommand
-	replay := false
+	var previous memory.Mutation
+	var historical, replay bool
+	key := security.Hash(c.Key)
 	err := r.reads.withOwners(ctx, snapshot, []string{c.Actor}, func(s *Store) error {
-		if _, err := s.Pool.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, c.Actor+"/"+c.Scope+"/"+security.HexHash(security.Hash(c.Key))); err != nil {
+		var err error
+		previous, historical, err = readLegacyCommand(ctx, s.Pool, c.Actor, c, key)
+		if err != nil || historical {
 			return err
 		}
-		var err error
-		w, err = readRelation(ctx, s, c.Actor, "", c.Scope, security.Hash(c.Key), true)
+		if _, err := s.Pool.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, c.Actor+"/"+c.Scope+"/"+security.HexHash(key)); err != nil {
+			return err
+		}
+		w, err = readRelation(ctx, s, c.Actor, "", c.Scope, key, true)
 		if err == nil {
 			candidate := input
 			// Accept/cancel obtain the peer from the retained binding when a
@@ -160,6 +166,9 @@ func (r *RoutedRelations) mutate(ctx context.Context, snapshot access.Snapshot, 
 	})
 	if err != nil {
 		return memory.Mutation{}, err
+	}
+	if historical {
+		return previous, nil
 	}
 	if replay && w.state != "ACCEPTED" {
 		// The owner-scoped read already validated the binding, final receipt

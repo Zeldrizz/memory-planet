@@ -69,6 +69,15 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 	}
 	entry := seedLegacyLibrary(t, ctx, source, owner, author)
 	pending, envelopeHash := seedStagePrivacy(t, ctx, source, owner, entry.memory)
+	stageExec(t, ctx, source, `INSERT INTO app.idempotency_records
+		(actor_id,route_scope,key_hash,request_hash,resource_id,result_status,safe_result,state,expires_at)
+		VALUES
+		($1,'POST /api/v1/memories',sha256('legacy-create'::bytea),sha256('create-frame'::bytea),$2,201,
+			jsonb_build_object('id',$2::uuid),'SUCCEEDED',now()+interval '1 hour'),
+		($1,'DELETE /api/v1/memories/'||$2::uuid::text,sha256('legacy-privacy'::bytea),sha256('privacy-frame'::bytea),$2,202,
+			jsonb_build_object('id',$2::uuid,'operation_id',$3::uuid),'PENDING',now()-interval '1 day'),
+		($1,'POST /api/v1/memories',sha256('expired-create'::bytea),sha256('create-frame'::bytea),$2,201,
+			jsonb_build_object('id',$2::uuid),'SUCCEEDED',now()-interval '1 day')`, author, entry.memory, pending)
 	stageExec(t, ctx, source, `INSERT INTO app.projection_changes(owner_id,revision,memory_id,requires_snapshot)
 		VALUES($1,1,$2,true)`, owner, entry.memory)
 	stageExec(t, ctx, source, `UPDATE app.privacy_intents SET envelope_hash=repeat('0',64) WHERE id=$1`, pending)
@@ -107,11 +116,20 @@ func TestStageLegacyLibraryPreservesAuthorshipAndAccess(t *testing.T) {
 		if counts["memories"] != 1 || counts["subjects"] != 4 || counts["friendships"] != 2 ||
 			counts["collection_members"] != 1 || counts["attachment_slots"] != 1 || counts["memory_tags"] != 1 ||
 			counts["resource_owners"] != 3 || counts["privacy_intents"] != 1 || counts["jobs"] != 1 ||
-			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 {
+			counts["job_attempts"] != 1 || counts["projection_changes"] != 1 || counts["legacy_command_receipts"] != 2 {
 			t.Fatal("incomplete or duplicated library staging", counts)
 		}
 	}
 	verifyStagedPrivacy(t, ctx, targets["shard-a"], pending, envelopeHash, owner)
+	var matched int
+	err = targets["shard-b"].QueryRow(ctx, `SELECT count(*) FROM app.legacy_command_receipts
+		WHERE actor_id=$1 AND target_id=$2 AND resource_id=$3 AND replayable AND (
+			(result_status=201 AND operation_id IS NULL AND key_hash=sha256('legacy-create'::bytea))
+			OR (result_status=202 AND operation_id=$4 AND privacy_owner_id=$2 AND key_hash=sha256('legacy-privacy'::bytea))
+		)`, author, owner, entry.memory, pending).Scan(&matched)
+	if err != nil || matched != 2 {
+		t.Fatal("legacy receipt lost its author shard, owner or operation", matched, err)
+	}
 	for kind, id := range map[string]string{"memory": entry.memory, "collection": entry.album, "asset": entry.attachment} {
 		route, err := catalog.Owner(id)
 		if err != nil {
