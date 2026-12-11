@@ -6,6 +6,7 @@ import (
 
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/platform/securetoken"
+	"memoryplanet/platform/servicehttp"
 )
 
 type MediaCommands interface {
@@ -35,7 +36,7 @@ func (s *Server) mediaCommandRoutes() {
 			if e != nil {
 				return e
 			}
-			w.Header().Set("Location", "/api/v1/media/"+id+"/processing")
+			w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/media/"+id+"/processing", p.Owner))
 			return writeJSON(w, 202, map[string]string{"asset_id": id, "state": "VERIFYING"})
 		}),
 	)
@@ -57,7 +58,7 @@ func (s *Server) mediaCommandRoutes() {
 			if _, e = p.Repository.ReprocessMedia(r.Context(), c, id, v); e != nil {
 				return e
 			}
-			w.Header().Set("Location", "/api/v1/media/"+id+"/processing")
+			w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/media/"+id+"/processing", p.Owner))
 			return writeJSON(w, 202, map[string]string{"asset_id": id, "state": "VERIFYING"})
 		}),
 	)

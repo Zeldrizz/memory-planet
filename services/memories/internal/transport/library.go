@@ -7,6 +7,7 @@ import (
 	"memoryplanet/memories/internal/memory"
 	"memoryplanet/memories/internal/observability"
 	"memoryplanet/platform/fault"
+	"memoryplanet/platform/servicehttp"
 )
 
 func (s *Server) libraryResult(
@@ -34,7 +35,7 @@ func (s *Server) libraryResult(
 	}
 	etag(w, string(kind), out.ID, nodes[0].Version)
 	if out.Status == 201 {
-		w.Header().Set("Location", r.URL.Path+"/"+out.ID)
+		w.Header().Set("Location", servicehttp.OwnedResourceURL(r.URL.Path+"/"+out.ID, nodes[0].OwnerID))
 	}
 	return writeJSON(w, out.Status, nodes[0])
 }

@@ -193,7 +193,7 @@ func (s Server) transferRoutes(mux *http.ServeMux) {
 				return err
 			}
 		}
-		w.Header().Set("Location", "/api/v1/uploads/"+out.ID)
+		w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/uploads/"+out.ID, proof.Fence.OwnerID))
 		return servicehttp.JSON(w, 200, out)
 	})
 	route("POST "+base+"/complete", func(w http.ResponseWriter, r *http.Request) error {
@@ -214,7 +214,7 @@ func (s Server) transferRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
-		w.Header().Set("Location", "/api/v1/uploads/"+out.ID)
+		w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/uploads/"+out.ID, proof.Fence.OwnerID))
 		return servicehttp.JSON(w, 202, out)
 	})
 }

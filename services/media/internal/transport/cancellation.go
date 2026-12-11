@@ -70,7 +70,7 @@ func (s Server) cancellationRoutes(mux *http.ServeMux) {
 			if err != nil {
 				return err
 			}
-			w.Header().Set("Location", "/api/v1/uploads/"+out.ID)
+			w.Header().Set("Location", servicehttp.OwnedResourceURL("/api/v1/uploads/"+out.ID, proof.Fence.OwnerID))
 			return servicehttp.JSON(w, 202, out)
 		}), "web-bff"),
 	)
