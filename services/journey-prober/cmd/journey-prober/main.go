@@ -18,15 +18,15 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if len(args) == 0 || args[0] != "run" && args[0] != "prepare" && args[0] != "restore-annual" {
-		log.Error("expected run, prepare or restore-annual command")
+	if len(args) == 0 || args[0] != "run" && args[0] != "prepare" && args[0] != "restore-annual" && args[0] != "verify-recovery" {
+		log.Error("expected run, prepare, restore-annual or verify-recovery command")
 		return 2
 	}
 	command := args[0]
 	flags := flag.NewFlagSet("journey-prober "+command, flag.ContinueOnError)
 	config := flags.String("config", "", "Private JSON configuration with two verified control accounts")
-	fixture := flags.String("fixture", "", "Prepared fixture JSON; output for prepare, immutable input for run")
-	state := flags.String("state", "", "Dedicated persistent runtime state directory")
+	fixture := flags.String("fixture", "", "Prepared fixture JSON; output for prepare, immutable input for run, verify-recovery or restore-annual")
+	state := flags.String("state", "", "Private persistent state directory for run or verify-recovery")
 	work := flags.String("work", "", "Durable preparation journal file")
 	requiredBackup := flags.Bool("require-backup", false, "Require independent annual-history backup in run mode")
 	object := flags.String("object", "", "Explicit annual backup object key for restore-annual")
@@ -47,7 +47,7 @@ func run(args []string) int {
 	if command == "restore-annual" && (*object == "" || *destination == "" || *state != "" || *work != "" || *namespace != "") {
 		return 2
 	}
-	if command == "run" && (*state == "" || *work != "" || *namespace != "") || command == "prepare" && (*work == "" || *namespace == "" || *state != "") {
+	if (command == "run" || command == "verify-recovery") && (*state == "" || *work != "" || *namespace != "") || command == "prepare" && (*work == "" || *namespace == "" || *state != "") {
 		return 2
 	}
 	c, err := application.LoadConfig(*config)
@@ -94,6 +94,16 @@ func run(args []string) int {
 			return 1
 		}
 		log.Info("annual history restored to a new ledger")
+		return 0
+	}
+	if command == "verify-recovery" {
+		check, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		if err := application.VerifyRecovery(check, c, f, *state, log); err != nil {
+			log.Error("recovery verification did not pass")
+			return 1
+		}
+		log.Info("all six recovery journeys passed")
 		return 0
 	}
 	if *requiredBackup && c.Backup == nil {
