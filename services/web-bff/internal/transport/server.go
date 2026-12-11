@@ -155,9 +155,12 @@ func (s *Server) execute(w http.ResponseWriter, r *http.Request, route Route, ob
 			if s.sessionAuthorization(r) == "" {
 				return fault.New("authentication_required")
 			}
-			route.Owner, err = operationOwner(r)
+			route.Owner, err = operationOwner(r, s.Config.AllowOwnerlessOperationLookup)
 			if err != nil {
 				return err
+			}
+			if route.Owner == "" {
+				return s.ownerlessOperation(w, r)
 			}
 		}
 		if delegationScope(route.Owner) != "" && !strings.HasPrefix(route.Path, "/api/v1/admin/") {

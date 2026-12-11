@@ -17,6 +17,7 @@ import (
 type Config struct {
 	Listen, PublicOrigin, CookieName, WebDir string
 	SecureCookies                            bool
+	AllowOwnerlessOperationLookup            bool
 	TLS                                      identitytls.Files
 	Endpoints                                map[string]string
 	TrustedProxies                           []netip.Prefix
@@ -60,6 +61,13 @@ func Load() (Config, error) {
 	}
 	if origin.Scheme == "https" && !c.SecureCookies {
 		return c, errors.New("HTTPS requires secure cookies")
+	}
+	switch os.Getenv("MP_ALLOW_OWNERLESS_OPERATION_LOOKUP") {
+	case "", "false":
+	case "true":
+		c.AllowOwnerlessOperationLookup = true
+	default:
+		return c, errors.New("invalid ownerless operation lookup setting")
 	}
 	c.SLIDemo, err = loadSLIDemo(origin)
 	if err != nil {

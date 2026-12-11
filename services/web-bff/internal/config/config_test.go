@@ -59,3 +59,25 @@ func TestSecureOriginAndScopedEndpoints(t *testing.T) {
 		t.Fatal("cleartext owner")
 	}
 }
+
+func TestOwnerlessLookupIsOptIn(t *testing.T) {
+	environment(t)
+	for _, tc := range []struct {
+		setting string
+		enabled bool
+	}{
+		{setting: ""},
+		{setting: "false"},
+		{setting: "true", enabled: true},
+	} {
+		t.Setenv("MP_ALLOW_OWNERLESS_OPERATION_LOOKUP", tc.setting)
+		c, err := Load()
+		if err != nil || c.AllowOwnerlessOperationLookup != tc.enabled {
+			t.Fatalf("unexpected ownerless lookup setting %q: %v", tc.setting, err)
+		}
+	}
+	t.Setenv("MP_ALLOW_OWNERLESS_OPERATION_LOOKUP", "enabled")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid migration flag accepted")
+	}
+}
