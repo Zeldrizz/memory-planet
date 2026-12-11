@@ -68,3 +68,17 @@ variable "map_origin_users" {
     error_message = "Укажите два разных ненулевых ID служебных пользователей Selectel."
   }
 }
+
+variable "map_cdn_domain" {
+  description = "Публичный домен отдельного ресурса Selectel CDN, который раздаёт выпуски карты."
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.map_cdn_domain == null ? true : (
+      length(var.map_cdn_domain) <= 253 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.map_cdn_domain))
+    )
+    error_message = "Укажите DNS-имя CDN без схемы, порта или пути."
+  }
+}
