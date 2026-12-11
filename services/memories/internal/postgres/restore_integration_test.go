@@ -155,7 +155,12 @@ func TestRestoreRestrictiveVocabularyAndLifecycle(t *testing.T) {
 		{
 			"MEMORY_PURGE",
 			map[string]string{"memory_id": memory},
-			`SELECT state='PURGING' FROM app.memories WHERE id=$1`,
+			`SELECT m.state='PURGING' AND EXISTS (
+			  SELECT 1 FROM app.privacy_intents p
+			  JOIN app.privacy_replays r ON r.event_id=p.id AND r.envelope_digest=p.envelope_hash
+			  WHERE p.owner_id=m.owner_id AND p.action='MEMORY_PURGE' AND p.targets->>'memory_id'=m.id::text
+			    AND p.state='DURABLE' AND p.journal_reference=encode(sha256(p.envelope),'hex')
+			) FROM app.memories m WHERE m.id=$1`,
 			[]any{memory},
 		},
 		{

@@ -281,6 +281,11 @@ func TestRoutedMemoryCommands(t *testing.T) {
 
 		// Expiry also covers rows written before the worker was introduced.
 		otherExpired := f.records[f.a][1]
+		logical, err := postgres.NewRoutedAttachments(f.router)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attached := readyMaterial(t, f, logical, f.a, otherExpired)
 		if _, err := f.admins[0].Exec(ctx, `UPDATE app.memories SET state='TRASHED',
 		    trashed_at=now()-interval '31 days',purge_after=now()-interval '1 day' WHERE id=$1`, otherExpired); err != nil {
 			t.Fatal(err)
@@ -322,6 +327,48 @@ func TestRoutedMemoryCommands(t *testing.T) {
 		stillRecoverable, err := f.reads.Memory(ctx, owner, f.b, future)
 		if err != nil || stillRecoverable.State != "TRASHED" {
 			t.Fatal("expiry touched a record before its deadline", err)
+		}
+
+		checkFinalization := func(want bool) {
+			t.Helper()
+			if finished, err := trash.Finalize(ctx); err != nil || finished != want {
+				t.Fatal("unexpected purge completion", finished, err)
+			}
+		}
+		checkFinalization(false)
+		var actionID string
+		if err := f.admins[0].QueryRow(ctx, `
+		    SELECT id::text FROM app.attachment_actions WHERE asset_id=$1 AND kind='DETACH'`,
+			attached.Fence.AssetID).Scan(&actionID); err != nil {
+			t.Fatal(err)
+		}
+		acknowledgeActionJournal(t, f.admins[0], actionID)
+		checkFinalization(false)
+		actions, err := postgres.NewRoutedAttachmentActions(f.router, memoryReadKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		action, err := actions.AttachmentAction(ctx, f.a, actionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := actions.AcknowledgeAttachmentAction(ctx, f.a, actionReceipt(action, "ACCEPTED")); err != nil {
+			t.Fatal(err)
+		}
+		checkFinalization(false)
+		if err := actions.AcknowledgeAttachmentAction(ctx, f.a, actionReceipt(action, "COMPLETE")); err != nil {
+			t.Fatal(err)
+		}
+		checkFinalization(true)
+		checkFinalization(false)
+		var erased bool
+		err = f.admins[0].QueryRow(ctx, `SELECT m.state='PURGED' AND m.title='' AND m.body_markdown='' AND m.approved_location IS NULL
+		    AND m.created_by IS NULL AND m.purged_at IS NOT NULL AND m.lifecycle_generation=3 AND m.purge_after IS NULL
+		    AND a.state='PURGED' AND a.display_name='' AND a.caption='' AND a.descriptor='{}'::jsonb
+		    AND (SELECT count(*) FROM app.audit_events WHERE entity_id=m.id AND action='memory.purged')=1
+		    FROM app.memories m JOIN app.attachment_slots a ON a.memory_id=m.id WHERE m.id=$1`, otherExpired).Scan(&erased)
+		if err != nil || !erased {
+			t.Fatal("completed purge retained content or duplicated cleanup", err)
 		}
 	})
 	t.Run("target_failure_rolls_back_all_effects", func(t *testing.T) {

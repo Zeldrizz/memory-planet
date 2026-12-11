@@ -34,31 +34,9 @@ func NewRoutedTrash(router *shards.Router, keys securetoken.Keyring) (*RoutedTra
 // commands. A scan only discovers a candidate. The owner transaction determines
 // whether the same generation is still overdue.
 func (r *RoutedTrash) Expire(ctx context.Context) (bool, error) {
-	var candidate memory.Record
-	found, err := r.scanner.Scan(ctx, func(ctx context.Context, w shards.BucketWindow) (bool, error) {
-		err := r.reads.router.WithShard(ctx, w.ShardID, func(ctx context.Context, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `
-                SELECT work.owner_id::text,work.id::text,work.lifecycle_generation
-                FROM runtime.current_buckets('memories',$1,$2,$3,$4) AS active
-                CROSS JOIN LATERAL (
-                    SELECT m.owner_id,m.id,m.lifecycle_generation,m.purge_after
-                    FROM app.memories AS m JOIN app.subjects AS s ON s.id=m.owner_id
-                    WHERE runtime.owner_bucket(m.owner_id)=active.bucket
-                        AND s.state='ACTIVE' AND NOT s.tombstoned
-                        AND m.state='TRASHED' AND m.purge_after<=statement_timestamp()
-                    ORDER BY m.purge_after,m.id LIMIT 1
-                ) AS work
-                ORDER BY work.purge_after,work.id LIMIT 1`,
-				w.ShardID, r.reads.router.Catalog().Epoch(), w.Buckets, w.Generations).
-				Scan(&candidate.OwnerID, &candidate.ID, &candidate.Generation)
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return err == nil, err
-	})
-	if err != nil || !found {
-		return false, routedError(err)
+	candidate, err := r.find(ctx, "m.state='TRASHED' AND m.purge_after<=statement_timestamp()")
+	if err != nil || candidate.ID == "" {
+		return false, err
 	}
 	var expired bool
 	err = r.reads.ownedSQL(ctx, candidate.OwnerID, func(ctx context.Context, store *Store, tx pgx.Tx) error {
@@ -95,4 +73,35 @@ func (r *RoutedTrash) Expire(ctx context.Context) (bool, error) {
 		return auditAs(ctx, tx, record.OwnerID, "", "memory.purge", "memory", record.ID, record.Version+1)
 	})
 	return expired && err == nil, err
+}
+
+// The predicate comes from the two fixed lifecycle queries in this package.
+func (r *RoutedTrash) find(ctx context.Context, predicate string) (memory.Record, error) {
+	var candidate memory.Record
+	found, err := r.scanner.Scan(ctx, func(ctx context.Context, w shards.BucketWindow) (bool, error) {
+		err := r.reads.router.WithShard(ctx, w.ShardID, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `
+                SELECT work.owner_id::text,work.id::text,work.lifecycle_generation
+                FROM runtime.current_buckets('memories',$1,$2,$3,$4) AS active
+                CROSS JOIN LATERAL (
+                    SELECT m.owner_id,m.id,m.lifecycle_generation,m.purge_after
+                    FROM app.memories AS m JOIN app.subjects AS s ON s.id=m.owner_id
+                    WHERE runtime.owner_bucket(m.owner_id)=active.bucket
+                        AND s.state='ACTIVE' AND NOT s.tombstoned
+                        AND (`+predicate+`)
+                    ORDER BY m.purge_after,m.id LIMIT 1
+                ) AS work
+                ORDER BY work.purge_after,work.id LIMIT 1`,
+				w.ShardID, r.reads.router.Catalog().Epoch(), w.Buckets, w.Generations).
+				Scan(&candidate.OwnerID, &candidate.ID, &candidate.Generation)
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
+	})
+	if err != nil || !found {
+		return memory.Record{}, routedError(err)
+	}
+	return candidate, nil
 }
