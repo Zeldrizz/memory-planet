@@ -60,7 +60,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
   }
   Container(edge, "CDN для открытой карты", "Managed Selectel CDN · отдельный домен", "Кэш тайлов, стилей, шрифтов и спрайтов", $tags="external-input")
 }
-System_Ext(tiles, "Источник тайлов", "OpenFreeMap / OpenStreetMap")
+System_Ext(publisher, "Издатель открытой карты", "Подготавливает и проверяет выпуски")
 System_Ext(photon, "Поиск мест", "Photon")
 System_Ext(smtp, "Почтовый сервер", "SMTP TLS")
 
@@ -88,8 +88,8 @@ Rel(prober, annualobjects, "Независимая копия годовых с�
 monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
 monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
 Rel(browser, edge, "Публичные тайлы", "HTTPS")
-Rel(edge, maporigin, "Чтение при промахе", "S3 / HTTPS")
-Rel(tiles, maporigin, "Подготовленный выпуск", "Публикация через S3 API")
+Rel(edge, maporigin, "Чтение при промахе", "S3 / HTTPS · подписанный GET")
+Rel(publisher, maporigin, "Публикует выпуск в releases/", "S3 PUT · If-None-Match: *")
 Rel(discovery, photon, "Поиск заведения", "HTTPS")
 Rel(identity, smtp, "Письма аккаунтов", "SMTP / TLS")
 

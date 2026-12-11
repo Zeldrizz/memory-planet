@@ -146,13 +146,13 @@ model {
 
     cdn = external 'cdn' {
         technology 'HTTPS / CDN'
-        description 'Кэширует публичные файлы и тайлы. В M16 адаптер получает метрики через API провайдера.'
+        description 'Отдаёт публичные ресурсы карты. M16 контролирует попадания в кэш и ошибки на CDN.'
         icon bootstrap:cloud
     }
 
-    openfreemap = external 'OpenFreeMap' {
-        technology 'HTTPS / векторные тайлы'
-        description 'Отдаёт тайлы с выделенного источника. M17 измеряет запросы к источнику на стороне Memory Planet.'
+    map_origin = external 'map-origin' {
+        technology 'Selectel S3 / HTTPS'
+        description 'Хранит выпуски открытой карты в приватном бакете ru-6. M17 контролирует обращения CDN к источнику.'
         icon bootstrap:map
     }
 
@@ -277,10 +277,10 @@ model {
     }
 
     planet.web .request cdn '28. HTTPS' {
-        description 'Запрашивает публичные тайлы и статические файлы.'
+        description 'Запрашивает тайлы, стили, шрифты и спрайты открытой карты.'
     }
-    cdn .request openfreemap '29. HTTPS' {
-        description 'Получает публичный тайл при промахе кэша.'
+    cdn .request map_origin '29. S3 / HTTPS' {
+        description 'При промахе читает объект из releases/ подписанным запросом с ключом CDN.'
     }
 
     planet.discovery .request photon '30. HTTPS / JSON' {
@@ -302,7 +302,7 @@ model {
 views {
     view containers {
         title 'Memory Planet — контейнеры и связи'
-        include planet.*, cdn, openfreemap, photon, smtp
+        include planet.*, cdn, map_origin, photon, smtp
         autoLayout LeftRight
     }
 
