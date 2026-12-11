@@ -350,85 +350,106 @@ func (s *Store) TransitionMemory(
 				return memory.Mutation{}, err
 			}
 		}
-		change, err := r.Transition(version, action, time.Now(), ready)
+		now := time.Now()
+		if action == "restore" {
+			// Compare the deadline against the same primary's clock as the expiry worker.
+			if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+				return memory.Mutation{}, err
+			}
+		}
+		change, err := r.Transition(version, action, now, ready)
 		if err != nil {
 			return memory.Mutation{}, err
 		}
-		_, err = tx.Exec(
-			ctx,
-			`
-			UPDATE app.memories
-			SET state_before_trash = CASE
-			        WHEN $4 THEN state
-			        ELSE state_before_trash
-			    END,
-			    state = $3,
-			    access_category_id = CASE
-			        WHEN $5 THEN (
-			            SELECT id
-			            FROM app.access_categories
-			            WHERE owner_id = $2
-			                AND is_private_system
-			        )
-			        ELSE access_category_id
-			    END,
-			    trashed_at = CASE
-			        WHEN $4 THEN now()
-			        WHEN $5 THEN NULL
-			        ELSE trashed_at
-			    END,
-			    purge_after = CASE
-			        WHEN $4 THEN now() + ($7::double precision * interval '1 second')
-			        WHEN $5 THEN NULL
-			        WHEN $6 THEN now()
-			        ELSE purge_after
-			    END,
-			    lifecycle_generation = lifecycle_generation + CASE
-			        WHEN $4
-			        OR $5
-			        OR $6 THEN 1
-			        ELSE 0
-			    END,
-			    version = version + 1,
-			    updated_at = now()
-			WHERE id = $1
-			`,
-			id,
-			r.OwnerID,
-			change.State,
-			change.EnterTrash,
-			change.Restore,
-			change.Purge,
-			memory.TrashRetention.Seconds(),
-		)
-		out := memory.Mutation{ID: id, Status: 200}
+		out, err := s.applyMemoryTransition(ctx, tx, r, change, keys)
 		if err != nil {
-			return out, err
-		}
-		if change.PrivacyIntent != "" {
-			out.OperationID, err = privacyIntent(
-				ctx,
-				tx,
-				keys,
-				r.OwnerID,
-				change.PrivacyIntent,
-				map[string]string{"memory_id": id},
-			)
-			out.Status = 202
-			if err != nil {
-				return out, err
-			}
-		}
-		if change.Restore {
-			if err = detachMemoryFromCollections(ctx, tx, r.OwnerID, id); err != nil {
-				return out, err
-			}
-		}
-		if err = s.fenceMemoryAttachments(ctx, tx, r, change, out.OperationID); err != nil {
 			return out, err
 		}
 		return out, auditAs(ctx, tx, r.OwnerID, c.Actor, "memory."+action, "memory", id, version+1)
 	})
+}
+
+func (s *Store) applyMemoryTransition(
+	ctx context.Context,
+	tx pgx.Tx,
+	r memory.Record,
+	change memory.LifecycleChange,
+	keys security.Keyring,
+) (memory.Mutation, error) {
+	_, err := tx.Exec(
+		ctx,
+		`
+		UPDATE app.memories
+		SET state_before_trash = CASE
+		        WHEN $4 THEN state
+		        ELSE state_before_trash
+		    END,
+		    state = $3,
+		    access_category_id = CASE
+		        WHEN $5 THEN (
+		            SELECT id
+		            FROM app.access_categories
+		            WHERE owner_id = $2
+		                AND is_private_system
+		        )
+		        ELSE access_category_id
+		    END,
+		    trashed_at = CASE
+		        WHEN $4 THEN now()
+		        WHEN $5 THEN NULL
+		        ELSE trashed_at
+		    END,
+		    purge_after = CASE
+		        WHEN $4 THEN now() + ($7::double precision * interval '1 second')
+		        WHEN $5 THEN NULL
+		        WHEN $6 THEN now()
+		        ELSE purge_after
+		    END,
+		    lifecycle_generation = lifecycle_generation + CASE
+		        WHEN $4
+		        OR $5
+		        OR $6 THEN 1
+		        ELSE 0
+		    END,
+		    version = version + 1,
+		    updated_at = now()
+		WHERE id = $1
+		`,
+		r.ID,
+		r.OwnerID,
+		change.State,
+		change.EnterTrash,
+		change.Restore,
+		change.Purge,
+		memory.TrashRetention.Seconds(),
+	)
+	out := memory.Mutation{ID: r.ID, Status: 200}
+	if err != nil {
+		return out, err
+	}
+	if change.PrivacyIntent != "" {
+		out.OperationID, err = privacyIntent(
+			ctx,
+			tx,
+			keys,
+			r.OwnerID,
+			change.PrivacyIntent,
+			map[string]string{"memory_id": r.ID},
+		)
+		out.Status = 202
+		if err != nil {
+			return out, err
+		}
+	}
+	if change.Restore {
+		if err = detachMemoryFromCollections(ctx, tx, r.OwnerID, r.ID); err != nil {
+			return out, err
+		}
+	}
+	if err = s.fenceMemoryAttachments(ctx, tx, r, change, out.OperationID); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 const filterSQL = `

@@ -278,6 +278,51 @@ func TestRoutedMemoryCommands(t *testing.T) {
 		if _, err := commands.TransitionMemory(ctx, owner, f.b, ownerMutation(f.b, expiredScope), expired, 1, "restore"); fault.Code(err) != "state_conflict" {
 			t.Fatal("restore was accepted after the deadline", err)
 		}
+
+		// Expiry also covers rows written before the worker was introduced.
+		otherExpired := f.records[f.a][1]
+		if _, err := f.admins[0].Exec(ctx, `UPDATE app.memories SET state='TRASHED',
+		    trashed_at=now()-interval '31 days',purge_after=now()-interval '1 day' WHERE id=$1`, otherExpired); err != nil {
+			t.Fatal(err)
+		}
+		future := f.records[f.b][2]
+		if _, err := f.admins[1].Exec(ctx, `UPDATE app.memories SET state='TRASHED',
+		    trashed_at=now(),purge_after=now()+interval '30 days' WHERE id=$1`, future); err != nil {
+			t.Fatal(err)
+		}
+		trash, err := postgres.NewRoutedTrash(f.router, memoryReadKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if found, err := trash.Expire(ctx); err != nil || !found {
+				t.Fatal("an expired record was not processed", found, err)
+			}
+		}
+		if found, err := trash.Expire(ctx); err != nil || found {
+			t.Fatal("future or already processed entries were selected", found, err)
+		}
+		for _, fixture := range []struct {
+			db *pgx.Conn
+			id string
+		}{{f.admins[0], otherExpired}, {f.admins[1], expired}} {
+			var fenced bool
+			err := fixture.db.QueryRow(ctx, `SELECT m.state='PURGING' AND m.lifecycle_generation=2
+			    AND length(m.title)>0
+			    AND (SELECT count(*) FROM app.privacy_intents AS p JOIN app.jobs AS job ON job.aggregate_id=p.id
+			        WHERE p.owner_id=m.owner_id AND p.targets->>'memory_id'=m.id::text AND p.action='MEMORY_PURGE'
+			        AND p.state='PENDING' AND job.kind='PRIVACY_JOURNAL')=1
+			    AND (SELECT count(*) FROM app.audit_events WHERE entity_id=m.id
+			        AND action='memory.purge' AND actor_id IS NULL)=1
+			    FROM app.memories AS m WHERE m.id=$1`, fixture.id).Scan(&fenced)
+			if err != nil || !fenced {
+				t.Fatal("expiry must use the durable purge workflow exactly once", err)
+			}
+		}
+		stillRecoverable, err := f.reads.Memory(ctx, owner, f.b, future)
+		if err != nil || stillRecoverable.State != "TRASHED" {
+			t.Fatal("expiry touched a record before its deadline", err)
+		}
 	})
 	t.Run("target_failure_rolls_back_all_effects", func(t *testing.T) {
 		c := ownerMutation(f.actor, "POST /api/v1/memories")
