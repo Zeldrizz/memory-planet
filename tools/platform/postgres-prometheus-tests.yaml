@@ -1,0 +1,81 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 15s
+
+tests:
+  - name: A healthy replica cannot replace a failed or stale primary
+    interval: 15s
+    input_series:
+      - series: 'up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-identity-00",pg_role="primary"}'
+        values: '1 1 1 0 1 1 1 1 stale'
+      - series: 'cnpg_collector_up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-identity-00",pg_role="primary",cluster="pg-identity-00"}'
+        values: '1 0 1 1 1 _ _ _ stale'
+      - series: 'cnpg_collector_last_collection_error{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-identity-00",pg_role="primary"}'
+        values: '0 0 1 0 0 _ _ _ stale'
+      - series: 'up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-identity-00",pg_role="replica"}'
+        values: '1+0x7 stale'
+      - series: 'cnpg_collector_up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-identity-00",pg_role="replica"}'
+        values: '1+0x7 stale'
+      - series: 'cnpg_collector_last_collection_error{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-identity-00",pg_role="replica"}'
+        values: '0+0x7 stale'
+    promql_expr_test:
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 0s
+        exp_samples:
+          - labels: &identity 'memoryplanet:postgres_primary:healthy{namespace="memoryplanet-data",pg_cluster="pg-identity-00"}'
+            value: 1
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 15s
+        exp_samples:
+          - labels: *identity
+            value: 0
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 30s
+        exp_samples:
+          - labels: *identity
+            value: 0
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 45s
+        exp_samples:
+          - labels: *identity
+            value: 0
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 1m30s
+        exp_samples:
+          - labels: *identity
+            value: 1
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 1m45s
+        exp_samples:
+          - labels: *identity
+            value: 0
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 2m
+        exp_samples: []
+
+  - name: Only one primary per shard can qualify
+    interval: 15s
+    input_series:
+      - series: 'up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '1 1 stale'
+      - series: 'cnpg_collector_up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '1 1 stale'
+      - series: 'cnpg_collector_last_collection_error{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-1",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '0 0 stale'
+      - series: 'up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '_ 0 1'
+      - series: 'cnpg_collector_up{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '_ _ 1'
+      - series: 'cnpg_collector_last_collection_error{job="memoryplanet-postgresql",namespace="memoryplanet-data",pod="db-2",pg_cluster="pg-media-00",pg_role="primary"}'
+        values: '_ _ 0'
+    promql_expr_test:
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 15s
+        exp_samples:
+          - labels: &media 'memoryplanet:postgres_primary:healthy{namespace="memoryplanet-data",pg_cluster="pg-media-00"}'
+            value: 0
+      - expr: memoryplanet:postgres_primary:healthy
+        eval_time: 30s
+        exp_samples:
+          - labels: *media
+            value: 1

@@ -178,8 +178,10 @@ spec:
         connectionLimit: 8
         passwordSecret:
           name: db-{{ $owner }}-migration
+  {{- if $restore }}
   monitoring:
     enablePodMonitor: true
+  {{- end }}
   {{- if $.Values.postgresql.backup.enabled }}
   backup:
     target: prefer-standby
