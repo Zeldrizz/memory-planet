@@ -207,6 +207,78 @@ func TestRoutedMemoryCommands(t *testing.T) {
 			t.Fatal(replayed, err)
 		}
 	})
+	t.Run("trash_and_restore_do_not_reopen_album_access", func(t *testing.T) {
+		created, err := commands.CreateMemory(ctx, f.fresh(), f.b, ownerMutation(f.actor, "POST /api/v1/memories"), shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := actorSnapshot(f, f.b)
+		post := "/api/v1/memories/" + created.ID
+		if _, err := commands.TransitionMemory(ctx, owner, f.b, ownerMutation(f.b, "POST "+post+"/publish"), created.ID, 1, "publish"); err != nil {
+			t.Fatal(err)
+		}
+		if record, err := f.reads.Memory(ctx, f.fresh(), f.b, created.ID); err != nil || !record.CanEdit {
+			t.Fatal("album editor cannot open the initially shared record", err)
+		}
+
+		trashed, err := commands.TransitionMemory(ctx, owner, f.b, ownerMutation(f.b, "DELETE "+post), created.ID, 2, "trash")
+		if err != nil || trashed.Status != 202 || trashed.OperationID == "" {
+			t.Fatal(trashed, err)
+		}
+		if _, err := f.reads.Memory(ctx, f.fresh(), f.b, created.ID); fault.Code(err) != "resource_not_found" {
+			t.Fatal("album editor retained access to trash", err)
+		}
+		record, err := f.reads.Memory(ctx, owner, f.b, created.ID)
+		if err != nil || record.State != "TRASHED" || record.PurgeAfter == nil {
+			t.Fatal("owner cannot open the trash record", err)
+		}
+
+		scope := "POST " + post + "/restore"
+		if _, err := commands.TransitionMemory(ctx, f.fresh(), f.b, ownerMutation(f.actor, scope), created.ID, record.Version, "restore"); fault.Code(err) != "resource_not_found" {
+			t.Fatal("album editor could restore the record", err)
+		}
+		var albumVersion int64
+		if err := f.admins[1].QueryRow(ctx, `SELECT version FROM app.collections WHERE id=$1`, album).Scan(&albumVersion); err != nil {
+			t.Fatal(err)
+		}
+		restore := ownerMutation(f.b, scope)
+		restored, err := commands.TransitionMemory(ctx, owner, f.b, restore, created.ID, record.Version, "restore")
+		if err != nil || restored.Status != 200 || restored.ID != created.ID {
+			t.Fatal(restored, err)
+		}
+		replayed, err := commands.TransitionMemory(ctx, owner, f.b, restore, created.ID, record.Version, "restore")
+		if err != nil || !replayed.Replayed || replayed.ID != restored.ID {
+			t.Fatal("restore lost its original receipt", replayed, err)
+		}
+		restoredRecord, err := f.reads.Memory(ctx, owner, f.b, created.ID)
+		if err != nil || restoredRecord.State != "PUBLISHED" || restoredRecord.Body != shared.Body ||
+			restoredRecord.CreatedBy == nil || *restoredRecord.CreatedBy != f.actor || len(restoredRecord.CollectionIDs) != 0 {
+			t.Fatal("restore changed contents, authorship, or kept an album grant", err)
+		}
+		if _, err := f.reads.Memory(ctx, f.fresh(), f.b, created.ID); fault.Code(err) != "resource_not_found" {
+			t.Fatal("restore reopened access through the album", err)
+		}
+		var consistent bool
+		err = f.admins[1].QueryRow(ctx, `SELECT c.version=$3+1 AND private.is_private_system
+		    AND NOT EXISTS (SELECT 1 FROM app.collection_memories WHERE memory_id=m.id)
+		    FROM app.memories AS m
+		    JOIN app.access_categories AS private ON private.id=m.access_category_id
+		    JOIN app.collections AS c ON c.id=$2 WHERE m.id=$1`, created.ID, album, albumVersion).Scan(&consistent)
+		if err != nil || !consistent {
+			t.Fatal("the album version or privacy policy did not change atomically", err)
+		}
+
+		expired := f.records[f.b][1]
+		_, err = f.admins[1].Exec(ctx, `UPDATE app.memories SET state='TRASHED',
+		    trashed_at=now()-interval '31 days',purge_after=now()-interval '1 day' WHERE id=$1`, expired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiredScope := "POST /api/v1/memories/" + expired + "/restore"
+		if _, err := commands.TransitionMemory(ctx, owner, f.b, ownerMutation(f.b, expiredScope), expired, 1, "restore"); fault.Code(err) != "state_conflict" {
+			t.Fatal("restore was accepted after the deadline", err)
+		}
+	})
 	t.Run("target_failure_rolls_back_all_effects", func(t *testing.T) {
 		c := ownerMutation(f.actor, "POST /api/v1/memories")
 		in := shared
