@@ -119,6 +119,10 @@ func MaterializeRestoredImportCheckpoint(ctx context.Context, tx pgx.Tx, in wire
 				return errors.New("historical mapping missing")
 			}
 			p := *c.Historical
+			// Preserve the original canonical receipt and its checkpoint digest.
+			if e.File.KnownPreparation != nil {
+				p = *e.File.KnownPreparation
+			}
 			stored := c.Outcome == "RETAINED" || e.Stored
 			raw, err := json.Marshal(p)
 			if err != nil {
