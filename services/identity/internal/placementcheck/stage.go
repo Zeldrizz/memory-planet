@@ -2,6 +2,7 @@ package placementcheck
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,7 +78,7 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 			}
 			primaries[endpoint.ID] = primary
 		}
-		for _, table := range accountTables {
+		for _, table := range legacyTables() {
 			writer := stagingWriter(table, primaries)
 			if err := stageAccounts(ctx, source, catalog, writer); err != nil {
 				return err
@@ -96,10 +97,11 @@ func Stage(ctx context.Context, sourceDSN, sourceSet string, catalog *shards.Cat
 			return err
 		}
 		n, err := writer.finish(ctx)
-		if err == nil {
-			counts[tokenLocator.name] = n
+		if err != nil {
+			return err
 		}
-		return err
+		counts[tokenLocator.name] = n
+		return restartAuditSequences(ctx, primaries)
 	})
 	if err != nil {
 		return Result{}, err
@@ -152,7 +154,7 @@ func stagingConnection(ctx context.Context, dsn string, catalog *shards.Catalog,
 	if err != nil || !openForStaging {
 		return stagingPrimary{}, errors.New("target must be initialized and unsealed")
 	}
-	tables := append(append([]importTable(nil), accountTables...),
+	tables := append(legacyTables(),
 		principalLocator, ownerReceipt, registrationParticipant, registrationWorkflow, tokenLocator)
 	names := make([]string, len(tables))
 	for i, table := range tables {
@@ -222,8 +224,11 @@ func (w *batchWriter) finish(ctx context.Context) (uint64, error) {
 
 func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, writer *batchWriter) error {
 	table := writer.table
-	query := "SELECT r." + table.owner + "::text,to_jsonb(r) FROM (SELECT " +
-		strings.Join(table.columns, ",") + " FROM " + table.qualified() + ") AS r"
+	query := table.projection
+	if query == "" {
+		query = "SELECT r." + table.owner + "::text,to_jsonb(r) FROM (SELECT " +
+			strings.Join(table.columns, ",") + " FROM " + table.qualified() + ") AS r"
+	}
 	rows, err := source.Query(ctx, query)
 	if err != nil {
 		return fmt.Errorf("source %s rows unavailable", table.name)
@@ -235,9 +240,9 @@ func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, 
 		if err := rows.Scan(&owner, &raw); err != nil {
 			return fmt.Errorf("invalid source %s row", table.name)
 		}
-		route, err := catalog.Owner(owner)
+		route, err := legacyRoute(catalog, table, owner)
 		if err != nil {
-			return fmt.Errorf("invalid owner of source %s row", table.name)
+			return fmt.Errorf("invalid routing key for source %s row", table.name)
 		}
 		if err := writer.add(ctx, route.ShardID, raw); err != nil {
 			return err
@@ -247,4 +252,15 @@ func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, 
 		return fmt.Errorf("source %s scan did not complete", table.name)
 	}
 	return nil
+}
+
+func legacyRoute(catalog *shards.Catalog, table importTable, key string) (shards.Route, error) {
+	if !table.bucket {
+		return catalog.Owner(key)
+	}
+	digest, err := hex.DecodeString(key)
+	if err != nil || len(digest) != 32 {
+		return shards.Route{}, errors.New("invalid routing digest")
+	}
+	return catalog.Bucket(int(digest[0])<<4 | int(digest[1])>>4)
 }

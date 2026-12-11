@@ -10,6 +10,9 @@ import (
 type importTable struct {
 	name, owner  string
 	key, columns []string
+	projection   string
+	bucket       bool
+	identity     bool
 }
 
 func table(name, owner, key, columns string) importTable {
@@ -25,8 +28,12 @@ func (t importTable) qualified() string {
 func (t importTable) statements() (insert, compare string) {
 	names := strings.Join(t.columns, ",")
 	input := "jsonb_populate_recordset(NULL::" + t.qualified() + ",$1::jsonb) AS source"
-	insert = fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s ON CONFLICT DO NOTHING",
-		t.qualified(), names, names, input)
+	overriding := ""
+	if t.identity {
+		overriding = " OVERRIDING SYSTEM VALUE"
+	}
+	insert = fmt.Sprintf("INSERT INTO %s (%s)%s SELECT %s FROM %s ON CONFLICT DO NOTHING",
+		t.qualified(), names, overriding, names, input)
 	keys := make([]string, len(t.key))
 	for i, key := range t.key {
 		keys[i] = "target." + key + "=source." + key

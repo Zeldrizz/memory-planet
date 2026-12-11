@@ -258,9 +258,28 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 	execPlacementFixture(t, ctx, source, `UPDATE app.sessions SET revoked_at='2025-01-02T00:00:00Z' WHERE id=$1`, row.session)
 	execPlacementFixture(t, ctx, source, `INSERT INTO app.account_provisioning(owner_id,state,memories_done,media_done)
 		VALUES($1,'SUCCEEDED',true,true)`, row.owner)
-	tombstone := uuid.NewString()
+	ownerRoute, err := catalog.Owner(row.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tombstone string
+	for i := 1; i < 32; i++ {
+		candidate := fmt.Sprintf("10000000-0000-0000-0000-%012d", i)
+		route, err := catalog.Owner(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if route.ShardID != ownerRoute.ShardID {
+			tombstone = candidate
+			break
+		}
+	}
+	if tombstone == "" {
+		t.Fatal("fixture requires cross-shard audit actor")
+	}
 	execPlacementFixture(t, ctx, source, `INSERT INTO app.users(id,display_name,state,deleted_at)
 		VALUES($1,'Deleted fixture','DELETED','2025-01-01T00:00:00Z')`, tombstone)
+	historical := seedPlacementHistory(t, ctx, source, row, tombstone, fixture.Epoch)
 
 	set := uuid.NewString()
 	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil {
@@ -281,7 +300,11 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		}
 		if result.Shards != 2 || result.Rows["users"] != 2 || result.Rows["login_directory"] != 2 ||
 			result.Rows["legacy_token_locators"] != 2 || result.Rows["registration_participants"] != 2 ||
-			result.Rows["account_registration_receipts"] != 1 || result.Rows["account_provisioning"] != 1 {
+			result.Rows["account_registration_receipts"] != 1 || result.Rows["account_provisioning"] != 1 ||
+			result.Rows["admin_commands"] != 1 || result.Rows["account_admin_audit"] != 1 ||
+			result.Rows["audit_events"] != 1 || result.Rows["jobs"] != 1 || result.Rows["job_attempts"] != 1 ||
+			result.Rows["privacy_intents"] != 1 || result.Rows["account_deletions"] != 1 ||
+			result.Rows["account_deletion_participants"] != 1 || result.Rows["rate_limits"] != 1 {
 			t.Fatal("unexpected staging totals", result.Rows)
 		}
 		if _, err := placementcheck.Compare(ctx, sourceDSN, catalog, dir); err != nil {
@@ -299,21 +322,67 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 			t.Fatal("staging admitted application traffic", err)
 		}
 	}
-	owner, err := catalog.Owner(row.owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ownerDB := targets[owner.ShardID]
+	ownerDB := targets[ownerRoute.ShardID]
 	var linked, revoked bool
 	err = ownerDB.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app.account_registration_receipts r
 		JOIN app.registration_participants p ON p.command_id=r.command_id AND p.payload_hash=r.payload_hash
 		WHERE r.owner_id=$1 AND p.role='OWNER' AND p.decision='COMMIT' AND p.bucket=$2),
-		EXISTS(SELECT FROM app.sessions WHERE id=$3 AND revoked_at IS NOT NULL)`, row.owner, owner.Bucket, row.session).Scan(&linked, &revoked)
+		EXISTS(SELECT FROM app.sessions WHERE id=$3 AND revoked_at IS NOT NULL)`, row.owner, ownerRoute.Bucket, row.session).Scan(&linked, &revoked)
 	if err != nil || !linked || !revoked {
 		t.Fatal("registration history or revocation lost", err)
+	}
+	var historyKept bool
+	err = ownerDB.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app.audit_events WHERE id=$1 AND actor_id=$2)
+		AND EXISTS(SELECT FROM app.admin_commands WHERE id=$3 AND target_id=$2 AND state='SUCCEEDED')
+		AND EXISTS(SELECT FROM app.idempotency_records WHERE resource_id=$3 AND safe_result='{"ok":true}'::jsonb)
+		AND EXISTS(SELECT FROM app.account_admin_audit WHERE id=17 AND target_id=$2 AND entry_id IS NOT NULL)
+		AND EXISTS(SELECT FROM app.jobs j JOIN app.job_attempts a ON j.id=a.job_id WHERE j.aggregate_id=$3 AND a.outcome='SUCCEEDED')
+		AND (SELECT last_value=18 AND NOT is_called FROM app.account_admin_audit_id_seq)`,
+		historical.audit, tombstone, historical.command).Scan(&historyKept)
+	if err != nil || !historyKept {
+		t.Fatal("historical authorship, command result or sequence changed", err)
+	}
+	var rateKept bool
+	if err := targets["shard-b"].QueryRow(ctx, `SELECT hits=3 FROM app.rate_limits WHERE key_hash=$1`,
+		bytes.Repeat([]byte{0xff}, 32)).Scan(&rateKept); err != nil || !rateKept {
+		t.Fatal("rate limit moved to the wrong bucket", err)
 	}
 	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=repeat('a',64) WHERE owner_id=$1`, row.owner)
 	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
 		t.Fatal("retry accepted a changed registration receipt", err)
 	}
+}
+
+type historyFixture struct {
+	audit, command string
+}
+
+func seedPlacementHistory(t *testing.T, ctx context.Context, conn *pgx.Conn, row fixtureAccount, tombstone, epoch string) historyFixture {
+	t.Helper()
+	h := historyFixture{audit: uuid.NewString(), command: uuid.NewString()}
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.audit_events(id,owner_id,actor_id,action,entity_type,entity_id)
+		VALUES($1,$2,$3,'fixture.saved','account',$2)`, h.audit, row.owner, tombstone)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.admin_commands(id,actor_id,session_id,route_scope,key_hash,request_hash,
+		binding_hash,action,target_id,expected_version,parameters,state,result,completed_at)
+		VALUES($1,$2,$3,'quota',sha256('k'),sha256('r'),sha256('b'),'quota.override',$4,1,'{}','SUCCEEDED','{"ok":true}',now())`,
+		h.command, row.owner, row.session, tombstone)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.idempotency_records(actor_id,route_scope,key_hash,request_hash,resource_id,result_status,safe_result)
+		VALUES($1,'quota',sha256('k'),sha256('r'),$2,200,'{"ok":true}')`, row.owner, h.command)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.account_admin_audit(id,actor_id,target_id,action,reason)
+		OVERRIDING SYSTEM VALUE VALUES(17,$1,$2,'quota.override','Fixture quota approval')`, row.owner, tombstone)
+	job := uuid.NewString()
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.jobs(id,owner_id,kind,aggregate_type,aggregate_id,dedupe_key,state,attempt_count)
+		VALUES($1,$2,'ADMIN_QUOTA','admin_command',$3,'quota-fixture','SUCCEEDED',1)`, job, row.owner, h.command)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.job_attempts(job_id,attempt_no,lease_token,worker_role,started_at,finished_at,outcome)
+		VALUES($1,1,gen_random_uuid(),'fixture',now(),now(),'SUCCEEDED')`, job)
+	workflow := uuid.NewString()
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.privacy_intents(id,owner_id,action,targets,payload_digest,state,journal_reference)
+		VALUES($1,$2,'ACCOUNT_DELETE','{}',repeat('1',64),'DURABLE','fixture-journal-reference')`, workflow, tombstone)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.account_deletions(id,owner_id,generation,recovery_epoch,state,completed_at)
+		VALUES($1,$2,1,$3,'SUCCEEDED',now())`, workflow, tombstone, epoch)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.account_deletion_participants(workflow_id,participant,fenced,complete)
+		VALUES($1,'media',true,true)`, workflow)
+	execPlacementFixture(t, ctx, conn, `INSERT INTO app.rate_limits(key_hash,window_start,hits)
+		VALUES($1,now(),3)`, bytes.Repeat([]byte{0xff}, 32))
+	return h
 }
