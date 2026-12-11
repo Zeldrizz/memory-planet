@@ -38,6 +38,7 @@ MEMORIES_CASE_GROUPS = {
         "TestRoutedMemoryReads",
         "TestRoutedLibraryReads",
         "TestStageLegacyLibraryPreservesAuthorshipAndAccess",
+        "TestLegacyCardReadParityAfterSharding",
         "TestRoutedSocialReads",
         "TestRoutedMapReads",
         "TestRoutedProjectionPages",
