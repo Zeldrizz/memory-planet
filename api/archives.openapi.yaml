@@ -1,0 +1,73 @@
+openapi: 3.1.1
+info:
+  title: archives-workflow-proof
+  version: 1.0.0
+  description: Подтверждение состояния архивного workflow для Memories и Media. Владелец передаётся до первого чтения; его ID выбирает шард, но не заменяет проверку роли вызывающего сервиса.
+servers:
+- url: https://archives.internal
+paths:
+  /internal/v1/workflows/{id}:
+    get:
+      operationId: readArchiveWorkflowProof
+      summary: Получить подтверждение архивного workflow
+      description: Пара workflow ID и owner_id сверяется в БД Archives. Для другого владельца возвращается 404. Пустой, некорректный или повторяющийся owner_id отклоняется до обращения к репозиторию. Чтение ограничено текущей эпохой восстановления. Подтверждение нужно повторно проверить после внешней работы перед изменением данных.
+      security:
+      - Workload: []
+      x-callers: [memories, media]
+      x-scenarios: [SUPPORT]
+      x-idempotency: safe-read
+      x-retry-policy: Чтение допускает повтор после 503 в пределах дедлайна операции. Подтверждение может измениться между обращениями. Ответы 400, 403 и 404 не повторяются автоматически.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: owner_id
+        in: query
+        required: true
+        description: Ровно один непустой канонический UUID владельца.
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Текущее состояние workflow указанного владельца.
+          headers:
+            Cache-Control:
+              schema: {type: string, const: no-store}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowProof'
+        '400':
+          $ref: 'identity.openapi.yaml#/components/responses/Problem'
+        '403':
+          description: Роль из сертификата не имеет доступа к этому маршруту.
+          content:
+            text/plain:
+              schema: {type: string}
+        '404':
+          $ref: 'identity.openapi.yaml#/components/responses/Problem'
+        '503':
+          $ref: 'identity.openapi.yaml#/components/responses/Problem'
+        default:
+          $ref: 'identity.openapi.yaml#/components/responses/Problem'
+components:
+  securitySchemes:
+    Workload:
+      type: mutualTLS
+  schemas:
+    WorkflowProof:
+      type: object
+      additionalProperties: false
+      required: [id, owner_id, kind, generation, owner_generation, recovery_epoch, state, closed, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        owner_id: {type: string, format: uuid}
+        kind: {type: string, enum: [IMPORT, EXPORT]}
+        generation: {type: integer, minimum: 1}
+        owner_generation: {type: integer, minimum: 1}
+        recovery_epoch: {type: string, format: uuid}
+        state:
+          type: string
+          enum: [PENDING, RUNNING, READY, FAILED, CANCELLED, EXPIRED, UPLOADING, VALIDATING, READY_TO_APPLY, APPLYING, COMPLETED, PARTIAL]
+        closed: {type: boolean}
+        expires_at: {type: string, format: date-time}
