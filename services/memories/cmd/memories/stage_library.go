@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -37,6 +39,9 @@ func stageLibrary(parent context.Context, args []string, output io.Writer) error
 	defer cancel()
 	counts, err := librarystage.Copy(ctx, strings.TrimSpace(string(raw)), *sourceSet, catalog, directory)
 	if err != nil {
+		if errors.Is(err, librarystage.ErrPendingRemoval) {
+			fmt.Fprintln(os.Stderr, librarystage.ErrPendingRemoval)
+		}
 		return err
 	}
 	return json.NewEncoder(output).Encode(counts)
