@@ -29,8 +29,13 @@ import (
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
-	if len(os.Args) >= 2 && os.Args[1] == "verify-placement" {
-		return verifyPlacement(ctx, os.Args[2:], os.Stdout)
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "verify-placement":
+			return verifyPlacement(ctx, os.Args[2:], os.Stdout)
+		case "stage-legacy":
+			return stageLegacy(ctx, os.Args[2:], os.Stdout)
+		}
 	}
 	if len(os.Args) == 3 && os.Args[1] == "probe" {
 		return runtimehealth.Probe(ctx, os.Getenv("MP_DIAGNOSTICS_ADDR"), os.Args[2])
@@ -38,10 +43,14 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if len(os.Args) == 2 && os.Args[1] == "bootstrap-genesis" {
 		return initializeGenesis(ctx, logger)
 	}
-	if len(os.Args) == 2 && os.Args[1] == "migrate-shards" {
+	if len(os.Args) >= 2 && os.Args[1] == "migrate-shards" {
+		initialize := len(os.Args) == 3 && os.Args[2] == "--initialize-placement"
+		if len(os.Args) != 2 && !initialize {
+			return errors.New("unknown Identity migration option")
+		}
 		return shards.Prepare(ctx, shards.Preparation{
 			Service: "identity", CatalogueFile: os.Getenv("MP_MIGRATION_SHARD_CATALOG_FILE"),
-			Epoch: os.Getenv("MP_RECOVERY_EPOCH"),
+			Epoch: os.Getenv("MP_RECOVERY_EPOCH"), InitializePlacement: initialize,
 		}, migrations.Apply)
 	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate" {

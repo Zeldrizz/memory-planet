@@ -19,6 +19,7 @@ import (
 	"memoryplanet/identity/internal/placementcheck"
 	"memoryplanet/identity/internal/registration"
 	"memoryplanet/identity/migrations"
+	"memoryplanet/platform/recovery"
 	"memoryplanet/platform/shards"
 	"memoryplanet/platform/testkit"
 )
@@ -212,5 +213,107 @@ func execPlacementFixture(t *testing.T, ctx context.Context, conn *pgx.Conn, sta
 	t.Helper()
 	if _, err := conn.Exec(ctx, statement, args...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
+	fixture := testkit.SQLShards(t, "mp_identity")
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	catalog, err := shards.NewCatalog(shards.Spec{
+		Format: 1, MapVersion: 1, Service: "identity", RecoveryEpoch: fixture.Epoch,
+		Shards: []shards.Endpoint{
+			{ID: "shard-a", DSNFile: "a.dsn"},
+			{ID: "shard-b", DSNFile: "b.dsn"},
+		},
+		Placements: []shards.Placement{
+			{First: 0, Last: 2047, ShardID: "shard-a", Generation: 1},
+			{First: 2048, Last: 4095, ShardID: "shard-b", Generation: 1},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	stageTarget := func(i int) *pgx.Conn {
+		t.Helper()
+		endpoint := catalog.Endpoints()[i]
+		dsn, db := newIdentityDB(t, ctx, fixture.Nodes[i])
+		if err := shards.Initialize(ctx, dsn, catalog, endpoint.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, endpoint.DSNFile), []byte(dsn), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	targets := map[string]*pgx.Conn{"shard-a": stageTarget(0), "shard-b": stageTarget(1)}
+	sourceDSN, source := newIdentityDB(t, ctx, fixture.Nodes[0])
+	row := fixtureAccount{
+		owner: "adfc0d35-6c8a-40b3-a994-ce91a4ad7e93", email: "legacy@example.test", handle: "legacy_fixture",
+		session: uuid.NewString(), challenge: uuid.NewString(),
+		sessionHash: bytes.Repeat([]byte{9}, 32), challengeHash: bytes.Repeat([]byte{10}, 32),
+	}
+	seedPlacementAccount(t, ctx, source, row)
+	execPlacementFixture(t, ctx, source, `UPDATE app.sessions SET revoked_at='2025-01-02T00:00:00Z' WHERE id=$1`, row.session)
+	execPlacementFixture(t, ctx, source, `INSERT INTO app.account_provisioning(owner_id,state,memories_done,media_done)
+		VALUES($1,'SUCCEEDED',true,true)`, row.owner)
+	tombstone := uuid.NewString()
+	execPlacementFixture(t, ctx, source, `INSERT INTO app.users(id,display_name,state,deleted_at)
+		VALUES($1,'Deleted fixture','DELETED','2025-01-01T00:00:00Z')`, tombstone)
+
+	set := uuid.NewString()
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil {
+		t.Fatal("unfrozen source accepted")
+	}
+	if _, err := recovery.Change(ctx, source, recovery.Fence{SetID: set, Epoch: 1}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := placementcheck.Stage(ctx, sourceDSN, uuid.NewString(), catalog, dir); err == nil {
+		t.Fatal("different source cut accepted")
+	}
+
+	stage := func() {
+		t.Helper()
+		result, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Shards != 2 || result.Rows["users"] != 2 || result.Rows["login_directory"] != 2 ||
+			result.Rows["legacy_token_locators"] != 2 || result.Rows["registration_participants"] != 2 ||
+			result.Rows["account_registration_receipts"] != 1 || result.Rows["account_provisioning"] != 1 {
+			t.Fatal("unexpected staging totals", result.Rows)
+		}
+		if _, err := placementcheck.Compare(ctx, sourceDSN, catalog, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage()
+	// One intact participant and one fresh participant replays an interrupted
+	// multi-shard commit without overwriting the first primary.
+	targets["shard-b"] = stageTarget(1)
+	stage()
+	for _, target := range targets {
+		var sealed bool
+		if err := target.QueryRow(ctx, `SELECT EXISTS(SELECT FROM runtime.identity_bootstrap)`).Scan(&sealed); err != nil || sealed {
+			t.Fatal("staging admitted application traffic", err)
+		}
+	}
+	owner, err := catalog.Owner(row.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerDB := targets[owner.ShardID]
+	var linked, revoked bool
+	err = ownerDB.QueryRow(ctx, `SELECT EXISTS(SELECT FROM app.account_registration_receipts r
+		JOIN app.registration_participants p ON p.command_id=r.command_id AND p.payload_hash=r.payload_hash
+		WHERE r.owner_id=$1 AND p.role='OWNER' AND p.decision='COMMIT' AND p.bucket=$2),
+		EXISTS(SELECT FROM app.sessions WHERE id=$3 AND revoked_at IS NOT NULL)`, row.owner, owner.Bucket, row.session).Scan(&linked, &revoked)
+	if err != nil || !linked || !revoked {
+		t.Fatal("registration history or revocation lost", err)
+	}
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=repeat('a',64) WHERE owner_id=$1`, row.owner)
+	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
+		t.Fatal("retry accepted a changed registration receipt", err)
 	}
 }
