@@ -152,7 +152,7 @@ model {
 
     map_origin = external 'map-origin' {
         technology 'Selectel S3 / HTTPS'
-        description 'Хранит выпуски открытой карты в приватном бакете ru-6. M17 контролирует обращения CDN к источнику.'
+        description 'Хранит одинаковые выпуски открытой карты в приватных бакетах ru-6. M17 контролирует обращения CDN к источнику.'
         icon bootstrap:map
     }
 
