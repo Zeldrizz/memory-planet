@@ -182,12 +182,7 @@ func (w *batchWriter) finish(ctx context.Context) (uint64, error) {
 
 func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, writer *batchWriter) error {
 	table := writer.table
-	query := table.projection
-	if query == "" {
-		query = "SELECT r." + table.owner + "::text,to_jsonb(r) FROM (SELECT " +
-			strings.Join(table.columns, ",") + " FROM " + table.qualified() + ") AS r"
-	}
-	rows, err := source.Query(ctx, query)
+	rows, err := source.Query(ctx, table.rows(table.projection))
 	if err != nil {
 		return fmt.Errorf("source %s rows unavailable", table.name)
 	}
@@ -198,7 +193,7 @@ func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, 
 		if err := rows.Scan(&owner, &raw); err != nil {
 			return fmt.Errorf("invalid source %s row", table.name)
 		}
-		route, err := legacyRoute(catalog, table, owner)
+		route, err := legacyRoute(catalog, owner, table.bucket)
 		if err != nil {
 			if table.name == privacyReplayHistory.name && owner == "" {
 				return ErrUnboundPrivacyReplay
@@ -215,8 +210,8 @@ func stageAccounts(ctx context.Context, source pgx.Tx, catalog *shards.Catalog, 
 	return nil
 }
 
-func legacyRoute(catalog *shards.Catalog, table importTable, key string) (shards.Route, error) {
-	if !table.bucket {
+func legacyRoute(catalog *shards.Catalog, key string, byDigest bool) (shards.Route, error) {
+	if !byDigest {
 		return catalog.Owner(key)
 	}
 	digest, err := hex.DecodeString(key)

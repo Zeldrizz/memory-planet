@@ -380,8 +380,16 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 			result.Rows["rejected_messages"] != 1 || result.Rows["privacy_replays"] != 1 {
 			t.Fatal("unexpected staging totals", result.Rows)
 		}
-		if _, err := placementcheck.Compare(ctx, sourceDSN, set, catalog, dir); err != nil {
+		comparison, err := placementcheck.Compare(ctx, sourceDSN, set, catalog, dir)
+		if err != nil {
 			t.Fatal(err)
+		}
+		for _, name := range []string{"account provisioning", "idempotency records", "audit events",
+			"admin commands", "account admin audit", "account deletions", "account deletion participants",
+			"privacy intents", "jobs", "job attempts", "rate limits"} {
+			if comparison.Rows[name] != 1 {
+				t.Fatalf("comparison did not cover %s: %+v", name, comparison.Rows)
+			}
 		}
 	}
 	stage()
@@ -422,6 +430,23 @@ func TestStageLegacyIdentityBeforeReadiness(t *testing.T) {
 		t.Fatal("rate limit moved to the wrong bucket", err)
 	}
 	assertPlacementTransport(t, ctx, catalog, targets, transport, historical.workflow)
+
+	reject := func(table string) {
+		t.Helper()
+		result, err := placementcheck.Compare(ctx, sourceDSN, set, catalog, dir)
+		if err == nil || !strings.Contains(err.Error(), table+" differs from source snapshot") || result.Rows != nil {
+			t.Fatalf("expected a %s mismatch, got %+v and %v", table, result, err)
+		}
+	}
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.audit_events SET actor_id=owner_id WHERE id=$1`, historical.audit)
+	reject("audit events")
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.audit_events SET actor_id=$2 WHERE id=$1`, historical.audit, tombstone)
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.job_attempts SET outcome='FAILED'`)
+	reject("job attempts")
+	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.job_attempts SET outcome='SUCCEEDED'`)
+	execPlacementFixture(t, ctx, targets["shard-b"], `DELETE FROM app.rate_limits`)
+	reject("rate limits")
+
 	execPlacementFixture(t, ctx, ownerDB, `UPDATE app.account_registration_receipts SET payload_hash=repeat('a',64) WHERE owner_id=$1`, row.owner)
 	if _, err := placementcheck.Stage(ctx, sourceDSN, set, catalog, dir, bytes.NewReader(transport.inbox)); err == nil || !strings.Contains(err.Error(), "changed historical account_registration_receipts") {
 		t.Fatal("retry accepted a changed registration receipt", err)
