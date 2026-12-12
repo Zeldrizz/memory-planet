@@ -38,7 +38,7 @@ flowchart TD
 
 В prod первую файловую реплику запускают отдельно на ВМ в `ru-8a`. Перед включением приложения подготовьте её постоянный том, сертификат и DNS. Режим dev оставляет эту реплику внутри `ru-6b`. [Инструкция для ВМ](0012-regional-journal-placement.md#подготовка-prod).
 
-Параметр `deploy_workloads=true` разрешает Terraform поднять PostgreSQL, NATS, Redis и региональные хранилища журнала. Пока `gitops_revision` пуст, приложение и миграции не запускаются. Так можно проверить доступность хранилищ и загрузить закрытые настройки до первого выпуска.
+После загрузки секретов укажите `deploy_workloads=true`. На этом этапе Terraform устанавливает PostgreSQL, NATS, Redis, региональные хранилища журнала и [профили безопасности узлов](../../infra/platform/security-profiles.tf). Образ установщика профилей загружается в `istio-system`. Для закрытого реестра к этому моменту там уже должен быть Secret `registry-credentials`. Пока `gitops_revision` пуст, приложение и миграции не запускаются. Так можно проверить доступность хранилищ и загрузить закрытые настройки до первого выпуска.
 
 Пользовательские проверки включаются отдельным этапом после запуска приложения и подтверждения контрольных аккаунтов: `deploy_journey_prober=true`. Конфигурация загружается в Secret `journey-control` пространства `monitoring`. [Подготовка набора, сохранение годовых итогов и восстановление](0011-calendar-journey-totals.md) описаны отдельно.
 
@@ -168,7 +168,11 @@ python3 deploy/bootstrap/release.py check \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR"
 ```
 
-Флаг `--initial-placement` разрешает создать начальную карту всех 4 096 корзин. Карта содержит каждый physical shard из профиля окружения. Для API и обработчиков создаются DSN через PgBouncer, для миграций — отдельные DSN непосредственно к primary. Используются разные служебные логины, проверка имени TLS и корневой CA. Миграционный каталог не монтируется в API. Начальная карта не применяется для переноса уже размещённых корзин.
+У первого запуска два отдельных шага. Флаг `--initial-placement` у `release.py assemble` разрешает подготовить локальные файлы с исходным распределением 4 096 корзин между шардами. На этом шаге скрипт не подключается к PostgreSQL. В файле `platform.tfvars.json` он по умолчанию оставляет `initialize_placement=false`.
+
+Когда пустые базы готовы к записи, параметр `-var="initialize_placement=true"` в плане первого выпуска разрешает заданиям Argo CD записать это распределение в PostgreSQL. При следующих выпусках сохраняется действующая карта.
+
+Для API и обработчиков создаются DSN через PgBouncer, для миграций — отдельные DSN непосредственно к primary. Используются разные служебные логины, проверка имени TLS и корневой CA. Миграционный каталог не монтируется в API. Начальная карта не применяется для переноса уже размещённых корзин.
 
 | Файл подготовленного набора | Что содержит | Где используется |
 | --- | --- | --- |
@@ -241,7 +245,7 @@ terraform -chdir=infra/platform plan \
 terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/gitops-prod.tfplan"
 ```
 
-[Чарт регистрации приложения](../../deploy/charts/gitops/templates/) создаёт проект Argo CD, права контроллера и объект `Application`. Само приложение устанавливает Argo CD. Он получает из Git каталог `deploy/memoryplanet`, передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет полученные манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только объекты `Gateway` Istio. Сам шлюз с подами Envoy по-прежнему устанавливает Terraform.
+[Чарт регистрации приложения](../../deploy/charts/gitops/templates/) создаёт проект Argo CD, права контроллера и объект `Application`. Если собрать чарт регистрации только с файлом `values-dev.yaml` или `values-prod.yaml`, автоматическая синхронизация выключена. Её включает Terraform при регистрации, когда передаёт адрес репозитория, ревизию и настройки окружения. Само приложение устанавливает Argo CD. Он получает из Git каталог `deploy/memoryplanet`, передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет полученные манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только объекты `Gateway` Istio. Сам шлюз с подами Envoy по-прежнему устанавливает Terraform.
 
 У [заданий](../../deploy/charts/bootstrap/templates/) и сервисов одно приложение в Argo CD. Контроллер ждёт готовности ресурсов текущей волны, прежде чем начать следующую.
 
@@ -261,11 +265,13 @@ terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/gitops-prod.tfplan"
 
 ```bash
 export KUBECONFIG="$MP_PRIMARY_KUBECONFIG"
-kubectl --context "$KUBE_CONTEXT" -n memoryplanet-app get jobs -l app.kubernetes.io/component=bootstrap
+kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
+  --for=jsonpath='{.status.sync.revision}'="$TF_VAR_gitops_revision" --timeout=100m
 kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
   --for=jsonpath='{.status.sync.status}'=Synced --timeout=100m
 kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
   --for=jsonpath='{.status.health.status}'=Healthy --timeout=30m
+kubectl --context "$KUBE_CONTEXT" -n memoryplanet-app get jobs -l app.kubernetes.io/component=bootstrap
 kubectl --context "$KUBE_CONTEXT" -n argocd get application.argoproj.io/memoryplanet \
   -o custom-columns=COMMIT:.status.sync.revision,SYNC:.status.sync.status,HEALTH:.status.health.status
 kubectl --context "$KUBE_CONTEXT" -n memoryplanet-app get deployments
@@ -291,7 +297,7 @@ terraform -chdir=infra/platform plan \
 terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/release-prod.tfplan"
 ```
 
-Дождитесь `Synced` и `Healthy`, как при первом запуске. Теперь базы обновляет команда `migrate-shards`. Только после проверки HTTPS и входа двух контрольных пользователей подготовьте [конфигурацию пробера](0011-calendar-journey-totals.md#подключение-к-платформе) и добавьте в план `-var="deploy_journey_prober=true"`.
+После переключения проверьте, что в `spec.source.targetRevision` указана выбранная ветка, а `status.sync.revision` совпадает с SHA коммита этой ветки. Для сравнения нужен именно SHA. Имя ветки в `status.sync.revision` не появится. Дождитесь `Synced` и `Healthy` и проверьте завершение новых заданий. Теперь базы обновляет команда `migrate-shards`. Только после проверки HTTPS и входа двух контрольных пользователей подготовьте [конфигурацию пробера](0011-calendar-journey-totals.md#подключение-к-платформе) и добавьте в план `-var="deploy_journey_prober=true"`.
 
 **Обычный выпуск.** После сборки и публикации образов поменяйте `releaseTag` в профиле dev. Ссылки YAML `*releaseTag` подставляют версию в задания подготовки, 14 ролей приложения и пробер. После слияния в ветку dev Argo CD замечает новый коммит, а Kubernetes постепенно заменяет поды. После проверки перенесите в ветку prod те же изменения чарта и тот же тег образов в профиле prod. При таком выпуске запускать Terraform не требуется. Если вместо ветки выбран полный SHA, версия закреплена до следующего изменения `gitops_revision`.
 
