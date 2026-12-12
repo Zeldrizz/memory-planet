@@ -203,7 +203,7 @@ deployment {
 
                     workload argocd 'Argo CD' {
                         technology 'Helm · Kubernetes API'
-                        description 'Сверяет приложение с Git и применяет изменения'
+                        description 'Запускает миграции и обновляет сервисы из Git'
                     }
 
                     workload prober 'Journey Prober ×1' {

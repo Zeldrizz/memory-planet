@@ -48,7 +48,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
       }
       Deployment_Node(opsns, "Мониторинг и операторы", "Pod на тех же узлах data-pool") {
         Container(monitoring, "Prometheus и операторы", "Prometheus Operator · ServiceMonitor", "Служебные метрики; Istio CNI и istiod; оператор PostgreSQL")
-        Container(argocd, "Argo CD", "Helm · Kubernetes API", "Сверяет приложение с Git и применяет изменения")
+        Container(argocd, "Argo CD", "Helm · Kubernetes API", "Запускает миграции и обновляет сервисы из Git")
         Container(prober, "Journey Prober ×1", "Go · публичный HTTPS · PVC", "S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup")
       }
     }
