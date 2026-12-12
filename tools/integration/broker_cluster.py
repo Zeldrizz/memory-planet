@@ -196,8 +196,8 @@ def verify_stream(state: Path, client_port: int, *, degraded: bool = False) -> N
 def run() -> None:
     os.umask(0o077)
     values = yaml.safe_load((ROOT / "deploy/charts/data/values-prod.yaml").read_text())
-    # Keep production quorum/TLS/authorization. Only the test byte capacity is
-    # reduced: this checks durability, not the cloud disk performance budget.
+    # The test retains production quorum, TLS and authorization. A smaller
+    # byte limit exercises durability at the test scale.
     rendered = command(
         "helm",
         "template",

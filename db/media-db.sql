@@ -377,7 +377,7 @@ PREPARE accept_binding(uuid, uuid, uuid) AS
   WHERE asset_id = $1 AND memory_id = $2 AND owner_id = $3
   ON CONFLICT (asset_id) DO NOTHING;
 
--- Check current Memories authorization before opening the object or returning a conditional response.
+-- Current Memories authorization is checked before the object is opened or a conditional response is returned.
 PREPARE content_asset(uuid, uuid, uuid, uuid) AS
   SELECT a.id,
          COALESCE(v.object_key, a.object_key) AS object_key,

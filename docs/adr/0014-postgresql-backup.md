@@ -117,7 +117,7 @@ recovery-set postgres-values \
 Команда выводит имя отдельного namespace. В целевом кластере там
 предварительно создаются Secrets из настроек чарта. Сертификат PostgreSQL
 должен включать имена сервисов в этом namespace. Для
-`postgres-restore-s3` используются полномочия чтения архива. В ru-1 подготовьте узлы и оператор CloudNativePG с параметром
+`postgres-restore-s3` используются полномочия чтения архива. В ru-1 нужно подготовить узлы и оператор CloudNativePG с параметром
 `enable_regional_sql_restore=true` в двух состояниях prod. Чарт
 направляет Pod восстановления на выделенный пул.
 
@@ -174,15 +174,15 @@ helm upgrade --install memoryplanet-postgres-restore deploy/charts/data \
 
 Физическая копия содержит базу с прежним именем. Команды применения
 журнала требуют отдельного имени в восстановленной системе. После
-выхода PostgreSQL из recovery запустите `prepare-primary` для каждого
+выхода PostgreSQL из recovery нужно запустить `prepare-primary` для каждого
 шарда из подписанного набора.
 
-В закрытой конфигурации укажите поля проверки подписи, `primary`
+В закрытой конфигурации нужно указать поля проверки подписи, `primary`
 в формате `media/media-00`, общий для всех шардов `restore_id`
 и исходное `source_database`. Для первого восстановления Media это
 `mp_media`. `maintenance_database_url` ведёт под ролью `postgres`
 в базу `postgres` на сервисе выбранного primary в namespace
-`mp-restore-<id набора без дефисов>`. Для TLS укажите `sslmode=verify-full`
+`mp-restore-<id набора без дефисов>`. Для TLS нужно указать `sslmode=verify-full`
 и `sslrootcert` с CA целевой площадки. Управляющий Pod работает
 в `memoryplanet-recovery` с меткой
 `memoryplanet.io/role: recovery-operator`. Его ключи и конфигурация

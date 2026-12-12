@@ -68,7 +68,7 @@ resource "aws_s3_bucket_policy" "media" {
   lifecycle {
     precondition {
       condition     = var.s3_user_ids != null
-      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+      error_message = "Перед политиками S3 нужно задать ID служебных пользователей."
     }
   }
 }
@@ -81,7 +81,7 @@ resource "aws_s3_bucket_policy" "backup" {
   lifecycle {
     precondition {
       condition     = var.s3_user_ids != null
-      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+      error_message = "Перед политиками S3 нужно задать ID служебных пользователей."
     }
   }
 }
@@ -94,7 +94,7 @@ resource "aws_s3_bucket_policy" "witness" {
   lifecycle {
     precondition {
       condition     = var.s3_user_ids != null && var.journal_ledger_id != ""
-      error_message = "Перед политиками S3 задайте ID служебных пользователей и UUID журнала."
+      error_message = "Перед политиками S3 нужно задать ID служебных пользователей и UUID журнала."
     }
   }
 }
@@ -107,7 +107,7 @@ resource "aws_s3_bucket_policy" "annual" {
   lifecycle {
     precondition {
       condition     = var.s3_user_ids != null
-      error_message = "Перед политиками S3 задайте ID служебных пользователей."
+      error_message = "Перед политиками S3 нужно задать ID служебных пользователей."
     }
   }
 }
@@ -131,7 +131,7 @@ resource "aws_s3_bucket_policy" "replica" {
   lifecycle {
     precondition {
       condition     = var.s3_user_ids != null && var.object_replica_id != ""
-      error_message = "Перед политикой копий задайте ID служебных пользователей и UUID резервного набора."
+      error_message = "Перед политикой копий нужно задать ID служебных пользователей и UUID резервного набора."
     }
   }
 }

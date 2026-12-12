@@ -145,7 +145,7 @@ resource "openstack_compute_instance_v2" "journal_offsite" {
   lifecycle {
     precondition {
       condition     = can(regex("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$", var.journal_offsite_image_id))
-      error_message = "Для prod укажите UUID поддерживаемого cloud-init образа в ru-8."
+      error_message = "Для prod нужно указать UUID поддерживаемого cloud-init образа в ru-8."
     }
   }
 }

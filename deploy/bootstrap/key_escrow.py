@@ -213,7 +213,7 @@ def main() -> None:
             ciphertext = read(private_path(args.input), MAX_BYTES)
             key_file = private_path(args.identity)
             key_data = read(key_file, 16 << 10)
-            # Do not let age invoke a plugin or prompt for an encrypted identity.
+            # Only local age identities that require no plugin or prompt are accepted.
             entries = [
                 line
                 for line in key_data.splitlines()
@@ -254,7 +254,7 @@ def main() -> None:
         TypeError,
         subprocess.SubprocessError,
     ) as error:
-        # Do not expose command arguments, provider paths or malformed key fields.
+        # The error omits command arguments, provider paths and malformed key fields.
         parser.exit(1, f"key escrow refused ({type(error).__name__})\n")
 
 

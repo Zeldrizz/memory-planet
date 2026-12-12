@@ -4,7 +4,7 @@ variable "regional_network_cidr" {
   default     = "10.80.0.0/20"
   validation {
     condition     = can(cidrnetmask(var.regional_network_cidr))
-    error_message = "Укажите корректную IPv4-подсеть."
+    error_message = "Нужно указать корректную IPv4-подсеть."
   }
 }
 

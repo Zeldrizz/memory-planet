@@ -522,7 +522,7 @@ def placement(
                 "anti_zone": workload.anti_zone,
             }
         )
-    # Reserve floors include actual component requests, never add them twice.
+    # Reserve floors include actual component requests, so each request is counted once.
     prod = cloud["environment"] == "prod"
     for category, floor in (
         ("mesh", Resources(2000, 2048) if prod else Resources(500, 512)),

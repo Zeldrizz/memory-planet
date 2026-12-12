@@ -4,7 +4,7 @@ variable "project_id" {
 
   validation {
     condition     = can(regex("^[a-f0-9]{32}$|^[a-f0-9-]{36}$", var.project_id))
-    error_message = "Укажите ID проекта Selectel."
+    error_message = "Нужно указать ID проекта Selectel."
   }
 }
 
@@ -66,7 +66,7 @@ variable "network_cidr" {
 
   validation {
     condition     = can(cidrnetmask(var.network_cidr))
-    error_message = "Укажите корректный IPv4 CIDR."
+    error_message = "Нужно указать корректный IPv4 CIDR."
   }
 }
 
@@ -138,7 +138,7 @@ variable "additional_ingress_count" {
 
   validation {
     condition     = contains([0, 71], var.additional_ingress_count)
-    error_message = "Задайте 0 дополнительных адресов для dev или 71 для prod."
+    error_message = "Нужно задать 0 дополнительных адресов для dev или 71 для prod."
   }
 }
 
@@ -160,6 +160,6 @@ variable "public_dns" {
       can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$", var.public_dns.host)) &&
       trimspace(var.public_dns.profile) != ""
     )
-    error_message = "Для публикации укажите зону и профиль AWS, подтвердите сетевые порты и задайте частный маршрут до S3."
+    error_message = "Для публикации нужно указать зону и профиль AWS, подтвердить сетевые порты и задать частный маршрут до S3."
   }
 }

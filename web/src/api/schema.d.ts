@@ -150,7 +150,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List your sessions */
+        /** Current account sessions */
         get: operations["getMeSessions"];
         put?: never;
         post?: never;
@@ -201,14 +201,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get your profile */
+        /** Current account profile */
         get: operations["getMe"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Update your profile */
+        /** Current account profile update */
         patch: operations["patchMe"];
         trace?: never;
     };
@@ -503,7 +503,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List your blocks
+         * Current account block list
          * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getMeBlocks"];
@@ -1354,7 +1354,7 @@ export interface paths {
         };
         /**
          * Get the administrator activity log
-         * @description An administrator retrieves a page of the activity log. Use the cursor for the next page.
+         * @description An administrator retrieves a page of the activity log. The cursor identifies the next page.
          */
         get: operations["getAdminAudit"];
         put?: never;
@@ -1450,7 +1450,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List your exports
+         * Current account exports
          * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesExports"];
@@ -1518,7 +1518,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List your imports
+         * Current account imports
          * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesImports"];
@@ -2016,7 +2016,7 @@ export interface components {
             limit_per_facet: number;
             next_cursor: string;
         };
-        /** @description Trashed files and files awaiting cleanup are included in committed usage and may overlap. Do not add their sizes to committed usage again. Temporary archives are counted separately. */
+        /** @description Trashed files and files awaiting cleanup are included in committed usage and may overlap. Their sizes are already part of committed usage. Temporary archives are counted separately. */
         StorageUsage: {
             limit_bytes: number;
             committed_bytes: number;

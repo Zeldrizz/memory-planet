@@ -427,7 +427,7 @@ paths:
   /api/v1/me/sessions:
     get:
       operationId: getMeSessions
-      summary: "List your sessions"
+      summary: "Current account sessions"
       security:
       - session: []
       parameters: []
@@ -561,7 +561,7 @@ paths:
   /api/v1/me:
     get:
       operationId: getMe
-      summary: "Get your profile"
+      summary: "Current account profile"
       security:
       - session: []
       parameters: []
@@ -597,7 +597,7 @@ paths:
       x-retry-policy: "Retries after 503, 504, or connection loss before the response are allowed only within BUDGET."
     patch:
       operationId: patchMe
-      summary: "Update your profile"
+      summary: "Current account profile update"
       security:
       - session: []
       parameters:
@@ -2239,7 +2239,7 @@ paths:
   /api/v1/me/blocks:
     get:
       operationId: getMeBlocks
-      summary: "List your blocks"
+      summary: "Current account block list"
       description: "Pages are ordered by ID. The server checks permissions again for each subsequent page."
       security:
       - session: []
@@ -6120,7 +6120,7 @@ paths:
     get:
       operationId: getAdminAudit
       summary: "Get the administrator activity log"
-      description: "An administrator retrieves a page of the activity log. Use the cursor for the next page."
+      description: "An administrator retrieves a page of the activity log. The cursor identifies the next page."
       security:
       - session: []
       parameters:
@@ -6333,7 +6333,7 @@ paths:
   /api/v1/archives/exports:
     get:
       operationId: getArchivesExports
-      summary: "List your exports"
+      summary: "Current account exports"
       description: "Available only to the current library owner. Other users' archives are hidden. Background operation
                    status is read from its resource."
       security:
@@ -6704,7 +6704,7 @@ paths:
   /api/v1/archives/imports:
     get:
       operationId: getArchivesImports
-      summary: "List your imports"
+      summary: "Current account imports"
       description: "Available only to the current library owner. Other users' archives are hidden. Background operation
                    status is read from its resource."
       security:
@@ -8222,8 +8222,7 @@ components:
       - pending_cleanup_bytes
       - temporary_archive_bytes
       additionalProperties: false
-      description: "Trashed files and files awaiting cleanup are included in committed usage and may overlap. Do not
-                   add their sizes to committed usage again. Temporary archives are counted
+      description: "Trashed files and files awaiting cleanup are included in committed usage and may overlap. Their sizes are already part of committed usage. Temporary archives are counted
                    separately."
     UploadInput:
       type: object

@@ -153,11 +153,12 @@ def planning_allocatable(
     """Conservative budget, not an observed node Allocatable value.
 
     Selectel's published kube/system reservation plus 100 MiB eviction is an
-    upper estimate for its documented 100 MB. Keep an additional node-agent
-    reserve: at least 6.25% CPU and 9.375% RAM overall, and at least 256 MiB
-    beyond the provider reservation. Round down to 500m / 1 GiB. Keep 40%
-    of the decimal-GB boot disk for OS, images, logs and eviction headroom;
-    the remaining 60% is a planning allowance for ephemeral-storage requests.
+    upper estimate for its documented 100 MB. The node-agent reserve raises
+    total reservation to at least 6.25% CPU and 9.375% RAM, with at least
+    256 MiB beyond the provider reservation. Available CPU and RAM are
+    rounded down to 500m and 1 GiB respectively. The OS, images, logs and
+    eviction reserve use 40% of the decimal-GB boot disk.
+    The remaining 60% is a planning allowance for ephemeral-storage requests.
     """
     cpu_reserved = (
         min(cpus, 1) * Decimal("0.06")

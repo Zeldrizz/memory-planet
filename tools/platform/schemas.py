@@ -39,8 +39,8 @@ def json_schema(
     result = copy.deepcopy(source)
 
     def visit(value: dict):
-        # Traverse schema positions, never examples/default values or property
-        # names such as JSONSchemaProps' own "$ref" and "nullable" fields.
+        # The traversal covers schema positions. Examples, default values and
+        # property names such as "$ref" and "nullable" stay untouched.
         for key in ("properties", "patternProperties", "definitions", "$defs"):
             if key in value:
                 value[key] = {k: visit(v) for k, v in value[key].items()}

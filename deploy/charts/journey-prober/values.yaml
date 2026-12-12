@@ -4,7 +4,7 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 # prober.json contains two existing verified ordinary control accounts and the
-# independent backup credentials. Create the Secret outside Terraform state.
+# independent backup credentials. The Secret is managed outside Terraform state.
 configSecret: journey-control
 controlNamespace: 31efb762-072e-5fb7-aa69-6d3ad4253475
 deploymentRevision: initial

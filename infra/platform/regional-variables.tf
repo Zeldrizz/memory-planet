@@ -18,7 +18,7 @@ variable "journal_ingress_ip" {
   default     = ""
   validation {
     condition     = var.journal_ingress_ip == "" || can(cidrnetmask("${var.journal_ingress_ip}/32"))
-    error_message = "Укажите IPv4 журнала ru-6."
+    error_message = "Нужно указать IPv4 журнала ru-6."
   }
 }
 
@@ -28,7 +28,7 @@ variable "regional_journal_ingress_ip" {
   default     = ""
   validation {
     condition     = var.regional_journal_ingress_ip == "" || can(cidrnetmask("${var.regional_journal_ingress_ip}/32"))
-    error_message = "Укажите IPv4 журнала ru-1."
+    error_message = "Нужно указать IPv4 журнала ru-1."
   }
 }
 

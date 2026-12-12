@@ -119,7 +119,7 @@ CREATE TABLE app.mail_jobs (
   owner_id uuid NOT NULL REFERENCES app.accounts (id),
   purpose text NOT NULL CHECK (purpose IN ('VERIFY', 'RESET')),
   token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-  -- The worker needs the original token bytes before sending. Keep the encryption key outside the database.
+  -- The worker needs the original token bytes before sending. The encryption key stays outside the database.
   encrypted_token bytea,
   delivery_state text NOT NULL DEFAULT 'QUEUED'
     CHECK (delivery_state IN ('QUEUED', 'SENDING', 'ACCEPTED', 'UNKNOWN', 'FAILED')),

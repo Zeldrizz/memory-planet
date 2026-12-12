@@ -24,7 +24,7 @@ variable "monitoring_values_file" {
 
   validation {
     condition     = contains(["monitoring-values-dev.yaml", "monitoring-values-prod.yaml"], var.monitoring_values_file)
-    error_message = "Выберите файл соответствующего окружения."
+    error_message = "Нужно выбрать файл соответствующего окружения."
   }
 }
 
@@ -34,7 +34,7 @@ variable "ingress_ip" {
 
   validation {
     condition     = can(cidrhost("${var.ingress_ip}/32", 0))
-    error_message = "Укажите IPv4, выделенный Terraform для входного шлюза."
+    error_message = "Нужно указать IPv4, выделенный Terraform для входного шлюза."
   }
 }
 
@@ -51,7 +51,7 @@ variable "bootstrap_revision" {
 
   validation {
     condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", var.bootstrap_revision))
-    error_message = "Укажите непустую версию подготовки без пробелов."
+    error_message = "Нужно указать непустую версию подготовки без пробелов."
   }
 }
 
@@ -65,7 +65,7 @@ variable "recovery_epoch" {
       can(regex("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", var.recovery_epoch)) &&
       var.recovery_epoch != "00000000-0000-0000-0000-000000000000"
     )
-    error_message = "Укажите канонический ненулевой UUID эпохи bootstrap."
+    error_message = "Нужно указать канонический ненулевой UUID эпохи bootstrap."
   }
 }
 
@@ -76,7 +76,7 @@ variable "initialize_placement" {
 
   validation {
     condition     = !var.initialize_placement || var.gitops_revision == "" || can(regex("^[0-9a-f]{40}$", var.gitops_revision))
-    error_message = "Для начального размещения укажите SHA коммита. Перед переходом на ветку выключите initialize_placement."
+    error_message = "Для начального размещения нужно указать SHA коммита. Перед переходом на ветку нужно выключить initialize_placement."
   }
 }
 
@@ -87,7 +87,7 @@ variable "geodata_url" {
 
   validation {
     condition     = can(regex("^https://[^/@#]+(/[^#]*)?$", var.geodata_url))
-    error_message = "Укажите HTTPS-адрес без учетных данных и фрагмента."
+    error_message = "Нужно указать HTTPS-адрес без учётных данных и фрагмента."
   }
 }
 
@@ -98,7 +98,7 @@ variable "geodata_sha256" {
 
   validation {
     condition     = can(regex("^[a-f0-9]{64}$", var.geodata_sha256))
-    error_message = "Укажите SHA256: 64 шестнадцатеричных символа в нижнем регистре."
+    error_message = "SHA256 должен состоять из 64 шестнадцатеричных символов в нижнем регистре."
   }
 }
 
@@ -108,7 +108,7 @@ variable "image_registry" {
   default     = "ghcr.io/zeldrizz"
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9.:-]*(/[a-z0-9_.-]+)*$", var.image_registry))
-    error_message = "Укажите реестр без схемы URL, пробелов и завершающего слеша."
+    error_message = "Нужно указать реестр без схемы URL, пробелов и завершающего слеша."
   }
 }
 
@@ -118,7 +118,7 @@ variable "image_tag" {
   default     = "1.0.0"
   validation {
     condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.image_tag)) && !contains(["latest", "local"], var.image_tag)
-    error_message = "Укажите версию выпуска; latest и local запрещены."
+    error_message = "Нужен тег конкретной версии выпуска. Теги latest и local запрещены."
   }
 }
 
@@ -138,7 +138,7 @@ variable "public_hostname" {
   default     = ""
   validation {
     condition     = var.public_hostname == "" || (length(var.public_hostname) <= 253 && can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.public_hostname)))
-    error_message = "Укажите DNS-имя без схемы, порта, пути или подстановочных знаков."
+    error_message = "Нужно указать DNS-имя без схемы, порта, пути или подстановочных знаков."
   }
 }
 
@@ -169,7 +169,7 @@ variable "journey_config_secret" {
   default     = "journey-control"
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9.-]{0,62}$", var.journey_config_secret))
-    error_message = "Укажите допустимое имя Secret конфигурации пробера."
+    error_message = "Нужно указать допустимое имя Secret конфигурации пробера."
   }
 }
 
@@ -189,7 +189,7 @@ variable "backup_s3_bucket" {
   default     = ""
   validation {
     condition     = var.backup_s3_bucket == "" || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.backup_s3_bucket))
-    error_message = "Укажите допустимое имя бакета."
+    error_message = "Нужно указать допустимое имя бакета."
   }
 }
 
@@ -248,7 +248,7 @@ variable "gitops_repository" {
 
   validation {
     condition     = can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)+$", var.gitops_repository))
-    error_message = "Укажите адрес Git по HTTPS без учётных данных, параметров и подстановочных знаков."
+    error_message = "Нужно указать адрес Git по HTTPS без учётных данных, параметров и подстановочных знаков."
   }
 }
 
@@ -262,6 +262,6 @@ variable "gitops_revision" {
       can(regex("^refs/heads/[a-zA-Z0-9_-][a-zA-Z0-9._/-]*$", var.gitops_revision)) &&
       !can(regex("[.][.]|//|/[.]|[.]lock(/|$)|[./]$", var.gitops_revision))
     )
-    error_message = "Укажите ветку в формате refs/heads/releases/dev или полный SHA коммита."
+    error_message = "Нужно указать ветку в формате refs/heads/releases/dev или полный SHA коммита."
   }
 }

@@ -179,7 +179,7 @@ def check(architecture: Path, manifests: list[dict], nodes_per_zone: int) -> dic
         for item in balancers
     ):
         raise ValueError("the capacity model needs redundant ru-6 load balancers and local endpoints")
-    # Use the joint (request + response) budget, plus headroom for unequal traffic.
+    # The estimate includes both request and response traffic plus a reserve for uneven distribution.
     # Require the zone-loss budget even during maintenance of one endpoint/pod.
     public_gbit = link["1"] * MB_TO_GBIT * Decimal("1.25")
     # Conservatively count all GETRANGE bytes as replies, and all SET

@@ -30,7 +30,7 @@ variable "journal_ledger_id" {
       can(regex("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", var.journal_ledger_id)) &&
       var.journal_ledger_id != "00000000-0000-0000-0000-000000000000"
     )
-    error_message = "Укажите канонический ненулевой UUID журнала."
+    error_message = "Нужно указать канонический ненулевой UUID журнала."
   }
 }
 
@@ -65,7 +65,7 @@ variable "map_origin_users" {
         can(regex("^[0-9a-f]{32}$", identity)) && identity != "00000000000000000000000000000000"
       ])
     )
-    error_message = "Укажите два разных ненулевых ID служебных пользователей Selectel."
+    error_message = "Нужно указать два разных ненулевых ID служебных пользователей Selectel."
   }
 }
 
@@ -79,6 +79,6 @@ variable "map_cdn_domain" {
       length(var.map_cdn_domain) <= 253 &&
       can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.map_cdn_domain))
     )
-    error_message = "Укажите DNS-имя CDN без схемы, порта или пути."
+    error_message = "Нужно указать DNS-имя CDN без схемы, порта или пути."
   }
 }

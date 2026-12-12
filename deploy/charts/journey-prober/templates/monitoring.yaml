@@ -89,7 +89,7 @@ spec:
           labels: {severity: critical, service: journey-prober}
           annotations:
             summary: Не собираются результаты пользовательских проверок
-            description: Проверьте Pod пробера, его том и ServiceMonitor. Пропущенные интервалы продолжают учитываться как недоступные.
+            description: Нужно проверить Pod пробера, его том и ServiceMonitor. Пропущенные интервалы продолжают учитываться как недоступные.
         - alert: MemoryPlanetJourneyObservationsStale
           expr: >-
             ((count(memoryplanet_journey_probe_slot_timestamp_seconds{job="journey-prober"}) or vector(0)) < 6)
@@ -98,21 +98,21 @@ spec:
           labels: {severity: critical, service: journey-prober}
           annotations:
             summary: Пробер не обновляет все шесть сценариев
-            description: Сбор метрик не подтверждает работу планировщика. Проверьте ошибки записи истории и незавершённые действия.
+            description: Сбор метрик не подтверждает работу планировщика. Нужно проверить ошибки записи истории и незавершённые действия.
         - alert: MemoryPlanetUserJourneyFailed
           expr: memoryplanet_journey_probe_success{job="journey-prober"} == 0
           for: 1m
           labels: {severity: critical, service: journey-prober}
           annotations:
             summary: Пользовательский сценарий не проходит проверки
-            description: Проверьте публичный HTTPS-вход и зависимые сервисы. Подготовка данных и фоновые повторы не превращают неуспешный интервал в успешный.
+            description: Нужно проверить публичный HTTPS-вход и зависимые сервисы. Подготовка данных и фоновые повторы не превращают неуспешный интервал в успешный.
         - alert: MemoryPlanetJourneyCleanupBlocked
           expr: memoryplanet_journey_cleanup_age_seconds{job="journey-prober"} > 120
           for: 1m
           labels: {severity: warning, service: journey-prober}
           annotations:
             summary: Не завершается очистка контрольного изменения
-            description: Проверьте операции удаления, отзыв доступа и квоту контрольного аккаунта. Состояние намерения сохраняется для восстановления.
+            description: Нужно проверить операции удаления, отзыв доступа и квоту контрольного аккаунта. Состояние намерения сохраняется для восстановления.
         - alert: MemoryPlanetAnnualHistoryBackupStale
           expr: >-
             memoryplanet_journey_backup_configured{job="journey-prober"} == 0
@@ -121,4 +121,4 @@ spec:
           labels: {severity: warning, service: journey-prober}
           annotations:
             summary: Годовая история не сохраняется в независимое хранилище
-            description: Проверьте S3-доступ и ошибки резервирования. Чтение и запись пользовательских проверок продолжаются независимо от резервирования.
+            description: Нужно проверить S3-доступ и ошибки резервирования. Чтение и запись пользовательских проверок продолжаются независимо от резервирования.

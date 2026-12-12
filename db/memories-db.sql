@@ -407,7 +407,7 @@ AS $$
 $$;
 
 -- Resolve categories once for the set of owners on the physical node.
--- Read friendship and block conditions from the same SQL copy as the category.
+-- Friendship and block conditions use the same SQL copy as the category.
 CREATE FUNCTION app.visible_categories(viewer uuid, owners uuid[])
 RETURNS TABLE (owner_id uuid, category_id uuid)
 LANGUAGE sql STABLE
@@ -534,7 +534,7 @@ CREATE FUNCTION app.memory_cover(viewer uuid, target_memory uuid) RETURNS jsonb
   LIMIT 1;
 $$;
 
--- Use the same formula when building the map and expanding a cell.
+-- Map rendering and cell expansion use the same formula.
 CREATE FUNCTION app.cell_index(pos double precision, low double precision, high double precision, cells integer)
   RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT LEAST(cells - 1, GREATEST(0, floor(
@@ -586,7 +586,7 @@ PREPARE memory_list(uuid,
   ORDER BY created_at DESC, id DESC
   LIMIT ($5 + 1);
 
--- memory_map serves S1. Check permissions before aggregation, including when candidate IDs are supplied.
+-- memory_map serves S1. Permission checks precede aggregation, including when candidate IDs are supplied.
 -- The adapter computes a positive cell count from the area dimensions and clustering zoom.
 -- LIMIT must not discard accessible memories from the map result.
 PREPARE memory_map(uuid,
@@ -699,7 +699,7 @@ PREPARE start_upload(uuid, uuid, uuid, uuid, bytea) AS
          t.generation AS owner_generation, t.recovery_epoch
   FROM saga AS s JOIN slot AS a USING (asset_id) CROSS JOIN target AS t;
 
--- After the network call, verify receipt generations under a short lock.
+-- Receipt generations are checked under a short lock after the network call.
 PREPARE bind_upload(uuid, bytea, bigint, bigint, bigint, uuid) AS
   WITH current_slot AS MATERIALIZED (
     SELECT s.id FROM app.upload_sagas AS s
@@ -729,7 +729,7 @@ PREPARE owner_revision(uuid) AS
   FROM app.owner_revisions
   WHERE owner_id = $1;
 
--- Run in the same transaction as the memory change and its outbox event.
+-- This query shares a transaction with the memory change and its outbox event.
 -- Empty coordinates remove the index point or confirm its absence.
 PREPARE record_projection_change(uuid, uuid, uuid) AS
   WITH changed AS (

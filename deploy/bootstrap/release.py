@@ -336,7 +336,7 @@ def main() -> int:
         )
         return 0
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-        # Never include Kubernetes/OpenSSL stderr or a decoded Secret in errors.
+        # Errors omit Kubernetes and OpenSSL stderr as well as decoded Secrets.
         print(f"Release preparation failed: {error}")
         return 1
 
