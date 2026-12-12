@@ -19,7 +19,11 @@ variables {
 run "foundation_before_credentials" {
   command = plan
   assert {
-    condition     = length(helm_release.gitops) == 0 && length(helm_release.data) == 0
+    condition = (
+      length(helm_release.gitops) == 0 &&
+      length(helm_release.data) == 0 &&
+      length(helm_release.security_profiles) == 0
+    )
     error_message = "Первоначальная установка основы платформы не должна запускать хранилища и приложение."
   }
 }
@@ -88,6 +92,8 @@ run "development_release_inputs" {
   }
   assert {
     condition = (
+      yamldecode(helm_release.security_profiles[0].values[1]).imagePullSecrets[0].name == "registry-credentials" &&
+      yamldecode(helm_release.gitops[0].values[0]).environment == var.environment &&
       yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.repository == "registry.example.test/team/memory-planet-discovery" &&
       !can(yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.tag) &&
       yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.registry == "registry.example.test/team" &&

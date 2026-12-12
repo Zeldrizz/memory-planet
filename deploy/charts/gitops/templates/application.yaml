@@ -22,10 +22,12 @@ spec:
     server: https://kubernetes.default.svc
     namespace: memoryplanet-app
   syncPolicy:
+    {{- if .Values.automated }}
     automated:
       prune: true
       selfHeal: true
       allowEmpty: false
+    {{- end }}
     syncOptions:
       - FailOnSharedResource=true
       - PruneLast=true

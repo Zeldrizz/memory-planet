@@ -78,16 +78,18 @@ resource "helm_release" "gitops" {
   chart     = "${path.module}/../../deploy/charts/gitops"
   wait      = true
   timeout   = 300
-  values = [yamlencode({
-    environment = var.environment
-    repository  = var.gitops_repository
-    revision    = var.gitops_revision
-    runtime     = local.application_values
-    chartRevision = sha256(join("", [
-      for filename in sort(tolist(fileset("${path.module}/../../deploy/charts/gitops", "**"))) :
-      filesha256("${path.module}/../../deploy/charts/gitops/${filename}")
-    ]))
-  })]
+  values = [yamlencode(merge(
+    yamldecode(file("${path.module}/../../deploy/charts/gitops/values-${var.environment}.yaml")),
+    {
+      automated  = true
+      repository = var.gitops_repository
+      revision   = var.gitops_revision
+      runtime    = local.application_values
+      chartRevision = sha256(join("", [
+        for filename in sort(tolist(fileset("${path.module}/../../deploy/charts/gitops", "**"))) :
+        filesha256("${path.module}/../../deploy/charts/gitops/${filename}")
+      ]))
+  }))]
 
   lifecycle {
     prevent_destroy = true

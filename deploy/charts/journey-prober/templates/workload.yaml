@@ -15,6 +15,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "1"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
     helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteOnce]

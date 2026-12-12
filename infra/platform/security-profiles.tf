@@ -1,4 +1,6 @@
 resource "helm_release" "security_profiles" {
+  # Для образа установщика нужен доступ к реестру в istio-system.
+  count     = var.deploy_workloads ? 1 : 0
   name      = "memoryplanet-security-profiles"
   chart     = "${path.module}/../../deploy/charts/security-profiles"
   namespace = "istio-system"
