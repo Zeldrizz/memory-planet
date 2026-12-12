@@ -701,6 +701,8 @@ def local_charts(environment: str, work: Path):
             if name == "regional-foundation"
             else f"values-{environment}.yaml"
         )
+        arguments = [arg for value in overrides for arg in ("--set-string", value)]
+        command("helm", "lint", "--strict", str(chart), "-f", str(chart / profile), *arguments)
         path = work / f"{name}-{environment}.yaml"
         parsed = render(
             "memoryplanet-foundation"

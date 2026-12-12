@@ -51,8 +51,8 @@ roles:
       memory: 512Mi
   discovery:
     links:
+      '5': '1'
       '8': '1'
-      '30': '1'
     perReplica: '1100'
     unit: requests/s
     basis: Пакет кандидатов карты с Redis и SQL; исходная доля попаданий и размеры
@@ -95,9 +95,9 @@ roles:
       '17': '1'
       '21': '1'
     perReplica: '150'
-    unit: jobs/s
-    basis: Сумма публикаций outbox и обработки file_ready; средний бюджет 6,7 мс на
-      единицу работы в независимых циклах.
+    unit: messages/s
+    basis: Публикация из outbox и приём file_ready выполняются в независимых циклах.
+      Загрузка очереди ASSET_REFRESH и PRIVACY_JOURNAL рассчитана отдельно в REPLICAS.
     assumedRequests:
       cpu: 500m
       memory: 512Mi
