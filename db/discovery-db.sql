@@ -1,4 +1,4 @@
--- Каждый файл применяется к отдельной базе своего сервиса.
+-- Apply each file to its service's separate database.
 CREATE SCHEMA IF NOT EXISTS app;
 
 CREATE TABLE app.inbox (
@@ -10,7 +10,7 @@ CREATE TABLE app.inbox (
 
 CREATE EXTENSION IF NOT EXISTS postgis;
 
--- Редакции индекса и пространственные кандидаты.
+-- Index revisions and spatial candidates.
 CREATE TABLE app.owner_segments (
   owner_id uuid PRIMARY KEY,
   generation bigint NOT NULL CHECK (generation > 0),
@@ -32,7 +32,7 @@ CREATE TABLE app.candidate_points (
 CREATE INDEX candidates_geo
   ON app.candidate_points USING gist (location);
 
--- Справочник городов.
+-- City catalog.
 CREATE TABLE app.cities (
   geoname_id bigint PRIMARY KEY,
   name text NOT NULL,
@@ -47,7 +47,7 @@ CREATE INDEX cities_name
 CREATE INDEX cities_geo
   ON app.cities USING gist (location);
 
--- Вызывающий код экранирует специальные символы LIKE в нормализованном поисковом запросе.
+-- The caller escapes LIKE metacharacters in the normalized search query.
 PREPARE find_cities(text) AS
   SELECT geoname_id,
          name,
@@ -59,7 +59,7 @@ PREPARE find_cities(text) AS
   ORDER BY population DESC, geoname_id
   LIMIT 10;
 
--- find_candidates возвращает пригодный результат только при совпадении generation, revision и epoch и при complete=true.
+-- find_candidates is usable only when generation, revision, and epoch match and complete=true.
 PREPARE find_candidates(uuid,
                         bigint,
                         bigint,
@@ -89,8 +89,8 @@ PREPARE find_candidates(uuid,
     AND o.recovery_epoch = $4
     AND NOT o.tombstoned;
 
--- Применяется следующая непрерывная редакция. При несовпадении контрольной точки данные не меняются.
--- Получатель сохраняет inbox и все изменения текущей дельты одной транзакцией.
+-- Apply the next contiguous revision. A checkpoint mismatch leaves data unchanged.
+-- The consumer commits the inbox record and all changes in the current delta in one transaction.
 PREPARE apply_projection(uuid,
                          bigint,
                          uuid,

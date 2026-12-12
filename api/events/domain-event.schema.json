@@ -93,5 +93,5 @@
       "required": []
     }
   },
-  "$comment": "x-scenarios: S3,S4,S5,SUPPORT. Конверт без текста, координат, имён файлов и секретов. Размер до 256 КиБ."
+  "$comment": "x-scenarios: S3,S4,S5,SUPPORT. The envelope excludes text, coordinates, filenames, and secrets. Maximum size is 256 KiB."
 }
