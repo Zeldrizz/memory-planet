@@ -285,6 +285,21 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             inventory(policies[:1])
 
+    def test_only_the_rendered_application_is_already_accounted_for(self):
+        objects = [
+            {
+                "apiVersion": "argoproj.io/v1alpha1",
+                "kind": kind,
+                "metadata": {"name": "memoryplanet", "namespace": "argocd"},
+                "spec": {},
+            }
+            for kind in ("AppProject", "Application")
+        ]
+        self.assertEqual(inventory(objects), [])
+        objects[1]["metadata"]["name"] = "another-app"
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            inventory(objects)
+
     def test_unknown_controller_cannot_silently_disappear(self):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             inventory(

@@ -127,14 +127,14 @@ def official_charts(environment: str, work: Path, cache: Path):
     inputs = Inputs(ROOT / "infra/platform", environment)
     for release in inputs.releases():
         archive = chart_archive(release, cache)
+        prefix = "regional-" if release.cluster == "regional" else ""
         value_files = []
         for index, value in enumerate(release.values):
             if not isinstance(value, str):
                 raise ValueError(f"non-YAML values input: {release.key}")
-            filename = work / f"{release.name}-{environment}-values-{index}.yaml"
+            filename = work / f"{prefix}{release.name}-{environment}-values-{index}.yaml"
             filename.write_text(value)
             value_files.append(filename)
-        prefix = "regional-" if release.cluster == "regional" else ""
         path = work / f"{prefix}{release.name}-{environment}.yaml"
         parsed = render(release.name, archive, release.namespace, value_files, path)
         if release.chart == "kube-prometheus-stack":
@@ -162,6 +162,97 @@ def official_charts(environment: str, work: Path, cache: Path):
     return rendered
 
 
+def validate_rollout(parsed: list[dict], profiles: dict, environment: str) -> None:
+    def specs(kind: str) -> dict:
+        return {
+            item["metadata"]["name"]: item["spec"]
+            for item in parsed
+            if item["kind"] == kind
+            and item["metadata"]["namespace"] == "memoryplanet-app"
+        }
+
+    policies = specs("PeerAuthentication")
+    default = policies["application-mesh"]
+    diagnostics = policies["application-diagnostics"]
+    selector = {"app.kubernetes.io/instance": "memoryplanet"}
+    if (
+        default != {"mtls": {"mode": "STRICT"}}
+        or diagnostics["selector"]["matchLabels"] != selector
+        or diagnostics["mtls"]["mode"] != "STRICT"
+        or diagnostics["portLevelMtls"] != {9090: {"mode": "DISABLE"}}
+    ):
+        raise ValueError("only workload diagnostics may bypass mesh authentication")
+
+    deployments = specs("Deployment")
+    hpas = specs("HorizontalPodAutoscaler")
+    budgets = specs("PodDisruptionBudget")
+    expected = set(deployments) if environment == "prod" else set()
+    if hpas.keys() != expected or budgets.keys() != expected:
+        raise ValueError(f"unexpected HPA or PDB coverage in {environment}")
+    for role, spec in deployments.items():
+        template = spec["template"]
+        annotations = template["metadata"]["annotations"]
+        proxy = json.loads(annotations["proxy.istio.io/config"])
+        pod = template["spec"]
+        container = pod["containers"][0]
+        if (
+            not selector.items() <= template["metadata"]["labels"].items()
+            or annotations["sidecar.istio.io/nativeSidecar"] != "true"
+            or not proxy["holdApplicationUntilProxyStarts"]
+            or proxy["terminationDrainDuration"] != "35s"
+            or pod["terminationGracePeriodSeconds"] < 65
+            or spec["strategy"]["rollingUpdate"] != {"maxUnavailable": 0, "maxSurge": 1}
+        ):
+            raise ValueError(f"unsafe rollout or sidecar ordering for {role}")
+        if profiles[role]["service"]["enabled"]:
+            if container["lifecycle"]["preStop"]["sleep"]["seconds"] != 5:
+                raise ValueError(f"missing endpoint drain window for {role}")
+        for probe, endpoint in (
+            ("startup", "live"),
+            ("readiness", "ready"),
+            ("liveness", "live"),
+        ):
+            if container[probe + "Probe"]["httpGet"] != {
+                "path": "/health/" + endpoint,
+                "port": "diagnostics",
+            }:
+                raise ValueError(f"incorrect {probe} probe for {role}")
+        if environment == "dev":
+            if spec["replicas"] != 1:
+                raise ValueError(f"unexpected dev replicas for {role}")
+            continue
+
+        hpa = hpas[role]
+        scaling = profiles[role]["autoscaling"]
+        (metric,) = hpa["metrics"]
+        if (
+            "replicas" in spec
+            or hpa["scaleTargetRef"]["name"] != role
+            or hpa["minReplicas"] != scaling["minReplicas"]
+            or hpa["maxReplicas"] != scaling["maxReplicas"]
+            or metric["type"] != "ContainerResource"
+            or metric["containerResource"]
+            != {
+                "name": "cpu",
+                "container": "application",
+                "target": {
+                    "type": "Utilization",
+                    "averageUtilization": scaling["cpuTarget"],
+                },
+            }
+            or budgets[role]["maxUnavailable"] != 1
+            or budgets[role]["selector"] != spec["selector"]
+            or not any(
+                constraint["topologyKey"] == "topology.kubernetes.io/zone"
+                and constraint["whenUnsatisfiable"] == "DoNotSchedule"
+                and constraint["maxSkew"] == 1
+                and constraint["labelSelector"] == spec["selector"]
+                for constraint in pod["topologySpreadConstraints"]
+            )
+        ):
+            raise ValueError(f"incorrect scaling or disruption protection for {role}")
+
+
 def validate_application(
     parsed: list[dict], chart: Path, values: Path, environment: str
 ) -> None:
@@ -173,6 +264,7 @@ def validate_application(
     if aliases != deployments:
         raise ValueError("application roles and rendered Deployments differ")
     profiles = yaml.safe_load(values.read_text())
+    validate_rollout(parsed, profiles, environment)
     monitors = {
         item["metadata"]["name"]: item
         for item in parsed
@@ -301,7 +393,7 @@ def validate_application(
         if item["kind"] == "NetworkPolicy"
     }
     external = policies["application-egress"]["egress"][-1]
-    if {port["port"] for port in external["ports"]} != {25, 443, 587}:
+    if sorted(port["port"] for port in external["ports"]) != [25, 443, 587]:
         raise ValueError(
             "external egress must match HTTPS and the actual STARTTLS client"
         )
@@ -339,14 +431,6 @@ def validate_application(
         raise ValueError("public gateway and BFF origin differ")
     if routes[0]["spec"]["http"][0]["retries"]["attempts"] != 0:
         raise ValueError("public route must not blindly retry application writes")
-    peer = next(item for item in parsed if item["kind"] == "PeerAuthentication")
-    if (
-        peer["spec"]["mtls"]["mode"] != "STRICT"
-        or peer["spec"]["portLevelMtls"].get(9090, {}).get("mode") != "DISABLE"
-    ):
-        raise ValueError(
-            "mesh authentication must preserve the separate monitoring diagnostics path"
-        )
     tls_servers = [
         server
         for server in gateways[0]["spec"]["servers"]
@@ -557,6 +641,7 @@ def local_charts(environment: str, work: Path):
     charts = ROOT / "deploy/charts"
     plans = [
         ("memoryplanet", ROOT / "deploy/memoryplanet", "memoryplanet-app"),
+        ("memoryplanet-gitops", charts / "gitops", "argocd"),
         ("memoryplanet-foundation", charts / "foundation", "kube-system"),
         (
             "memoryplanet-security-profiles",
@@ -591,6 +676,12 @@ def local_charts(environment: str, work: Path):
         path = work / f"{name}-{environment}.yaml"
         parsed = render(name, chart, namespace, [values], path)
         rendered.append((path, parsed))
+        if name == "memoryplanet-gitops":
+            (app,) = [item["spec"] for item in parsed if item["kind"] == "Application"]
+            if "automated" in app["syncPolicy"] or app["source"]["helm"]["valueFiles"] != [
+                f"values-{environment}.yaml"
+            ]:
+                raise ValueError("standalone GitOps profiles must select the environment without auto-sync")
         if name == "memoryplanet":
             validate_application(parsed, chart, values, environment)
         if name == "privacy-journal-replica":
@@ -660,9 +751,10 @@ def planned_local_charts(releases: list[dict], work: Path):
                     "helm", "lint", "--strict", str(release["chart"]), "-f", str(values[0])
                 )
             gitops_profiles.add(environment)
-            rendered.append(
-                render_application(ROOT, work, prefix, parsed, inputs, render)
-            )
+            application = render_application(ROOT, work, prefix, parsed, inputs, render)
+            profile = ROOT / "deploy/memoryplanet" / f"values-{environment}.yaml"
+            validate_rollout(application[1], yaml.safe_load(profile.read_text()), environment)
+            rendered.append(application)
     if gitops_profiles != {"dev", "prod"}:
         raise ValueError("expected GitOps plans for both dev and prod")
     return rendered

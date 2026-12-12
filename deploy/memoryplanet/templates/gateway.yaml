@@ -56,8 +56,20 @@ metadata:
 spec:
   mtls:
     mode: STRICT
-  # Prometheus runs outside the mesh. Its read-only diagnostics traffic is
-  # restricted to the monitoring namespace by the application NetworkPolicy.
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: application-diagnostics
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  mtls:
+    mode: STRICT
+  # Исключение действует только на порту диагностики подов приложения.
+  # NetworkPolicy разрешает сбор метрик из пространства имён monitoring.
   portLevelMtls:
     9090:
       mode: DISABLE

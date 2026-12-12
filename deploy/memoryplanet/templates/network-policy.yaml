@@ -131,8 +131,6 @@ spec:
           port: 25
         - protocol: TCP
           port: 587
-        - protocol: TCP
-          port: 587
 
 ---
 apiVersion: networking.k8s.io/v1

@@ -96,6 +96,13 @@ spec:
             {{- end }}
             - name: diagnostics
               containerPort: {{ .Values.diagnosticsPort }}
+          {{- if .Values.service.enabled }}
+          # Оставляем время на обновление маршрутов до отправки SIGTERM.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          {{- end }}
           startupProbe:
             httpGet:
               path: /health/live

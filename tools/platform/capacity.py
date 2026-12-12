@@ -360,6 +360,14 @@ def inventory(objects: list[dict]) -> list[Workload]:
             # CNPG runs barman inside an existing instance; no extra worker Pod.
             if obj["apiVersion"] != "postgresql.cnpg.io/v1":
                 raise ValueError("unknown backup implementation")
+        elif (
+            obj.get("apiVersion") == "argoproj.io/v1alpha1"
+            and name == "memoryplanet"
+            and obj["metadata"].get("namespace") == "argocd"
+            and kind in {"AppProject", "Application"}
+        ):
+            # Роли этого приложения уже учтены по манифестам deploy/memoryplanet.
+            continue
         elif (obj.get("apiVersion"), kind) in {
             ("networking.istio.io/v1", "Gateway"),
             ("networking.istio.io/v1", "VirtualService"),
