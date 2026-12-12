@@ -48,6 +48,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
       }
       Deployment_Node(opsns, "Мониторинг и операторы", "Pod на тех же узлах data-pool") {
         Container(monitoring, "Prometheus и операторы", "Prometheus Operator · ServiceMonitor", "Служебные метрики; Istio CNI и istiod; оператор PostgreSQL")
+        Container(argocd, "Argo CD", "Helm · Kubernetes API", "Сверяет приложение с Git и применяет изменения")
         Container(prober, "Journey Prober ×1", "Go · публичный HTTPS · PVC", "S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup")
       }
     }
@@ -73,6 +74,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
   }
   Container(edge, "CDN для открытой карты", "Managed Selectel CDN · отдельный домен", "Кэш тайлов, стилей, шрифтов и спрайтов", $tags="external-input")
 }
+System_Ext(git, "Git-репозиторий", "Чарт приложения и версии образов")
 System_Ext(publisher, "Издатель открытой карты", "Подготавливает и проверяет выпуски")
 System_Ext(photon, "Поиск мест", "Photon")
 System_Ext(smtp, "Почтовый сервер", "SMTP TLS")
@@ -109,6 +111,8 @@ Rel(recoverydb, router, "Базовая копия и WAL при восстан�
 Rel(router, backups, "Копии PostgreSQL и WAL", "S3 / HTTPS")
 prober -[norank,dashed]-> lb : Шесть сценариев через публичный HTTPS
 Rel(prober, annualobjects, "Независимая копия годовых сумм", "S3 / TLS 1.3")
+Rel(argocd, git, "Чтение версии выпуска", "HTTPS")
+argocd -[norank,dashed]-> appnodes : Синхронизация через API Kubernetes
 monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
 monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
 Rel(browser, edge, "Публичные тайлы", "HTTPS")

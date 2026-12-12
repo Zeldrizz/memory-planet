@@ -1,5 +1,8 @@
 environment: prod
 namespaces:
+  argocd:
+    security: baseline
+    injection: false
   memoryplanet-app:
     security: restricted
     injection: true

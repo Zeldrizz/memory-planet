@@ -59,9 +59,10 @@ bash scripts/check-platform.sh
 | `services/`, `pkg/platform/`, `contracts/` | Сервисы, общие протоколы и инфраструктурные библиотеки Go |
 | `web/` | Интерфейс приложения |
 | `deploy/memoryplanet/` | Umbrella chart четырнадцати прикладных ролей и модель их мощности |
+| [`deploy/charts/gitops/`](deploy/charts/gitops/) | Проект Argo CD, права контроллера и источник приложения в Git |
 | `deploy/charts/` | Общий чарт роли, хранилища, подготовка, безопасность и сценарный пробер |
 | `infra/terraform/` | Облачные ресурсы; общая конфигурация с dev/prod tfvars |
-| `infra/platform/` | Helm-релизы платформы и приложений |
+| `infra/platform/` | Установка платформы и Argo CD через Helm |
 | `deploy/bootstrap/` | Подготовка PKI, каталогов SQL и закрытого набора запуска вне Git и Terraform state |
 | `scripts/`, `tools/platform/` | Команда проверки, расчёты реплик и размещения |
 
@@ -74,4 +75,6 @@ python3 deploy/images/build.py \
   --jobs 2
 ```
 
-Без `--push` образы остаются локально. Порядок настоящего развёртывания, подключение закрытых параметров и границы пользовательских проверок описаны в [решении о выпуске](docs/adr/0010-staged-deployment.md) и [решении о доступности сценариев](docs/adr/0011-calendar-journey-totals.md).
+Без `--push` образы остаются локально. Для установки в кластере опубликуйте образы в реестре. Terraform готовит хранилища и регистрирует приложение в Argo CD. После [первого запуска](docs/adr/0010-staged-deployment.md#первый-запуск-через-argo-cd) для обычного выпуска достаточно изменить `releaseTag` в [профиле dev](deploy/memoryplanet/values-dev.yaml) или [профиле prod](deploy/memoryplanet/values-prod.yaml) и слить изменение в ветку выбранного окружения.
+
+Порядок настоящего развёртывания, подключение закрытых параметров и границы пользовательских проверок описаны в [решении о выпуске](docs/adr/0010-staged-deployment.md) и [решении о доступности сценариев](docs/adr/0011-calendar-journey-totals.md).

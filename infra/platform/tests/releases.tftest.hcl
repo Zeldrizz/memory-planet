@@ -1,9 +1,10 @@
-# Evaluate real HCL inputs without a Kubernetes API or cloud credentials.
-# Provider mocks prove value binding, not Helm installation or readiness.
+# Вычисление настоящих параметров HCL без API Kubernetes и облачных учётных данных.
+# Подменённые провайдеры проверяют передачу значений. Установка Helm и готовность ими не проверяются.
 mock_provider "helm" {}
 mock_provider "helm" { alias = "regional" }
 
 variables {
+  gitops_revision             = "refs/heads/releases/dev"
   environment                 = "dev"
   kubeconfig_path             = "/offline/config"
   kube_context                = "offline"
@@ -18,9 +19,38 @@ variables {
 run "foundation_before_credentials" {
   command = plan
   assert {
-    condition     = length(helm_release.application) == 0 && length(helm_release.data) == 0 && length(helm_release.database_bootstrap) == 0
-    error_message = "An initial foundation-only plan must not launch application data or runtime."
+    condition     = length(helm_release.gitops) == 0 && length(helm_release.data) == 0 && length(helm_release.database_bootstrap) == 0
+    error_message = "Первоначальная установка основы платформы не должна запускать хранилища и приложение."
   }
+}
+
+run "prepare_data_without_git_access" {
+  command = plan
+  variables {
+    deploy_workloads = true
+    gitops_revision  = ""
+  }
+  assert {
+    condition = (
+      helm_release.argocd.namespace == "argocd" &&
+      helm_release.argocd.wait_for_jobs &&
+      length(helm_release.database_bootstrap) == 1 &&
+      length(helm_release.gitops) == 0
+    )
+    error_message = "Без указания ветки или коммита можно подготовить данные, но нельзя запускать приложение."
+  }
+}
+
+run "reject_embedded_git_credentials" {
+  command = plan
+  variables { gitops_repository = "https://user@example.test/team/repo.git" }
+  expect_failures = [var.gitops_repository]
+}
+
+run "reject_ambiguous_revision" {
+  command = plan
+  variables { gitops_revision = "HEAD" }
+  expect_failures = [var.gitops_revision]
 }
 
 run "development_release_inputs" {
@@ -36,39 +66,43 @@ run "development_release_inputs" {
   }
   assert {
     condition = (
-      yamldecode(helm_release.application[0].values[1]).discovery.image.repository == "registry.example.test/team/memory-planet-discovery" &&
-      yamldecode(helm_release.application[0].values[1]).discovery.image.tag == "2.3.4" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.repository == "registry.example.test/team/memory-planet-discovery" &&
+      !can(yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.tag) &&
       yamldecode(helm_release.database_bootstrap[0].values[1]).owners.discovery.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
       yamldecode(helm_release.data[0].values[1]).nats.bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
       yamldecode(helm_release.cache_config[0].values[1]).bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4"
     )
-    error_message = "Runtime, migration, broker and cache preparation must use one released Discovery image."
+    error_message = "Тег сервисов выбирается в Git. Миграции и подготовка брокера и кэша используют образ Discovery из параметров платформы."
   }
   assert {
     condition = (
-      yamldecode(helm_release.application[0].values[1]).discovery.env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
-      yamldecode(helm_release.application[0].values[1])["discovery-projector"].env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime["discovery-projector"].env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
       yamldecode(helm_release.geodata_bootstrap[0].values[1]).geodata.sha256 == var.geodata_sha256 &&
-      yamldecode(helm_release.application[0].values[1])["web-bff"].env.MP_PUBLIC_ORIGIN == "https://memories.dev.example.test" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime["web-bff"].env.MP_PUBLIC_ORIGIN == "https://memories.dev.example.test" &&
       yamldecode(helm_release.cors_bootstrap[0].values[1]).publicOrigin == "https://memories.dev.example.test" &&
-      yamldecode(helm_release.application[0].values[1]).gateway.credentialSecret == "public-certificate"
+      yamldecode(helm_release.gitops[0].values[0]).runtime.gateway.credentialSecret == "public-certificate"
     )
-    error_message = "Catalogue version, public origin, CORS and gateway certificate must agree across releases."
+    error_message = "Версия справочника, публичный адрес приложения, CORS и сертификат шлюза должны совпадать во всех релизах."
   }
   assert {
     condition = (
-      length(helm_release.application) == 1 && helm_release.application[0].timeout == 3600 &&
+      length(helm_release.gitops) == 1 && helm_release.gitops[0].namespace == "argocd" &&
+      yamldecode(helm_release.gitops[0].values[0]).revision == var.gitops_revision &&
+      yamldecode(helm_release.gitops[0].values[0]).repository == var.gitops_repository &&
+      yamldecode(helm_release.gitops[0].values[0]).environment == "dev" &&
       helm_release.database_bootstrap[0].wait_for_jobs && helm_release.geodata_bootstrap[0].wait_for_jobs &&
       helm_release.witness_bootstrap[0].wait_for_jobs && helm_release.cors_bootstrap[0].wait_for_jobs &&
-      yamldecode(helm_release.application[0].values[1])["media-codec"].imagePullSecrets[0].name == "registry-credentials"
+      yamldecode(helm_release.gitops[0].values[0]).runtime["media-codec"].imagePullSecrets[0].name == "registry-credentials"
     )
-    error_message = "Preparation Jobs must be awaited and private registry credentials must reach every workload role."
+    error_message = "Установка должна дожидаться завершения подготовительных Job и передавать доступ к закрытому реестру всем ролям."
   }
 }
 
 run "production_uses_one_epoch" {
   command = plan
   variables {
+    gitops_revision        = "refs/heads/releases/prod"
     environment            = "prod"
     additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
     monitoring_values_file = "monitoring-values-prod.yaml"
@@ -82,20 +116,22 @@ run "production_uses_one_epoch" {
   }
   assert {
     condition = (
+      yamldecode(helm_release.gitops[0].values[0]).environment == "prod" &&
+      yamldecode(helm_release.gitops[0].values[0]).revision == "refs/heads/releases/prod" &&
       length(helm_release.cache_zone_3) == 1 && length(helm_release.cache_bootstrap) == 1 &&
       yamldecode(helm_release.database_bootstrap[0].values[1]).initializePlacement == false &&
-      yamldecode(helm_release.application[0].values[1]).identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch &&
-      yamldecode(helm_release.application[0].values[1])["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch
+      yamldecode(helm_release.gitops[0].values[0]).runtime.identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch
     )
-    error_message = "Production runtime and migration preparation must share an epoch without reinitializing bucket placement."
+    error_message = "Приложение и миграции prod должны использовать одну эпоху без повторной инициализации размещения корзин."
   }
   assert {
     condition = (
       yamldecode(helm_release.foundation.values[1]).privateS3DNS["s3.ru-6.storage.selcloud.ru"] == "10.90.10.10" &&
       yamldecode(helm_release.regional_foundation.values[1]).privateS3DNS["s3.ru-1.storage.selcloud.ru"] == "10.90.10.11" &&
-      toset(yamldecode(helm_release.application[0].values[1]).privateS3IPv4) == toset(["10.90.10.10", "10.90.10.11"])
+      toset(yamldecode(helm_release.gitops[0].values[0]).runtime.privateS3IPv4) == toset(["10.90.10.10", "10.90.10.11"])
     )
-    error_message = "The private S3 names and allowed network addresses must agree with the network outputs."
+    error_message = "Частные имена S3 и разрешённые сетевые адреса должны совпадать с выходными параметрами сети."
   }
 }
 
@@ -107,12 +143,12 @@ run "explicit_configuration_revision_reaches_pods" {
   }
   assert {
     condition = (
-      startswith(yamldecode(helm_release.application[0].values[1]).identity.deploymentRevision, "configuration-2-") &&
-      startswith(yamldecode(helm_release.application[0].values[1])["media-codec"].deploymentRevision, "configuration-2-") &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.identity.deploymentRevision == "configuration-2" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime["media-codec"].deploymentRevision == "configuration-2" &&
       startswith(yamldecode(helm_release.data[0].values[1]).deploymentRevision, "configuration-2-") &&
       startswith(yamldecode(helm_release.cache_config[0].values[1]).deploymentRevision, "configuration-2-")
     )
-    error_message = "An explicit configuration revision must change pod templates even if Secret names and image tags stay the same."
+    error_message = "Изменение версии конфигурации должно менять шаблоны подов, даже если имена Secret и теги образов остались прежними."
   }
 }
 
@@ -133,7 +169,7 @@ run "journeys_after_verified_accounts" {
       yamldecode(helm_release.journey_prober[0].values[1]).image.repository == "registry.example.test/team/memory-planet-journey-prober" &&
       yamldecode(helm_release.journey_prober[0].values[1]).image.tag == "2.3.4"
     )
-    error_message = "The explicitly enabled prober must use the released image and private configuration Secret."
+    error_message = "Явно включённый пробер должен использовать образ выбранного выпуска и Secret с закрытой конфигурацией."
   }
 }
 
@@ -155,20 +191,21 @@ run "private_bootstrap_epoch_reaches_every_participant" {
   assert {
     condition = (
       alltrue([for role in keys(local.image_components) :
-        yamldecode(helm_release.application[0].values[1])[role].env.MP_RECOVERY_EPOCH == var.recovery_epoch
+        yamldecode(helm_release.gitops[0].values[0]).runtime[role].env.MP_RECOVERY_EPOCH == var.recovery_epoch
       ]) &&
       yamldecode(helm_release.data[0].values[1]).nats.recoveryEpoch == var.recovery_epoch &&
       yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
       yamldecode(helm_release.geodata_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
       yamldecode(helm_release.witness_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch
     )
-    error_message = "All SQL catalogues, migration jobs, broker events and application roles must use the explicitly selected bootstrap epoch."
+    error_message = "Все каталоги SQL, задания миграций, события брокера и роли приложения должны использовать явно выбранную эпоху первоначальной подготовки."
   }
 }
 
 run "private_backup_names_reach_every_primary" {
   command = plan
   variables {
+    gitops_revision        = "refs/heads/releases/prod"
     environment            = "prod"
     additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
     monitoring_values_file = "monitoring-values-prod.yaml"
@@ -182,7 +219,7 @@ run "private_backup_names_reach_every_primary" {
       yamldecode(helm_release.data[0].values[1]).postgresql.backup.bucket == var.backup_s3_bucket &&
       toset(keys(yamldecode(helm_release.data[0].values[1]).postgresql.backup)) == toset(["endpoint", "bucket"])
     )
-    error_message = "Public cloud bucket parameters must reach backup configuration without S3 credentials in Terraform values."
+    error_message = "Публичные параметры облачных бакетов должны передаваться в настройки резервного копирования без ключей S3 в параметрах Terraform."
   }
 }
 
@@ -208,7 +245,7 @@ run "two_regions_share_release_but_not_storage" {
       yamldecode(helm_release.journal[0].values[1]).image == yamldecode(helm_release.regional_journal[0].values[1]).image &&
       yamldecode(helm_release.journal[0].values[1]).loadBalancerIP != yamldecode(helm_release.regional_journal[0].values[1]).loadBalancerIP
     )
-    error_message = "Regional copies must use different locations and addresses with one released image."
+    error_message = "Региональные копии должны использовать разные площадки и адреса с одним образом выбранного выпуска."
   }
 }
 
@@ -237,13 +274,14 @@ run "regional_operator_for_closed_restore" {
       yamldecode(helm_release.regional_foundation.values[2]).namespaces.database-system.injection == false &&
       yamldecode(helm_release.regional_postgresql_operator[0].values[1]).nodeSelector["memoryplanet.io/workload"] == "sql-restore"
     )
-    error_message = "The regional PostgreSQL operator must run only on the prepared recovery pool."
+    error_message = "Региональный оператор PostgreSQL должен работать только на подготовленном пуле восстановления."
   }
 }
 
 run "production_expands_the_shared_gateway_without_changing_dev" {
   command = plan
   variables {
+    gitops_revision        = "refs/heads/releases/prod"
     environment            = "prod"
     monitoring_values_file = "monitoring-values-prod.yaml"
     additional_ingress_ips = [for index in range(1, 72) : cidrhost("198.51.100.0/24", index)]
@@ -256,6 +294,6 @@ run "production_expands_the_shared_gateway_without_changing_dev" {
       yamldecode(helm_release.gateway.values[0]).replicaCount == 108 &&
       yamldecode(helm_release.gateway.values[0]).service == yamldecode(helm_release.ingress_endpoints[0].values[0]).service
     )
-    error_message = "All 72 end points must use the same gateway and L4 settings."
+    error_message = "Все 72 точки входа должны использовать один шлюз и одинаковые настройки L4."
   }
 }

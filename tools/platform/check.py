@@ -24,6 +24,7 @@ from storage_capacity import check_transport as check_storage_transport
 from monitoring import check as check_monitoring
 from network_capacity import check as check_network_capacity
 from journal import validate as validate_journal
+from gitops import render_application
 from terraform import backends
 from terraform import check as check_terraform
 
@@ -391,8 +392,8 @@ def bootstrap_charts(environment: str, work: Path):
         raise ValueError("database bootstrap and broker recovery epochs differ")
     for owner, settings in bootstrap_profiles["owners"].items():
         image = profiles[owner]["image"]
-        if settings["image"] != image["repository"] + ":" + str(image["tag"]):
-            raise ValueError("migration and runtime images differ: " + owner)
+        if settings["image"].rsplit(":", 1)[0] != image["repository"]:
+            raise ValueError("migration and runtime repositories differ: " + owner)
     upgrade_values = work / f"bootstrap-upgrade-{environment}-values.yaml"
     upgrade_values.write_text("initializePlacement: false\n")
     for phase, upgrade in (
@@ -628,7 +629,10 @@ def local_charts(environment: str, work: Path):
 
 def planned_local_charts(releases: list[dict], work: Path):
     rendered = []
+    gitops_profiles = set()
     for release in releases:
+        if release["chart"] == ROOT / "deploy/memoryplanet":
+            raise ValueError("Terraform must not install the application chart")
         prefix = (
             "terraform-"
             + release["scenario"]
@@ -646,6 +650,19 @@ def planned_local_charts(releases: list[dict], work: Path):
             release["name"], release["chart"], release["namespace"], values, path
         )
         rendered.append((path, parsed))
+        if release["resource"] == "gitops":
+            inputs = yaml.safe_load(release["values"][0])
+            environment = inputs["environment"]
+            if environment not in gitops_profiles:
+                command(
+                    "helm", "lint", "--strict", str(release["chart"]), "-f", str(values[0])
+                )
+            gitops_profiles.add(environment)
+            rendered.append(
+                render_application(ROOT, work, prefix, parsed, inputs, render)
+            )
+    if gitops_profiles != {"dev", "prod"}:
+        raise ValueError("expected GitOps plans for both dev and prod")
     return rendered
 
 

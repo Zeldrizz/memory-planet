@@ -1,0 +1,37 @@
+{{- if not (has .Values.environment (list "dev" "prod")) }}
+{{- fail "environment must be dev or prod" }}
+{{- end }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: memoryplanet
+  namespace: {{ .Release.Namespace }}
+spec:
+  project: memoryplanet
+  source:
+    repoURL: {{ required "repository is required" .Values.repository | quote }}
+    targetRevision: {{ required "revision is required" .Values.revision | quote }}
+    path: deploy/memoryplanet
+    helm:
+      releaseName: memoryplanet
+      valueFiles:
+        - values-{{ .Values.environment }}.yaml
+      valuesObject:
+        {{- required "runtime settings are required" .Values.runtime | toYaml | nindent 8 }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: memoryplanet-app
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - FailOnSharedResource=true
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m

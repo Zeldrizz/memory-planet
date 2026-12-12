@@ -1,8 +1,9 @@
+releaseTag: &releaseTag "1.0.0"
 web-bff:
   name: web-bff
   image:
     repository: ghcr.io/zeldrizz/memory-planet-web-bff
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -47,7 +48,7 @@ identity:
   name: identity
   image:
     repository: ghcr.io/zeldrizz/memory-planet-identity
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -91,7 +92,7 @@ memories:
   name: memories
   image:
     repository: ghcr.io/zeldrizz/memory-planet-memories
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -134,7 +135,7 @@ media:
   name: media
   image:
     repository: ghcr.io/zeldrizz/memory-planet-media
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -177,7 +178,7 @@ discovery:
   name: discovery
   image:
     repository: ghcr.io/zeldrizz/memory-planet-discovery
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -226,7 +227,7 @@ archives:
   name: archives
   image:
     repository: ghcr.io/zeldrizz/memory-planet-archives
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -268,7 +269,7 @@ privacy-journal:
   name: privacy-journal
   image:
     repository: ghcr.io/zeldrizz/memory-planet-privacy-journal
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args: []
   replicaCount: 1
@@ -319,7 +320,7 @@ identity-worker:
   name: identity-worker
   image:
     repository: ghcr.io/zeldrizz/memory-planet-identity
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - worker
@@ -363,7 +364,7 @@ memories-worker:
   name: memories-worker
   image:
     repository: ghcr.io/zeldrizz/memory-planet-memories
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - worker
@@ -407,7 +408,7 @@ discovery-projector:
   name: discovery-projector
   image:
     repository: ghcr.io/zeldrizz/memory-planet-discovery
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - worker
@@ -451,7 +452,7 @@ media-control:
   name: media-control
   image:
     repository: ghcr.io/zeldrizz/memory-planet-media
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - control-worker
@@ -497,7 +498,7 @@ media-transfer:
   name: media-transfer
   image:
     repository: ghcr.io/zeldrizz/memory-planet-media
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - transfer-worker
@@ -541,7 +542,7 @@ media-codec:
   name: media-codec
   image:
     repository: ghcr.io/zeldrizz/memory-planet-media-codec
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - codec-worker
@@ -590,7 +591,7 @@ archives-worker:
   name: archives-worker
   image:
     repository: ghcr.io/zeldrizz/memory-planet-archives-worker
-    tag: 1.0.0
+    tag: *releaseTag
     pullPolicy: IfNotPresent
   args:
   - worker

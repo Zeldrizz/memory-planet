@@ -201,6 +201,11 @@ deployment {
                         description 'Служебные метрики; Istio CNI и istiod; оператор PostgreSQL'
                     }
 
+                    workload argocd 'Argo CD' {
+                        technology 'Helm · Kubernetes API'
+                        description 'Сверяет приложение с Git и применяет изменения'
+                    }
+
                     workload prober 'Journey Prober ×1' {
                         technology 'Go · публичный HTTPS · PVC'
                         description 'S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup'
@@ -294,6 +299,10 @@ deployment {
     upstream external_services 'Внешние системы' {
         upstream public_dns 'Публичный DNS' {
             technology 'Route 53 Multivalue · проверка TCP 443'
+        }
+
+        upstream git_source 'Git-репозиторий' {
+            technology 'Чарт приложения и версии образов'
         }
 
         upstream map_publisher 'Издатель открытой карты' {
@@ -405,6 +414,10 @@ deployment {
     prober .physicalLink annual_totals 'Независимая копия годовых сумм' {
         technology 'S3 / TLS 1.3'
     }
+    argocd .physicalLink git_source 'Чтение версии выпуска' {
+        technology 'HTTPS'
+    }
+    argocd .physicalLink app_pool 'Синхронизация через API Kubernetes'
     monitoring .scrape app_pool 'Метрики API и workers · закрытый HTTP :9090'
     monitoring .scrape prober 'Метрики сценариев · закрытый HTTP :9090'
 
@@ -436,7 +449,7 @@ views {
         includeAncestors true
         include client.**, selectel.**, external_services.**
         include selectel.primary.mks.app_pool.workers
-        // Физические маршруты заданы в deployment. Логические связи могут обходить шлюзы и пулы.
+        // Deployment defines physical routes. Logical relationships may bypass gateways and pools.
         exclude * -> * where kind is request or kind is event
 
         style selectel.primary.private_router, selectel.edge, selectel.backup.regional_mks.recovery_db {

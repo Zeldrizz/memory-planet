@@ -1,0 +1,60 @@
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    memoryplanet.io/workload: data
+
+configs:
+  cm:
+    application.resourceTrackingMethod: annotation
+    resource.respectRBAC: normal
+    exec.enabled: false
+
+# Контроллер видит состояние объектов, которые нужны для синхронизации.
+# Права на запись выдаются отдельно в двух пространствах имён.
+controller:
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - apiGroups: [""]
+        resources: [namespaces, pods, services, serviceaccounts, endpoints]
+        verbs: [get, list, watch]
+      - apiGroups: [apps, batch, autoscaling, policy, networking.k8s.io, networking.istio.io, security.istio.io, monitoring.coreos.com, discovery.k8s.io]
+        resources: [deployments, replicasets, jobs, cronjobs, horizontalpodautoscalers, poddisruptionbudgets, networkpolicies, gateways, virtualservices, destinationrules, peerauthentications, servicemonitors, endpointslices]
+        verbs: [get, list, watch]
+  resources:
+    requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 128Mi}
+
+server:
+  service:
+    type: ClusterIP
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - apiGroups: [""]
+        resources: [pods, services, events, namespaces]
+        verbs: [get, list]
+  resources:
+    requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi}
+
+repoServer:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi}
+  copyutil:
+    resources:
+      requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi}
+
+redis:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi}
+redisSecretInit:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi}
+
+applicationSet:
+  replicas: 0
+  resources:
+    requests: {cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi}
+dex:
+  enabled: false
+notifications:
+  enabled: false

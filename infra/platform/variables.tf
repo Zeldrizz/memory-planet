@@ -108,7 +108,7 @@ variable "image_registry" {
 }
 
 variable "image_tag" {
-  description = "Общая неизменяемая версия собственных образов API, обработчиков и подготовки."
+  description = "Версия образов платформы, заданий подготовки и пробера. Версии сервисов и обработчиков задаются в Git."
   type        = string
   default     = "1.0.0"
   validation {
@@ -228,5 +228,30 @@ variable "regional_private_s3_dns" {
       lookup(var.private_s3_dns, "s3.ru-1.storage.selcloud.ru", null)
     )
     error_message = "Резервный CoreDNS должен указывать на тот же S3 ru-1, что и основной."
+  }
+}
+
+variable "gitops_repository" {
+  description = "HTTPS-адрес Git-репозитория с чартом deploy/memoryplanet. Доступ к закрытому репозиторию настраивается в Argo CD."
+  type        = string
+  default     = "https://github.com/Zeldrizz/memory-planet.git"
+
+  validation {
+    condition     = can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)+$", var.gitops_repository))
+    error_message = "Укажите адрес Git по HTTPS без учётных данных, параметров и подстановочных знаков."
+  }
+}
+
+variable "gitops_revision" {
+  description = "Полная ссылка на защищённую ветку выпуска или SHA коммита. Пустая строка оставляет приложение отключённым при подготовке платформы."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.gitops_revision == "" || can(regex("^[0-9a-f]{40}$", var.gitops_revision)) || (
+      can(regex("^refs/heads/[a-zA-Z0-9_-][a-zA-Z0-9._/-]*$", var.gitops_revision)) &&
+      !can(regex("[.][.]|//|/[.]|[.]lock(/|$)|[./]$", var.gitops_revision))
+    )
+    error_message = "Укажите ветку в формате refs/heads/releases/dev или полный SHA коммита."
   }
 }

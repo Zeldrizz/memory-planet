@@ -5,8 +5,8 @@ locals {
   ]))
 }
 
-# First deploy the application, create and verify the two ordinary control
-# accounts, then load their private configuration and enable this release.
+# Сначала нужно запустить приложение, создать и подтвердить два обычных
+# контрольных аккаунта, затем загрузить закрытую конфигурацию и включить этот релиз.
 resource "helm_release" "journey_prober" {
   count            = var.deploy_journey_prober ? 1 : 0
   name             = "memoryplanet-journey-prober"
@@ -27,9 +27,9 @@ resource "helm_release" "journey_prober" {
 
   lifecycle {
     precondition {
-      condition     = var.deploy_workloads
+      condition     = var.deploy_workloads && var.gitops_revision != ""
       error_message = "Пробер включается после запуска приложения и подготовки контрольных аккаунтов."
     }
   }
-  depends_on = [helm_release.application, helm_release.monitoring]
+  depends_on = [helm_release.gitops, helm_release.monitoring]
 }
