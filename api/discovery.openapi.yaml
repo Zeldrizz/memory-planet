@@ -1,0 +1,398 @@
+openapi: 3.1.1
+info:
+  title: discovery
+  version: 1.0.0
+  description: Контракт задаёт интерфейс Memory Planet. Поле x-scenarios связывает операцию с пользовательским
+    сценарием. Значение SUPPORT обозначает подготовительные и вспомогательные действия.
+servers:
+- url: https://discovery.internal
+paths:
+  /internal/v1/public/api/v1/map/config:
+    get:
+      operationId: getMapConfig
+      summary: Получить настройки карты
+      security:
+      - Workload: []
+      parameters: []
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapConfig'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/map/cities:
+    get:
+      operationId: getMapCities
+      summary: Найти город в справочнике
+      security:
+      - Workload: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 2
+          maxLength: 200
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cities'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/candidates:
+    post:
+      operationId: findCandidates
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - S1
+      summary: Найти кандидатов для области карты
+      security:
+      - Workload: []
+      description: Ответ 200 с complete=true и пустым ids допустим только для существующего сегмента, у которого
+        точно совпали владелец, поколение, редакция и epoch. При несовпадении возвращается 409. Если кандидатов
+        больше 4096, ответ имеет complete=false. В обоих случаях Memories читает свою основную базу.
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandidateResponse'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CandidateRequest'
+components:
+  securitySchemes:
+    Workload:
+      type: mutualTLS
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        field_errors:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      additionalProperties: false
+    Bounds:
+      type: object
+      properties:
+        west:
+          type: number
+          minimum: -180
+          maximum: 180
+        east:
+          type: number
+          minimum: -180
+          maximum: 180
+        south:
+          type: number
+          minimum: -90
+          maximum: 90
+        north:
+          type: number
+          minimum: -90
+          maximum: 90
+      required:
+      - west
+      - east
+      - south
+      - north
+      additionalProperties: false
+    MapConfig:
+      type: object
+      properties:
+        renderer:
+          type: string
+          enum:
+          - maplibre
+        provider:
+          type: string
+        style_url:
+          type: string
+          format: uri
+        api_key:
+          type: string
+        projection:
+          type: string
+          enum:
+          - globe
+        search:
+          type: object
+          properties:
+            provider:
+              type: string
+            endpoint:
+              type: string
+              format: uri
+            on_submit_only:
+              type: boolean
+          required:
+          - provider
+          - endpoint
+          - on_submit_only
+          additionalProperties: false
+        attribution:
+          type: string
+        satellite:
+          const: false
+        max_file_bytes:
+          type: integer
+          minimum: 0
+          description: Необязательный предел размера одного файла в байтах. Ноль отключает этот предел. Квота
+            хранилища и ограничения протокола загрузки частями продолжают действовать.
+      required:
+      - renderer
+      - provider
+      - style_url
+      - api_key
+      - projection
+      - search
+      - attribution
+      - satellite
+      - max_file_bytes
+      additionalProperties: false
+    City:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        lon:
+          type: number
+          minimum: -180
+          maximum: 180
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        source:
+          type: string
+          enum:
+          - GEONAMES
+      required:
+      - id
+      - name
+      - country
+      - lon
+      - lat
+      - source
+      additionalProperties: false
+    Cities:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/City'
+        attribution:
+          type: string
+        scope:
+          type: string
+          enum:
+          - cities500
+      required:
+      - items
+      - attribution
+      - scope
+      additionalProperties: false
+    CandidateRequest:
+      type: object
+      properties:
+        owner_id: &id001
+          type: string
+          format: uuid
+        generation: &id002
+          type: integer
+          minimum: 1
+        revision:
+          type: integer
+          minimum: 0
+        recovery_epoch: *id001
+        tombstoned:
+          const: false
+        bounds:
+          $ref: '#/components/schemas/Bounds'
+      required:
+      - owner_id
+      - generation
+      - revision
+      - recovery_epoch
+      - tombstoned
+      - bounds
+      additionalProperties: false
+    CandidateResponse:
+      type: object
+      properties:
+        owner_id: *id001
+        generation: *id002
+        revision:
+          type: integer
+          minimum: 0
+        recovery_epoch: *id001
+        tombstoned:
+          type: boolean
+        complete:
+          type: boolean
+        ids:
+          type: array
+          maxItems: 4096
+          uniqueItems: true
+          items: *id001
+      required:
+      - owner_id
+      - generation
+      - revision
+      - recovery_epoch
+      - tombstoned
+      - complete
+      - ids
+      additionalProperties: false
+  responses:
+    Problem:
+      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса,
+        401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает
+        отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410,
+        для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка
+        проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус
+        500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса.
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+security:
+- Workload: []

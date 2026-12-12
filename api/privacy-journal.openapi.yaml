@@ -1,0 +1,346 @@
+openapi: 3.1.1
+info:
+  title: privacy-journal
+  version: 1.0.0
+servers:
+- url: https://privacy-journal.internal
+paths:
+  /internal/v1/events/{id}:
+    put:
+      operationId: appendPrivacy
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Используется
+        тот же идентификатор и прежнее содержимое.
+      x-scenarios:
+      - S5
+      - SUPPORT
+      summary: Устойчиво записать ограничение доступа
+      description: Ответ 200 означает, что оба региона подтвердили fsync одной записи и каталога. При таймауте исход сверяется повтором того же PUT. Другой digest для занятого ID даёт 409.
+      security:
+      - Workload: []
+      x-idempotency: Один event_id и digest дают прежнюю квитанцию. Изменение содержимого с тем же ID вызывает
+        конфликт.
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalReceipt'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JournalEnvelope'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: &id001
+          type: string
+          format: uuid
+    get:
+      operationId: readPrivacy
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - SUPPORT
+      summary: Получить зашифрованную запись журнала
+      security:
+      - Workload: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalEnvelope'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /internal/v1/manifest:
+    get:
+      operationId: readManifest
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - SUPPORT
+      summary: Прочитать страницу зафиксированного манифеста
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 1024
+        description: Первая страница фиксирует снимок. Подписанный курсор указывает тот же снимок и позицию следующей страницы.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 1024
+          default: 256
+      security:
+      - Workload: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalManifest'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        field_errors:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      additionalProperties: false
+    JournalEnvelope:
+      type: object
+      properties:
+        id: &id002
+          type: string
+          format: uuid
+        key_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        ciphertext:
+          type: string
+          contentEncoding: base64
+          maxLength: 1398104
+        schema_version:
+          const: 2
+        producer:
+          type: string
+          enum:
+          - identity
+          - memories
+          - media
+      required:
+      - id
+      - key_id
+      - digest
+      - ciphertext
+      - schema_version
+      - producer
+      additionalProperties: false
+    JournalReceipt:
+      type: object
+      properties:
+        id: *id002
+        digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        reference:
+          type: string
+          maxLength: 256
+      required:
+      - id
+      - reference
+      - digest
+      additionalProperties: false
+    JournalManifest:
+      type: object
+      properties:
+        snapshot_id:
+          type: string
+          format: uuid
+        next_cursor:
+          type: [string, 'null']
+          maxLength: 1024
+        items:
+          type: array
+          maxItems: 1024
+          items:
+            $ref: '#/components/schemas/JournalReceipt'
+        count:
+          type: integer
+          minimum: 0
+        digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      required:
+      - items
+      - snapshot_id
+      - next_cursor
+      - count
+      - digest
+      additionalProperties: false
+  securitySchemes:
+    Workload:
+      type: mutualTLS
+security:
+- Workload: []

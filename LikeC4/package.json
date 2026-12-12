@@ -1,0 +1,16 @@
+{
+  "name": "memory-planet-architecture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "validate": "likec4 validate --no-layout",
+    "build": "likec4 build --no-use-dot --use-hash-history --theme light --no-build-webcomponent --title 'Memory Planet' -o dist",
+    "dev": "likec4 serve --no-use-dot"
+  },
+  "devDependencies": {
+    "likec4": "1.59.4"
+  },
+  "engines": {
+    "node": ">=22.22.3"
+  }
+}

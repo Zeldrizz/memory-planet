@@ -1,0 +1,1736 @@
+openapi: 3.1.1
+info:
+  title: media
+  version: 1.0.0
+  description: Контракт задаёт интерфейс Memory Planet. Поле x-scenarios связывает операцию с пользовательским
+    сценарием. Значение SUPPORT обозначает подготовительные и вспомогательные действия.
+servers:
+- url: https://media.internal
+paths:
+  /internal/v1/public/api/v1/me/storage:
+    get:
+      operationId: getMeStorage
+      summary: Получить занятый объём и лимит хранилища
+      security:
+      - Workload: []
+        Delegation: []
+      parameters: []
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageUsage'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/uploads/{id}:
+    get:
+      operationId: getUploadsId
+      summary: Получить состояние загрузки
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - S4
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/uploads/{id}/part-urls:
+    post:
+      operationId: postUploadsIdPartUrls
+      summary: Получить ссылки для загрузки частей
+      description: Клиент указывает контрольную сумму и точный размер части. Media выдаёт ссылку только на
+        PUT сроком на 5 минут. Подписанная ссылка не разрешает GET.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SignedPart'
+                required:
+                - parts
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parts:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Part'
+                  minItems: 1
+                  maxItems: 20
+              required:
+              - parts
+              additionalProperties: false
+      x-scenarios:
+      - S4
+      x-idempotency: Выдача подписи для той же части. URL может измениться, объект и резерв остаются прежними.
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/uploads/{id}/complete:
+    post:
+      operationId: postUploadsIdComplete
+      summary: Принять команду завершения загрузки
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Completion'
+      x-scenarios:
+      - S4
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/public/api/v1/uploads/{id}/renew:
+    post:
+      operationId: postUploadsIdRenew
+      summary: Продлить загрузку
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      responses:
+        '200':
+          description: Операция завершена успешно. Тело ответа соответствует указанной схеме.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/public/api/v1/uploads/{id}/cancel:
+    post:
+      operationId: postUploadsIdCancel
+      summary: Отменить загрузку
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      responses:
+        '202':
+          description: Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного
+            состояния.
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                format: uuid
+            Cache-Control:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Upload'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/public/api/v1/media/{id}/original:
+    get:
+      operationId: getMediaIdOriginal
+      summary: Скачать оригинал файла
+      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу,
+        а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления
+        в объектное хранилище. Поддерживается один диапазон байтов.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Range
+        in: header
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Файл целиком после успешной проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Запрошенный диапазон байтов после успешной проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Content-Range:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+        '416':
+          description: После проверки прав запрошенный диапазон оказался за пределами файла.
+          headers:
+            Content-Range:
+              description: Полный размер доступного файла в байтах.
+              schema:
+                type: string
+                pattern: '^bytes \*/[0-9]+$'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+    head:
+      operationId: headMediaIdOriginal
+      summary: Получить заголовки оригинала
+      description: После проверки прав сервер возвращает заголовки файла. If-None-Match может дать 304.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Заголовки полного файла после проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+        '304':
+          description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/HeadError'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/media/{id}/variants/{variant_id}/content:
+    get:
+      operationId: getMediaIdVariantsVariantIdContent
+      summary: Скачать подготовленный вариант файла
+      description: Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу,
+        а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления
+        в объектное хранилище. Поддерживается один диапазон байтов.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: variant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Range
+        in: header
+        schema:
+          type: string
+      - name: If-Range
+        in: header
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Файл целиком после успешной проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Запрошенный диапазон байтов после успешной проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Content-Range:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '304':
+          description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+        '416':
+          description: После проверки прав запрошенный диапазон оказался за пределами файла.
+          headers:
+            Content-Range:
+              description: Полный размер доступного файла в байтах.
+              schema:
+                type: string
+                pattern: '^bytes \*/[0-9]+$'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+    head:
+      operationId: headMediaIdVariantsVariantIdContent
+      summary: Получить заголовки варианта файла
+      description: После проверки прав сервер возвращает заголовки файла. If-None-Match может дать 304.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - name: owner_id
+        in: query
+        required: true
+        description: Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя.
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: variant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Заголовки полного файла после проверки прав.
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: Заголовок возвращается, если ресурс имеет версию.
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+            Location:
+              schema:
+                type: string
+                format: uri-reference
+              description: Канонический адрес ресурса либо адрес принятой операции, если её состояние можно
+                опрашивать.
+        '304':
+          description: Версия не изменилась. Права проверены до принятия решения вернуть 304.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            Content-Length:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+            X-Request-ID:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/HeadError'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+  /internal/v1/public/api/v1/admin/storage-policy:
+    get:
+      operationId: getAdminStoragePolicy
+      summary: Получить общую политику хранилища
+      description: Администратор получает общий лимит хранилища и версию политики.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters: []
+      responses:
+        '200':
+          description: Текущая политика хранилища.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStoragePolicy'
+        default:
+          $ref: '#/components/responses/Problem'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: safe-read
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+    put:
+      operationId: putAdminStoragePolicy
+      summary: Изменить общую политику хранилища
+      description: Администратор меняет общий лимит. Индивидуальные настройки сохраняются, пока apply_to_all выключен. Уменьшение лимита сохраняет загруженные файлы.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      responses:
+        '200':
+          description: Результат изменения общей политики.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMutation'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPolicyChange'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/public/api/v1/admin/users/{id}/quota:
+    put:
+      operationId: putAdminUserQuota
+      summary: Изменить лимит пользователя
+      description: Администратор задаёт индивидуальный лимит или возвращает аккаунт к общему. Уже загруженные файлы сохраняются.
+      security:
+      - Workload: []
+        Delegation: []
+      parameters:
+      - $ref: '#/components/parameters/CSRF'
+      - $ref: '#/components/parameters/Idempotency'
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+        description: Origin должен точно совпадать с разрешённым адресом браузерного приложения.
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+        description: Строгая метка версии в формате `"user:<resource UUID>:<version>"`.
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат изменения индивидуального лимита.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMutation'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminQuotaChange'
+      x-scenarios:
+      - SUPPORT
+      x-idempotency: actor-operation-key-body-hash-24h
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Ключ, тело и
+        условия запроса сохраняются.
+  /internal/v1/prepared-uploads/{id}:
+    post:
+      operationId: prepareUpload
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET. Используется
+        тот же идентификатор и прежнее содержимое.
+      x-scenarios:
+      - S4
+      summary: Подготовить загрузку и зарезервировать место
+      security:
+      - Workload: []
+      x-idempotency: Один резерв и одна квитанция на upload_id и хеш запроса.
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreparedReceipt'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreparedUpload'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: &id001
+          type: string
+          format: uuid
+  /internal/v1/asset-inspections/{id}:
+    post:
+      operationId: inspectAttachments
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - SUPPORT
+      summary: Проверить вложения перед публикацией
+      security:
+      - Workload: []
+      x-idempotency: safe-read
+      responses:
+        '200':
+          description: Операция завершена успешно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Inspected'
+        '400':
+          description: Запрос имеет неверный формат.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Сеанс отсутствует, истёк или отозван.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Вызывающий сервис не прошёл проверку либо токен не разрешает операцию.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ресурс отсутствует или недоступен вызывающему субъекту.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ожидаемая версия или контрольная сумма digest не совпадает с сохранённой.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: Превышено допустимое число запросов.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Зависимый сервис недоступен.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '504':
+          description: Истёк общий срок выполнения запроса.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Inspection'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+  /internal/v1/assets/{id}/ready:
+    post:
+      operationId: readReadyAsset
+      x-retry-policy: 503, 504 или обрыв до ответа допускают повтор только в пределах BUDGET.
+      x-scenarios:
+      - S4
+      x-idempotency: safe-read
+      description: Memories вызывает операцию после получения file_ready. Media сверяет владельца, запись,
+        поколение generation и активную эпоху восстановления epoch.
+      security:
+      - Workload: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                owner_id:
+                  type: string
+                  format: uuid
+                memory_id:
+                  type: string
+                  format: uuid
+                generation:
+                  type: integer
+                  minimum: 1
+                recovery_epoch:
+                  type: string
+                  format: uuid
+              required:
+              - owner_id
+              - memory_id
+              - generation
+              - recovery_epoch
+              additionalProperties: false
+      responses:
+        '200':
+          description: Подтверждённый результат обработки содержит данные для обновления вложения в Memories.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  asset_id:
+                    type: string
+                    format: uuid
+                  generation:
+                    type: integer
+                    minimum: 1
+                  revision:
+                    type: integer
+                    minimum: 1
+                  descriptor:
+                    $ref: '#/components/schemas/ReadyDescriptor'
+                required:
+                - asset_id
+                - generation
+                - revision
+                - descriptor
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+      summary: Получить подтверждённое описание готового файла
+  /internal/v1/admin/quota-snapshots:
+    post:
+      operationId: readAdminQuotas
+      summary: Получить квоты для одной страницы аккаунтов
+      description: BFF запрашивает квоты максимум для 50 аккаунтов. Media проверяет административный scope.
+      security:
+      - Workload: []
+        Delegation: []
+      x-scenarios: [SUPPORT]
+      x-idempotency: safe-read
+      x-retry-policy: Одна попытка в пределах дедлайна административного запроса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [owner_ids]
+              properties:
+                owner_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  uniqueItems: true
+                  items: {type: string, format: uuid}
+      responses:
+        '200':
+          description: По одной строке на владельца. Отсутствие собственной квоты означает применение общего лимита.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [owner_id, limit_bytes, committed_bytes, reserved_bytes, uses_default, quota_version]
+                  properties:
+                    owner_id: {type: string, format: uuid}
+                    limit_bytes: {type: integer, minimum: 0}
+                    committed_bytes: {type: integer, minimum: 0}
+                    reserved_bytes: {type: integer, minimum: 0}
+                    uses_default: {type: boolean}
+                    quota_version: {type: integer, minimum: 1}
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+  /internal/v1/admin/quota-audit:
+    get:
+      operationId: readQuotaAudit
+      summary: Прочитать страницу журнала изменений квот
+      description: Доступ есть у BFF по mTLS с токеном администратора на чтение журнала квот. Media проверяет получателя и полномочия по токену.
+      security:
+      - Workload: []
+        Delegation: []
+      x-scenarios: [SUPPORT]
+      x-idempotency: safe-read
+      x-retry-policy: Одна попытка в пределах дедлайна административного запроса.
+      parameters:
+      - name: cursor
+        in: query
+        schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: До 50 событий с ID меньше курсора, в порядке убывания ID.
+          content:
+            application/json:
+              schema:
+                $ref: 'identity.openapi.yaml#/components/schemas/AdminAudit'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '429':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '504':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    Workload:
+      type: mutualTLS
+    Delegation:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен подписан Identity и содержит получателя audience, разрешённые действия scope и проверяемый
+        session_id.
+  parameters:
+    CSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Токен получен после проверки сеанса и привязан к этому сеансу.
+    Idempotency:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+      description: Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match.
+        Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды
+        хранится и после обычного срока 24 часа.
+  schemas:
+    ReadyDescriptor:
+      type: object
+      properties:
+        manifest_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+          maxLength: 255
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - VIDEO
+          - AUDIO
+          - ATTACHMENT
+        original_available:
+          type: boolean
+        variants:
+          type: array
+          items:
+            $ref: memories.openapi.yaml#/components/schemas/ContentVariant
+      required:
+      - manifest_id
+      - display_name
+      - kind
+      - original_available
+      - variants
+      additionalProperties: false
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        field_errors:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      additionalProperties: false
+    StorageUsage:
+      type: object
+      properties:
+        limit_bytes:
+          type: integer
+          minimum: 0
+        committed_bytes:
+          type: integer
+          minimum: 0
+        reserved_bytes:
+          type: integer
+          minimum: 0
+        trash_bytes:
+          type: integer
+          minimum: 0
+        original_bytes:
+          type: integer
+          minimum: 0
+        derivative_bytes:
+          type: integer
+          minimum: 0
+        pending_cleanup_bytes:
+          type: integer
+          minimum: 0
+      required:
+      - limit_bytes
+      - committed_bytes
+      - reserved_bytes
+      - trash_bytes
+      - original_bytes
+      - derivative_bytes
+      - pending_cleanup_bytes
+      additionalProperties: false
+      description: Корзина и ожидающие очистки файлы входят в уже занятый объём и могут пересекаться. Их объёмы
+        не прибавляются к committed повторно.
+    UploadInput:
+      type: object
+      properties:
+        filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        expected_bytes:
+          type: integer
+          minimum: 1
+          maximum: 83886080000
+        declared_mime:
+          type: string
+          maxLength: 255
+        expected_sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+      required:
+      - filename
+      - expected_bytes
+      - expected_sha256
+      additionalProperties: false
+    Part:
+      type: object
+      properties:
+        part_number:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        bytes:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        etag:
+          type: string
+      required:
+      - part_number
+      - bytes
+      - sha256
+      additionalProperties: false
+    SignedPart:
+      type: object
+      properties:
+        part_number:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+          format: uri
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - part_number
+      - url
+      - headers
+      - expires_at
+      additionalProperties: false
+    Upload:
+      type: object
+      properties:
+        upload_id:
+          type: string
+          format: uuid
+        purpose:
+          type: string
+          enum:
+          - MEDIA
+        asset_id:
+          type: string
+        memory_id:
+          type: string
+        state:
+          type: string
+        expected_bytes:
+          type: integer
+          minimum: 1
+        expected_sha256:
+          type: string
+        reservation_bytes:
+          type: integer
+          minimum: 0
+        part_size:
+          type: integer
+          minimum: 1
+        part_count:
+          type: integer
+          minimum: 1
+        expires_at:
+          type: string
+          format: date-time
+        kind:
+          type: string
+        filename:
+          type: string
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Part'
+      required:
+      - upload_id
+      - purpose
+      - asset_id
+      - memory_id
+      - state
+      - expected_bytes
+      - reservation_bytes
+      - part_size
+      - part_count
+      - expires_at
+      - kind
+      - filename
+      - parts
+      additionalProperties: false
+    CompletedPart:
+      allOf:
+      - $ref: '#/components/schemas/Part'
+      - required:
+        - etag
+        properties:
+          etag:
+            type: string
+            minLength: 1
+          sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+    Completion:
+      type: object
+      properties:
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompletedPart'
+          minItems: 1
+          maxItems: 10000
+        expected_sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+      required:
+      - parts
+      - expected_sha256
+      additionalProperties: false
+    AdminStoragePolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        default_limit_bytes:
+          type: integer
+          minimum: 0
+          maximum: 1125899906842624
+        version:
+          type: integer
+          minimum: 1
+      required:
+      - default_limit_bytes
+      - version
+    AdminMutation:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+      required:
+      - id
+    AdminQuotaChange:
+      type: object
+      additionalProperties: false
+      properties:
+        limit_bytes:
+          type: integer
+          minimum: 0
+          maximum: 1125899906842624
+        use_default:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - reason
+      oneOf:
+      - required:
+        - limit_bytes
+        properties:
+          use_default:
+            const: false
+      - required:
+        - use_default
+        properties:
+          use_default:
+            const: true
+        not:
+          required:
+          - limit_bytes
+    AdminPolicyChange:
+      type: object
+      additionalProperties: false
+      properties:
+        limit_bytes:
+          type: integer
+          minimum: 0
+          maximum: 1125899906842624
+        apply_to_all:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - limit_bytes
+      - reason
+    AttachmentFence:
+      type: object
+      properties:
+        asset_id: &id002
+          type: string
+          format: uuid
+        upload_id: *id002
+        memory_id: *id002
+        owner_id: *id002
+        recovery_epoch: *id002
+        asset_generation: &id003
+          type: integer
+          minimum: 1
+        memory_generation: *id003
+        owner_generation: *id003
+      required:
+      - asset_id
+      - upload_id
+      - memory_id
+      - owner_id
+      - recovery_epoch
+      - asset_generation
+      - memory_generation
+      - owner_generation
+      additionalProperties: false
+    PreparedUpload:
+      type: object
+      properties:
+        session:
+          $ref: 'identity.openapi.yaml#/components/schemas/SessionCheck'
+        fence:
+          $ref: '#/components/schemas/AttachmentFence'
+        input:
+          $ref: '#/components/schemas/UploadInput'
+        kind:
+          type: string
+          enum:
+          - IMAGE
+          - VIDEO
+          - AUDIO
+          - ATTACHMENT
+        request_hash:
+          type: string
+          contentEncoding: base64
+      required:
+      - session
+      - fence
+      - input
+      - kind
+      - request_hash
+      additionalProperties: false
+    PreparedReceipt:
+      type: object
+      properties:
+        upload:
+          $ref: '#/components/schemas/Upload'
+        fence:
+          $ref: '#/components/schemas/AttachmentFence'
+        request_hash:
+          type: string
+          contentEncoding: base64
+      required:
+      - upload
+      - fence
+      - request_hash
+      additionalProperties: false
+    Inspection:
+      type: object
+      properties:
+        session:
+          $ref: 'identity.openapi.yaml#/components/schemas/SessionCheck'
+        asset_ids:
+          type: array
+          maxItems: 10
+          items: *id002
+      required:
+      - session
+      - asset_ids
+      additionalProperties: false
+    Inspected:
+      type: object
+      properties:
+        items:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            properties:
+              asset_id: *id002
+              state:
+                type: string
+                enum:
+                - READY
+                - STORED
+                - VERIFYING
+                - PROCESSING
+                - FAILED
+            required:
+            - asset_id
+            - state
+            additionalProperties: false
+      required:
+      - items
+      additionalProperties: false
+  responses:
+    HeadError:
+      description: Статус и заголовки ошибки соответствуют GET того же ресурса. Ответ HEAD всегда без тела.
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          schema:
+            type: string
+    Problem:
+      description: Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса,
+        401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает
+        отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410,
+        для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка
+        проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус
+        500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса.
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            format: uuid
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+security:
+- Workload: []

@@ -1,0 +1,304 @@
+specification {
+    color violet #7C3AED
+    color teal #0D9488
+
+    element frontend {
+        style {
+            shape browser
+            color violet
+            icon tech:react
+        }
+    }
+
+    element service {
+        style {
+            color blue
+            icon tech:go
+        }
+    }
+
+    element storage {
+        style {
+            shape storage
+            color teal
+            icon tech:postgresql
+        }
+    }
+
+    element broker {
+        style {
+            shape queue
+            color amber
+            icon tech:nats-icon
+        }
+    }
+
+    element external {
+        style {
+            color gray
+        }
+    }
+
+    element system {
+        style {
+            color violet
+            icon bootstrap:globe
+        }
+    }
+
+    relationship request {
+        line solid
+        color slate
+    }
+
+    relationship event {
+        line dashed
+        color amber
+    }
+}
+model {
+    planet = system 'Memory Planet' {
+        web = frontend 'Web' {
+            technology 'React / TypeScript / MapLibre GL'
+            description 'Показывает карту и библиотеку, отправляет записи и файлы. M1 измеряет всё действие пользователя.'
+        }
+
+        web_bff = service 'web-bff' {
+            technology 'Go / HTTP'
+            description 'Проверяет сеанс и направляет запрос сервису. M2 измеряет статус и длительность HTTP-ответа.'
+        }
+
+        identity = service 'identity' {
+            technology 'Go / HTTP / workers'
+            description 'Управляет аккаунтами и сеансами, выдаёт токены. M3 измеряет работу API и фоновых заданий.'
+        }
+
+        memories = service 'memories' {
+            technology 'Go / HTTP / workers'
+            description 'Хранит записи, альбомы и права доступа. M4 измеряет API, SQL и задания журнала.'
+        }
+
+        media = service 'media' {
+            technology 'Go / FFmpeg / libvips / workers'
+            description 'Резервирует место, хранит и обрабатывает файлы. M5 измеряет API, S3 и фоновые задания.'
+        }
+
+        discovery = service 'discovery' {
+            technology 'Go / HTTP / worker'
+            description 'Ищет места и кандидатов для карты. M6 измеряет API и задержку обновления индекса.'
+        }
+
+        privacy_journal = service 'privacy-journal' {
+            technology 'Go / HTTP / AEAD'
+            description 'Записывает зашифрованные ограничения доступа. M7 измеряет приём записи и fsync.'
+            icon bootstrap:shield-lock
+        }
+
+        identity_db = storage 'identity-db' {
+            technology 'PostgreSQL 18'
+            description 'Хранит аккаунты и сеансы по шардам. В M8 postgres_exporter снимает показатели базы.'
+        }
+
+        memories_db = storage 'memories-db' {
+            technology 'PostgreSQL 18 / PostGIS'
+            description 'Хранит записи и права по владельцу. В M9 postgres_exporter снимает показатели базы.'
+        }
+
+        media_db = storage 'media-db' {
+            technology 'PostgreSQL 18'
+            description 'Хранит квоты, загрузки и задания обработки. В M10 postgres_exporter снимает показатели базы.'
+        }
+
+        discovery_db = storage 'discovery-db' {
+            technology 'PostgreSQL 18 / PostGIS'
+            description 'Хранит пространственный индекс для карты. В M11 postgres_exporter снимает показатели базы.'
+        }
+
+        garage = storage 'garage' {
+            technology 'Garage / S3'
+            description 'Хранит оригиналы и версии файлов. M12 проверяет чтение и целостность объектов.'
+            icon bootstrap:hdd-stack
+        }
+
+        nats = broker 'nats' {
+            technology 'NATS JetStream'
+            description 'Сохраняет события до доставки получателям. M13 читает состояние очередей через API JetStream.'
+        }
+
+        journal_disk = storage 'journal-disk' {
+            technology 'Реплицированные тома / mTLS'
+            description 'Хранит зашифрованные ограничения и квитанции. M14 проверяет целостность и свободное место.'
+            icon bootstrap:device-hdd
+        }
+
+        redis = storage 'redis' {
+            technology 'Redis'
+            description 'Кэширует кандидатов индекса по владельцу и редакции. В M15 redis_exporter снимает показатели кэша.'
+            icon tech:redis
+        }
+    }
+
+    cdn = external 'cdn' {
+        technology 'HTTPS / CDN'
+        description 'Кэширует публичные файлы и тайлы. В M16 адаптер получает метрики через API провайдера.'
+        icon bootstrap:cloud
+    }
+
+    openfreemap = external 'OpenFreeMap' {
+        technology 'HTTPS / векторные тайлы'
+        description 'Отдаёт тайлы с выделенного источника. M17 измеряет запросы к источнику на стороне Memory Planet.'
+        icon bootstrap:map
+    }
+
+    photon = external 'Photon' {
+        technology 'HTTPS / JSON'
+        description 'Ищет адреса и заведения по названию. M18 измеряет исходящие запросы Discovery.'
+        icon bootstrap:search
+    }
+
+    smtp = external 'SMTP' {
+        technology 'SMTP / STARTTLS'
+        description 'Принимает письма подтверждения и восстановления. M19 измеряет отправку из Identity.'
+        icon bootstrap:envelope
+    }
+
+    planet.web .request planet.web_bff '1. HTTPS / JSON' {
+        description 'Передаёт сеанс и запросы пользователя к публичному API.'
+    }
+
+    planet.web_bff .request planet.identity '2. HTTPS / mTLS' {
+        description 'Проверяет сеанс и получает токен для вызова сервиса.'
+    }
+
+    planet.web_bff .request planet.memories '3. HTTPS / mTLS' {
+        description 'Запрашивает карту, библиотеку и операции с воспоминаниями.'
+    }
+
+    planet.web_bff .request planet.media '4. HTTPS / mTLS' {
+        description 'Запрашивает подписанные ссылки, состояние загрузок и выдачу файлов.'
+    }
+
+    planet.web_bff .request planet.discovery '5. HTTPS / mTLS' {
+        description 'Ищет города и места для выбора координат.'
+    }
+
+    planet.memories .request planet.identity '6. HTTPS / mTLS' {
+        description 'Проверяет статусы читателя и владельцев.'
+    }
+
+    planet.media .request planet.identity '7. HTTPS / mTLS' {
+        description 'Проверяет сеанс и полномочия для операции с файлом.'
+    }
+
+    planet.memories .request planet.discovery '8. HTTPS / mTLS' {
+        description 'Получает кандидатов для видимой области и нужной редакции.'
+    }
+
+    planet.memories .request planet.media '9. HTTPS / mTLS' {
+        description 'Подготавливает вложение, сверяет файлы и читает результат обработки.'
+    }
+
+    planet.media .request planet.memories '10. HTTPS / mTLS' {
+        description 'Проверяет связь файла с записью и право на загрузку или чтение.'
+    }
+
+    planet.identity .request planet.identity_db '11. PostgreSQL / TLS' {
+        description 'Сверяет сеанс и состояние аккаунта на нужном шарде.'
+    }
+
+    planet.memories .request planet.memories_db '12. PostgreSQL / TLS' {
+        description 'Читает и меняет записи, права и состояние команд.'
+    }
+
+    planet.media .request planet.media_db '13. PostgreSQL / TLS' {
+        description 'Резервирует квоту и обновляет состояние загрузок, файлов и заданий.'
+    }
+
+    planet.discovery .request planet.discovery_db '14. PostgreSQL / TLS' {
+        description 'Ищет точки и применяет изменения пространственного индекса.'
+    }
+
+    planet.media .request planet.garage '15. S3 / HTTPS' {
+        description 'Открывает, завершает и отменяет сессии загрузки. Читает файлы.'
+    }
+
+    planet.web .request planet.garage '16. S3 / HTTPS / подписанный PUT' {
+        description 'Загружает части по временным подписанным ссылкам.'
+    }
+
+    planet.memories .event planet.nats '17. NATS / TLS / PubAck' {
+        description 'Публикует изменения записей, доступа и связи с вложениями.'
+    }
+
+    planet.media .event planet.nats '18. NATS / TLS / PubAck' {
+        description 'Сообщает о готовности файла.'
+    }
+
+    planet.identity .event planet.nats '19. NATS / TLS / PubAck' {
+        description 'Публикует изменения состояния аккаунта.'
+    }
+
+    planet.nats .event planet.discovery '20. NATS / pull / explicit ACK' {
+        description 'Доставляет события о редакциях для обновления индекса.'
+    }
+
+    planet.nats .event planet.memories '21. NATS / pull / explicit ACK' {
+        description 'Доставляет события о готовых файлах.'
+    }
+
+    planet.nats .event planet.media '22. NATS / pull / explicit ACK' {
+        description 'Доставляет события о связи файла с воспоминанием.'
+    }
+
+    planet.memories .request planet.privacy_journal '23. HTTPS / mTLS' {
+        description 'Записывает ограничения доступа и ждёт квитанцию.'
+    }
+
+    planet.privacy_journal .request planet.journal_disk '24. mTLS / append / fsync' {
+        description 'Сохраняет зашифрованную запись и подтверждает запись на диск.'
+    }
+
+    planet.identity .request planet.privacy_journal '25. HTTPS / mTLS' {
+        description 'Записывает ограничения, связанные с аккаунтом.'
+    }
+
+    planet.media .request planet.privacy_journal '26. HTTPS / mTLS' {
+        description 'Записывает ограничения, связанные с файлами.'
+    }
+
+    planet.discovery .request planet.redis '27. RESP / TLS' {
+        description 'Читает и сохраняет список кандидатов карты.'
+    }
+
+    planet.web .request cdn '28. HTTPS' {
+        description 'Запрашивает публичные тайлы и статические файлы.'
+    }
+    cdn .request openfreemap '29. HTTPS' {
+        description 'Получает публичный тайл при промахе кэша.'
+    }
+
+    planet.discovery .request photon '30. HTTPS / JSON' {
+        description 'Ищет адреса и заведения по названию.'
+    }
+
+    planet.identity .request smtp '31. SMTP / STARTTLS' {
+        description 'Отправляет письма подтверждения и восстановления.'
+    }
+
+    planet.discovery .request planet.memories '32. HTTPS / mTLS / projection delta' {
+        description 'Получает изменившиеся точки и текущую редакцию индекса.'
+    }
+}
+views {
+    view containers {
+        title 'Memory Planet — контейнеры и связи'
+        include planet.*, cdn, openfreemap, photon, smtp
+        autoLayout LeftRight
+    }
+
+    view application {
+        title 'Пользовательский путь'
+        include planet.web, planet.web_bff, planet.identity, planet.memories, planet.media, planet.discovery, planet.privacy_journal
+        autoLayout LeftRight
+    }
+}
