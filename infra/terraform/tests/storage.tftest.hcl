@@ -1,4 +1,4 @@
-# Evaluate the actual bucket policy JSON without any S3 requests.
+# Проверка фактического JSON политик бакетов без запросов к S3.
 mock_provider "selectel" {}
 mock_provider "selectel" { alias = "regional" }
 mock_provider "openstack" {}
@@ -47,7 +47,7 @@ run "purpose_scoped_storage_policies" {
       length([for rule in policy.Statement : rule if rule.Sid == "DenyUnencryptedTransport" && rule.Effect == "Deny" && rule.Principal == "*" && rule.Condition.Bool["aws:SecureTransport"] == "false"]) == 1 &&
       alltrue([for rule in policy.Statement : rule.Effect != "Allow" || rule.Principal.AWS == [var.s3_user_ids.manager] || !contains(rule.Action, "s3:*")])
     )])
-    error_message = "Every bucket must deny HTTP; only its storage manager may receive unrestricted S3 actions."
+    error_message = "Каждый бакет должен запрещать HTTP. Неограниченные действия S3 разрешены только пользователю управления этим хранилищем."
   }
   assert {
     condition = (
@@ -55,7 +55,7 @@ run "purpose_scoped_storage_policies" {
       length([for rule in jsondecode(aws_s3_bucket_policy.witness.policy).Statement : rule if rule.Sid == "AllowWitnessAppend" && rule.Principal.AWS == [var.s3_user_ids.witness_runtime] && rule.Action == ["s3:PutObject"] && rule.Condition.StringEquals["s3:if-none-match"] == "*" && toset(rule.Resource) == toset([for suffix in ["events/*", "nodes/*", "certificates/*"] : "arn:aws:s3:::memoryplanet-offline-dev-journal-witness/privacy-witness/${var.journal_ledger_id}/${suffix}"])]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.witness.policy).Statement : rule if rule.Sid == "DenyUnconditionalWitnessWrite" && rule.Effect == "Deny" && rule.Condition.Null == { "s3:if-match" = "true", "s3:if-none-match" = "true" }]) == 1
     )
-    error_message = "Live append must not control catalogue epochs or bypass conditional object writes."
+    error_message = "Рабочая запись событий не должна позволять менять эпохи каталога или обходить условную запись объектов."
   }
   assert {
     condition = (
@@ -63,7 +63,7 @@ run "purpose_scoped_storage_policies" {
       length([for rule in jsondecode(aws_s3_bucket_policy.backup.policy).Statement : rule if rule.Sid == "AllowPostgresBackupObjects" && rule.Resource == ["arn:aws:s3:::memoryplanet-offline-dev-backup/postgres/*"]]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.annual.policy).Statement : rule if rule.Sid == "AllowAnnualExport" && rule.Condition.StringEquals["s3:if-none-match"] == "*" && rule.Principal.AWS == [var.s3_user_ids.annual_writer] && rule.Action == ["s3:PutObject"] && rule.Resource == ["arn:aws:s3:::memoryplanet-offline-dev-journey-annual/journey-annual/*"]]) == 1
     )
-    error_message = "CORS, database copies and annual sums must have separate actions and object prefixes."
+    error_message = "Для CORS, копий баз и годовых итогов нужны отдельные действия и префиксы объектов."
   }
   assert {
     condition = (
@@ -72,7 +72,7 @@ run "purpose_scoped_storage_policies" {
       length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "AllowWarmReplicaInventory" && contains(rule.Action, "s3:ListBucket")]) == 1 &&
       length([for rule in jsondecode(aws_s3_bucket_policy.replica.policy).Statement : rule if rule.Sid == "DenyWarmReplicaErase" && rule.Effect == "Deny" && toset(rule.Action) == toset(["s3:DeleteObject", "s3:DeleteObjectVersion"])]) == 1
     )
-    error_message = "Warm copies require scoped writes, explicit inventory and deletion denial."
+    error_message = "Для тёплых копий нужны ограниченные права записи, явная сверка состава и запрет удаления."
   }
   assert {
     condition = (
@@ -84,7 +84,7 @@ run "purpose_scoped_storage_policies" {
       aws_s3_bucket_versioning.replica.versioning_configuration[0].status == "Enabled" &&
       length(toset(values(local.storage_buckets))) == 5
     )
-    error_message = "Five distinct versioned buckets must retain their data on ordinary resource removal."
+    error_message = "Пять отдельных бакетов с версионированием должны сохранять данные при обычном удалении ресурсов."
   }
 }
 run "missing_identities_block_bucket_policies" {
@@ -131,7 +131,7 @@ run "separate_map_origin" {
         rule.Condition.StringEquals["s3:if-none-match"] == "*"
       ]) == 1
     )
-    error_message = "The CDN can only read map releases; the uploader can create new objects without overwriting existing ones."
+    error_message = "CDN разрешено только читать выпуски карты. Пользователь загрузки может создавать объекты без замены существующих."
   }
 }
 
@@ -164,7 +164,7 @@ run "old_storage_writers_can_be_fenced" {
         toset(rule.Resource) == toset([local.storage_arns[bucket], "${local.storage_arns[bucket]}/*"]) &&
         rule.Principal.AWS == [local.source_writers[bucket]]
     ]) == 1])
-    error_message = "The retired credentials must be denied at each bucket, including formerly signed requests."
+    error_message = "Старые учётные данные должны блокироваться на каждом бакете, включая ранее подписанные запросы."
   }
   assert {
     condition = alltrue([for policy in [
@@ -173,7 +173,7 @@ run "old_storage_writers_can_be_fenced" {
       ] : length([for rule in policy.Statement : rule
         if rule.Sid == "DenySourceWriter" && contains(try(tolist(rule.Principal.AWS), []), var.s3_user_ids.recovery)
     ]) == 0])
-    error_message = "Fencing a retired writer must preserve the separate read-only recovery identity."
+    error_message = "Запрет записи для старого узла должен сохранять отдельный доступ только для чтения при восстановлении."
   }
 }
 
@@ -205,6 +205,6 @@ run "capacity_buckets_have_independent_space_and_the_same_policy" {
         if rule.Sid == "ReadPublishedMap" && endswith(rule.Resource[0], "-map-origin-63/releases/*")
       ]) == 1
     )
-    error_message = "Every physical slot needs its own ARN and inherited policy constraints."
+    error_message = "Каждому физическому слоту нужны собственный ARN и унаследованные ограничения политики."
   }
 }

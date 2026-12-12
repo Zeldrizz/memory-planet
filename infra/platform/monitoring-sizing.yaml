@@ -1,11 +1,11 @@
-# Preliminary planning envelopes; validate against TSDB head and scrape samples.
-# HA replicas contain the same series. They do not divide ingestion or storage.
+# Предварительные оценки для планирования. Их нужно сверить с активными рядами TSDB и результатами сбора.
+# Отказоустойчивые реплики содержат одинаковые ряды. Нагрузка сбора и хранения между ними не делится.
 scrapeIntervalSeconds: 15
 retentionDays: 7
 statusValuesPerRoute: 32
 httpHistogramSeries: 14
 otherSeriesPerProcess: 1500
-# Includes matched HEAD, unmatched methods and dynamic route headroom.
+# Учтены HEAD, неизвестные методы и запас для динамических маршрутов.
 routeMethodPairs:
   web-bff: 192
   identity: 80
@@ -14,18 +14,18 @@ routeMethodPairs:
   discovery: 32
   archives: 64
   privacy-journal: 32
-# Five transaction outcomes, 10 finite buckets + Inf + sum + count,
-# three pool states + connection limit + shard admission. Four global gauges.
+# Пять исходов транзакции, десять конечных границ гистограммы, +Inf, сумма и количество.
+# Три состояния пула, лимит соединений и допуск на шард. Четыре общие метрики.
 shardBaseSeries: 23
 routerGlobalSeries: 4
-# prepare, inspect, COMMIT, ABORT: eight outcomes + 13 histogram series.
+# Для prepare, inspect, COMMIT и ABORT учтены восемь исходов и 13 рядов гистограммы.
 preparedSeriesPerShard: 84
 preparedOwners: [memories]
-# Headroom for container/node metrics, CNPG and the rest of the platform.
+# Запас для метрик контейнеров, узлов, CloudNativePG и остальных компонентов платформы.
 seriesPerNode: 4000
 seriesPerPostgresInstance: 2000
 otherPlatformSeries: 300000
-# Author estimates; none of these numbers is a throughput measurement.
+# Инженерные оценки. Эти значения не подтверждены замером пропускной способности.
 headBytesPerSeries: 4096
 memoryChurnFactor: '1.25'
 queryReserveGiB: 8

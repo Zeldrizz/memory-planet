@@ -15,7 +15,7 @@ provider "openstack" {
   region      = var.region
 }
 
-# Провайдер AWS используется только как клиент совместимого S3 API Selectel.
+# Провайдер AWS используется как клиент совместимого S3 API Selectel.
 provider "aws" {
   alias                       = "primary"
   region                      = "ru-6"

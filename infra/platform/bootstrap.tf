@@ -19,8 +19,8 @@ locals {
   ]
 }
 
-# Successful Jobs, rather than the existence of Cluster CRs, establish that
-# every primary accepts its migration login and has the expected schema.
+# Успешное завершение Job подтверждает, что каждый основной узел принимает
+# учётную запись миграций и содержит ожидаемую схему.
 resource "helm_release" "database_bootstrap" {
   count            = var.deploy_workloads ? 1 : 0
   name             = "memoryplanet-database-bootstrap"

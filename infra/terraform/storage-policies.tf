@@ -36,8 +36,8 @@ locals {
       Resource  = [arn, "${arn}/*"]
     }
   ] }
-  # Keep the denial at the bucket, including requests using already issued
-  # presigned URLs. Operator/recovery credentials have a separate identity.
+  # Запрет действует на уровне бакета, включая уже выданные подписанные
+  # ссылки. Для операторов и восстановления используются отдельные учётные данные.
   source_writers = {
     media   = local.storage_users.media
     replica = local.storage_users.replication_writer
@@ -187,8 +187,8 @@ locals {
           Resource  = ["${local.witness_prefix}/*"]
         },
         {
-          # S3 returns a missing object's 404 only to a caller allowed to list
-          # its bucket. There are no user files or other ledgers in this bucket.
+          # S3 возвращает 404 для отсутствующего объекта только при наличии права просмотра
+          # бакета. Здесь нет пользовательских файлов и других журналов.
           Sid       = "AllowWitnessMissingObjectChecks"
           Effect    = "Allow",
           Principal = { AWS = [local.storage_users.witness_runtime, local.storage_users.witness_control, local.storage_users.recovery] },

@@ -1,5 +1,5 @@
-# A separate region, network, master group and Cinder volume. ru-1a/b/c
-# belong to one availability zone; MULTI_AZ is only used by the ru-6 cluster.
+# Отдельные регион, сеть, плоскость управления и том Cinder. Сегменты ru-1a/b/c
+# относятся к одной зоне доступности. Режим MULTI_AZ используется только в кластере ru-6.
 resource "openstack_networking_network_v2" "regional" {
   provider       = openstack.regional
   name           = "memoryplanet-${var.environment}-regional"
@@ -95,13 +95,13 @@ resource "selectel_mks_nodegroup_v1" "regional" {
 resource "openstack_networking_floatingip_v2" "journal" {
   count       = var.environment == "dev" ? 1 : 0
   pool        = data.openstack_networking_network_v2.external.name
-  description = "mTLS journal ru-6 memoryplanet-${var.environment}"
+  description = "Журнал mTLS ru-6 memoryplanet-${var.environment}"
 }
 
 resource "openstack_networking_floatingip_v2" "regional_journal" {
   provider    = openstack.regional
   pool        = data.openstack_networking_network_v2.regional_external.name
-  description = "mTLS journal ru-1 memoryplanet-${var.environment}"
+  description = "Журнал mTLS ru-1 memoryplanet-${var.environment}"
 }
 
 output "regional_cluster_id" {
@@ -143,7 +143,7 @@ resource "selectel_mks_nodegroup_v1" "regional_sql_restore" {
   }
 }
 
-# Preserve the original dev port identity when the resource gains a count.
+# При добавлении count сохраняется исходный адрес ресурса порта dev в состоянии Terraform.
 moved {
   from = openstack_networking_floatingip_v2.journal
   to   = openstack_networking_floatingip_v2.journal[0]

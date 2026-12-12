@@ -1,6 +1,6 @@
 locals {
-  # Keep each group within the documented 15-node limit. Larger workload
-  # pools use several equally configured groups in the same failure domain.
+  # Каждая группа ограничена 15 узлами. Для больших пулов в одной зоне
+  # создаётся несколько групп с одинаковыми параметрами.
   group_parts = flatten([
     for pair in setproduct(keys(var.node_groups), var.zones) : [
       for part in range(ceil(var.node_groups[pair[0]].nodes_per_zone / 15)) :

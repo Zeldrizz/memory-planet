@@ -3,7 +3,7 @@ kubeconfig_path        = "~/.kube/memoryplanet-prod.yaml"
 kube_context           = "memoryplanet-prod"
 monitoring_values_file = "monitoring-values-prod.yaml"
 ingress_ip             = "192.0.2.20"
-# TEST-NET-2. The real platform_network_inputs file overrides these addresses.
+# Адреса TEST-NET-2. При запуске их заменяет файл platform_network_inputs.
 additional_ingress_ips = [
   "198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5", "198.51.100.6",
   "198.51.100.7", "198.51.100.8", "198.51.100.9", "198.51.100.10", "198.51.100.11", "198.51.100.12",

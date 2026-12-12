@@ -38,9 +38,9 @@ variables {
 }
 run "separate_regional_clusters_and_volumes" {
   command = plan
-  # Optional non-computed query attributes cannot be populated by provider
-  # mocks. Scope these plans to the two real cluster/network dependency graphs;
-  # floating-IP and bucket API behavior remains an independent cloud check.
+  # Подменённые провайдеры не заполняют необязательные атрибуты запросов.
+  # Проверяются графы зависимостей двух кластеров и сетей.
+  # Работа API публичных IP и бакетов проверяется отдельно в облаке.
   plan_options {
     target = [selectel_mks_cluster_v1.application, selectel_mks_nodegroup_v1.regional]
   }
@@ -49,7 +49,7 @@ run "separate_regional_clusters_and_volumes" {
       !openstack_networking_subnet_v2.workers.enable_dhcp &&
       !openstack_networking_subnet_v2.regional.enable_dhcp
     )
-    error_message = "Managed Kubernetes requires DHCP to be disabled on both pre-created subnets."
+    error_message = "Для управляемого Kubernetes DHCP должен быть выключен в обеих заранее созданных подсетях."
   }
   assert {
     condition = (
@@ -60,14 +60,14 @@ run "separate_regional_clusters_and_volumes" {
       selectel_mks_nodegroup_v1.regional.nodes_count == 2 &&
       selectel_mks_nodegroup_v1.regional.volume_type == "fast.ru-1a"
     )
-    error_message = "Regional resources must use their own API version catalogue and supported disk type."
+    error_message = "Региональные ресурсы должны использовать собственный список версий API и поддерживаемый тип диска."
   }
 }
 run "production_secondary_is_not_multi_az" {
   command = plan
-  # Optional non-computed query attributes cannot be populated by provider
-  # mocks. Scope these plans to the two real cluster/network dependency graphs;
-  # floating-IP and bucket API behavior remains an independent cloud check.
+  # Подменённые провайдеры не заполняют необязательные атрибуты запросов.
+  # Проверяются графы зависимостей двух кластеров и сетей.
+  # Работа API публичных IP и бакетов проверяется отдельно в облаке.
   plan_options {
     target = [selectel_mks_cluster_v1.application, selectel_mks_nodegroup_v1.regional]
   }
@@ -84,7 +84,7 @@ run "production_secondary_is_not_multi_az" {
       selectel_mks_nodegroup_v1.regional.ram_mb == 32768 &&
       selectel_mks_nodegroup_v1.regional.availability_zone == "ru-1a"
     )
-    error_message = "Production needs independent regional copies without inventing ru-1 availability zones."
+    error_message = "Для prod нужны независимые региональные копии с учётом того, что сегменты ru-1 относятся к одной зоне доступности."
   }
 }
 
@@ -105,7 +105,7 @@ run "prod_regional_sql_restore_workers" {
         pool.labels["memoryplanet.io/workload"] == "sql-restore"
       ])
     )
-    error_message = "The isolated recovery requires 48 workers across four supported groups."
+    error_message = "Для закрытого восстановления нужны 48 рабочих узлов в четырёх поддерживаемых группах."
   }
 }
 
@@ -127,7 +127,7 @@ run "production_journal_outside_application_zones" {
       openstack_blockstorage_volume_v3.journal_offsite[0].availability_zone == "ru-8a" &&
       openstack_blockstorage_volume_v3.journal_offsite[0].size == 8192
     )
-    error_message = "The prod replica and its volume must be outside all ru-6 failure domains."
+    error_message = "Реплика prod и её том должны находиться вне всех доменов отказа ru-6."
   }
 }
 
@@ -170,7 +170,7 @@ run "prod_public_dns_uses_each_reserved_ingress_address" {
         check.type == "TCP" && check.port == 443
       ])
     )
-    error_message = "Every public address needs an independent health-checked DNS record."
+    error_message = "Каждому публичному адресу нужна отдельная запись DNS с проверкой доступности."
   }
   assert {
     condition = (
@@ -181,6 +181,6 @@ run "prod_public_dns_uses_each_reserved_ingress_address" {
       openstack_networking_subnet_route_v2.storage_regional["s3.ru-1.storage.selcloud.ru"].destination_cidr == "10.90.10.11/32" &&
       openstack_networking_subnet_route_v2.storage_regional["s3.ru-1.storage.selcloud.ru"].next_hop == "10.84.0.10"
     )
-    error_message = "Private S3 endpoints must use scoped routes through the matching global-router gateway."
+    error_message = "Частным адресам S3 нужны точечные маршруты через соответствующие шлюзы Global Router."
   }
 }

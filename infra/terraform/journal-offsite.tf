@@ -1,5 +1,5 @@
-# The production journal's first copy lives outside every ru-6 application AZ.
-# Only this replica uses this server; the second copy remains in the ru-1 MKS.
+# Первая копия журнала prod находится вне всех зон приложения в ru-6.
+# Эта ВМ выделена одной реплике. Вторая копия остаётся в MKS региона ru-1.
 provider "openstack" {
   alias       = "journal_offsite"
   auth_url    = "https://cloud.api.selcloud.ru/identity/v3/"
@@ -57,7 +57,7 @@ resource "openstack_networking_secgroup_v2" "journal_offsite" {
   count       = local.offsite_journal ? 1 : 0
   provider    = openstack.journal_offsite
   name        = local.offsite_name
-  description = "Journal TLS and optional operator SSH"
+  description = "TLS журнала и необязательный SSH-доступ операторов"
 }
 
 resource "openstack_networking_secgroup_rule_v2" "journal_offsite_tls" {

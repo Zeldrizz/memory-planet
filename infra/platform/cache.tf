@@ -1,7 +1,7 @@
 locals {
   cache_chart = "${path.module}/../../deploy/charts/cache"
-  # A local chart's template edits must trigger Helm even if its version and
-  # resource values stay the same. Generated data never contains credentials.
+  # Правки шаблонов локального чарта должны обновлять релиз, даже если версия
+  # и параметры ресурсов остались прежними. Секреты в эти данные не входят.
   cache_template_revision = sha256(join("", concat(
     [for path in ["Chart.yaml", "values.yaml", "values.schema.json"] : filesha256("${local.cache_chart}/${path}")],
     [for path in sort(tolist(fileset(local.cache_chart, "templates/*"))) : filesha256("${local.cache_chart}/${path}") if !endswith(path, "NOTES.txt")]

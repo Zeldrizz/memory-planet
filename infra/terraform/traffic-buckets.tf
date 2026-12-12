@@ -1,5 +1,5 @@
-# Slot zero retains the existing bucket address, and slot numbers are not
-# recycled. Switching routing layouts is a data migration, not a rescale.
+# Слот 0 сохраняет исходный адрес бакета. Номера слотов не используются повторно.
+# Смена схемы маршрутизации требует переноса данных.
 locals {
   media_extra_slots = toset([for slot in range(1, var.media_bucket_slots) : format("%02d", slot)])
   map_extra_slots   = var.map_origin_users == null ? toset([]) : toset([for slot in range(1, var.map_origin_slots) : format("%02d", slot)])

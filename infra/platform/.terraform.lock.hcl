@@ -1,5 +1,5 @@
-# This file is maintained automatically by "terraform init".
-# Manual edits may be lost in future updates.
+# Этот файл автоматически поддерживается командой «terraform init».
+# При следующем обновлении ручные изменения могут быть потеряны.
 
 provider "registry.terraform.io/hashicorp/helm" {
   version     = "3.1.2"
