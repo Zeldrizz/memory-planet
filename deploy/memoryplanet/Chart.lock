@@ -41,5 +41,11 @@ dependencies:
 - name: memoryplanet-service
   repository: file://../charts/service
   version: 0.1.0
-digest: sha256:136945a734806bec8e5e40f7598b012fb65da11be86d9742377b110a35522a42
-generated: "2026-12-07T19:19:39.726359919+03:00"
+- name: memoryplanet-bootstrap
+  repository: file://../charts/bootstrap
+  version: 0.1.0
+- name: memoryplanet-journey-prober
+  repository: file://../charts/journey-prober
+  version: 0.1.0
+digest: sha256:df60b8458e4de2d6e154f24dbdbed13a0a9d7b82a3f449fbe71dc3f030accb3e
+generated: "2026-12-12T19:21:52.210075376+03:00"

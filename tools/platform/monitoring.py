@@ -59,7 +59,7 @@ def estimate(model: dict, profiles: dict, owners: dict, node_count: int) -> dict
         raise ValueError("prepared metrics must match the actual social 2PC owner")
     rows = []
     for name, profile in profiles.items():
-        if not isinstance(profile, dict) or "image" not in profile:
+        if not isinstance(profile, dict) or "image" not in profile or "replicaCount" not in profile:
             continue
         owner = name.split("-", 1)[0]
         shards = int(owners.get(owner, {}).get("shards", 0))

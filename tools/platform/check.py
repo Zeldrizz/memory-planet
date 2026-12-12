@@ -166,7 +166,9 @@ def validate_application(
     parsed: list[dict], chart: Path, values: Path, environment: str
 ) -> None:
     dependencies = yaml.safe_load((chart / "Chart.yaml").read_text())["dependencies"]
-    aliases = {entry["alias"] for entry in dependencies}
+    aliases = {
+        entry["alias"] for entry in dependencies if entry["name"] == "memoryplanet-service"
+    }
     deployments = {d["metadata"]["name"] for d in parsed if d["kind"] == "Deployment"}
     if aliases != deployments:
         raise ValueError("application roles and rendered Deployments differ")

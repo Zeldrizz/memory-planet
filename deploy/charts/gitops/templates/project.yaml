@@ -11,6 +11,10 @@ spec:
       namespace: memoryplanet-app
     - server: https://kubernetes.default.svc
       namespace: istio-ingress
+    {{- if .Values.runtime.journey.enabled }}
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    {{- end }}
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: "", kind: Service}
@@ -19,6 +23,11 @@ spec:
     - {group: autoscaling, kind: HorizontalPodAutoscaler}
     - {group: policy, kind: PodDisruptionBudget}
     - {group: batch, kind: CronJob}
+    - {group: batch, kind: Job}
+    {{- if .Values.runtime.journey.enabled }}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}
+    {{- end }}
     - {group: networking.k8s.io, kind: NetworkPolicy}
     - {group: monitoring.coreos.com, kind: ServiceMonitor}
     - {group: networking.istio.io, kind: Gateway}

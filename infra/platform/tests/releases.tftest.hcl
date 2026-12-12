@@ -19,12 +19,12 @@ variables {
 run "foundation_before_credentials" {
   command = plan
   assert {
-    condition     = length(helm_release.gitops) == 0 && length(helm_release.data) == 0 && length(helm_release.database_bootstrap) == 0
+    condition     = length(helm_release.gitops) == 0 && length(helm_release.data) == 0
     error_message = "Первоначальная установка основы платформы не должна запускать хранилища и приложение."
   }
 }
 
-run "prepare_data_without_git_access" {
+run "prepare_storage_without_git_access" {
   command = plan
   variables {
     deploy_workloads = true
@@ -34,10 +34,10 @@ run "prepare_data_without_git_access" {
     condition = (
       helm_release.argocd.namespace == "argocd" &&
       helm_release.argocd.wait_for_jobs &&
-      length(helm_release.database_bootstrap) == 1 &&
+      length(helm_release.data) == 1 &&
       length(helm_release.gitops) == 0
     )
-    error_message = "Без указания ветки или коммита можно подготовить данные, но нельзя запускать приложение."
+    error_message = "Без указания ветки или коммита можно поднять хранилища, но нельзя запускать приложение."
   }
 }
 
@@ -51,6 +51,28 @@ run "reject_ambiguous_revision" {
   command = plan
   variables { gitops_revision = "HEAD" }
   expect_failures = [var.gitops_revision]
+}
+
+run "initial_placement_requires_pinned_commit" {
+  command = plan
+  variables {
+    deploy_workloads     = true
+    initialize_placement = true
+  }
+  expect_failures = [var.initialize_placement]
+}
+
+run "initial_placement" {
+  command = plan
+  variables {
+    deploy_workloads     = true
+    initialize_placement = true
+    gitops_revision      = "0123456789abcdef0123456789abcdef01234567"
+  }
+  assert {
+    condition     = yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.initializePlacement
+    error_message = "При первом запуске Argo CD должен подготовить пустые базы."
+  }
 }
 
 run "development_release_inputs" {
@@ -68,19 +90,19 @@ run "development_release_inputs" {
     condition = (
       yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.repository == "registry.example.test/team/memory-planet-discovery" &&
       !can(yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.image.tag) &&
-      yamldecode(helm_release.database_bootstrap[0].values[1]).owners.discovery.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.registry == "registry.example.test/team" &&
       yamldecode(helm_release.data[0].values[1]).nats.bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4" &&
       yamldecode(helm_release.cache_config[0].values[1]).bootstrap.image == "registry.example.test/team/memory-planet-discovery:2.3.4"
     )
-    error_message = "Тег сервисов выбирается в Git. Миграции и подготовка брокера и кэша используют образ Discovery из параметров платформы."
+    error_message = "Тег сервисов выбирается в Git. Миграции используют тот же реестр, что и сервисы. Образы для подготовки брокера и кэша задаёт платформа."
   }
   assert {
     condition = (
       yamldecode(helm_release.gitops[0].values[0]).runtime.discovery.env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
       yamldecode(helm_release.gitops[0].values[0]).runtime["discovery-projector"].env.MP_GEONAMES_SHA256 == var.geodata_sha256 &&
-      yamldecode(helm_release.geodata_bootstrap[0].values[1]).geodata.sha256 == var.geodata_sha256 &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.geodata.sha256 == var.geodata_sha256 &&
       yamldecode(helm_release.gitops[0].values[0]).runtime["web-bff"].env.MP_PUBLIC_ORIGIN == "https://memories.dev.example.test" &&
-      yamldecode(helm_release.cors_bootstrap[0].values[1]).publicOrigin == "https://memories.dev.example.test" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.publicOrigin == "https://memories.dev.example.test" &&
       yamldecode(helm_release.gitops[0].values[0]).runtime.gateway.credentialSecret == "public-certificate"
     )
     error_message = "Версия справочника, публичный адрес приложения, CORS и сертификат шлюза должны совпадать во всех релизах."
@@ -91,11 +113,11 @@ run "development_release_inputs" {
       yamldecode(helm_release.gitops[0].values[0]).revision == var.gitops_revision &&
       yamldecode(helm_release.gitops[0].values[0]).repository == var.gitops_repository &&
       yamldecode(helm_release.gitops[0].values[0]).environment == "dev" &&
-      helm_release.database_bootstrap[0].wait_for_jobs && helm_release.geodata_bootstrap[0].wait_for_jobs &&
-      helm_release.witness_bootstrap[0].wait_for_jobs && helm_release.cors_bootstrap[0].wait_for_jobs &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.enabled &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.imagePullSecrets[0].name == "registry-credentials" &&
       yamldecode(helm_release.gitops[0].values[0]).runtime["media-codec"].imagePullSecrets[0].name == "registry-credentials"
     )
-    error_message = "Установка должна дожидаться завершения подготовительных Job и передавать доступ к закрытому реестру всем ролям."
+    error_message = "Сервисам и заданиям подготовки нужен доступ к одному реестру."
   }
 }
 
@@ -119,9 +141,9 @@ run "production_uses_one_epoch" {
       yamldecode(helm_release.gitops[0].values[0]).environment == "prod" &&
       yamldecode(helm_release.gitops[0].values[0]).revision == "refs/heads/releases/prod" &&
       length(helm_release.cache_zone_3) == 1 && length(helm_release.cache_bootstrap) == 1 &&
-      yamldecode(helm_release.database_bootstrap[0].values[1]).initializePlacement == false &&
-      yamldecode(helm_release.gitops[0].values[0]).runtime.identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch &&
-      yamldecode(helm_release.gitops[0].values[0]).runtime["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.initializePlacement == false &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.identity.env.MP_RECOVERY_EPOCH == yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.recoveryEpoch &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime["memories-worker"].env.MP_RECOVERY_EPOCH == yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.recoveryEpoch
     )
     error_message = "Приложение и миграции prod должны использовать одну эпоху без повторной инициализации размещения корзин."
   }
@@ -163,11 +185,9 @@ run "journeys_after_verified_accounts" {
   }
   assert {
     condition = (
-      length(helm_release.journey_prober) == 1 &&
-      helm_release.journey_prober[0].namespace == "monitoring" &&
-      yamldecode(helm_release.journey_prober[0].values[1]).configSecret == "verified-control-accounts" &&
-      yamldecode(helm_release.journey_prober[0].values[1]).image.repository == "registry.example.test/team/memory-planet-journey-prober" &&
-      yamldecode(helm_release.journey_prober[0].values[1]).image.tag == "2.3.4"
+      yamldecode(helm_release.gitops[0].values[0]).runtime.journey.enabled &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.journey.configSecret == "verified-control-accounts" &&
+      yamldecode(helm_release.gitops[0].values[0]).runtime.journey.image.repository == "registry.example.test/team/memory-planet-journey-prober"
     )
     error_message = "Явно включённый пробер должен использовать образ выбранного выпуска и Secret с закрытой конфигурацией."
   }
@@ -179,7 +199,7 @@ run "journeys_cannot_precede_application" {
     deploy_workloads      = false
     deploy_journey_prober = true
   }
-  expect_failures = [helm_release.journey_prober]
+  expect_failures = [var.deploy_journey_prober]
 }
 
 run "private_bootstrap_epoch_reaches_every_participant" {
@@ -194,9 +214,7 @@ run "private_bootstrap_epoch_reaches_every_participant" {
         yamldecode(helm_release.gitops[0].values[0]).runtime[role].env.MP_RECOVERY_EPOCH == var.recovery_epoch
       ]) &&
       yamldecode(helm_release.data[0].values[1]).nats.recoveryEpoch == var.recovery_epoch &&
-      yamldecode(helm_release.database_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
-      yamldecode(helm_release.geodata_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch &&
-      yamldecode(helm_release.witness_bootstrap[0].values[1]).recoveryEpoch == var.recovery_epoch
+      yamldecode(helm_release.gitops[0].values[0]).runtime.bootstrap.recoveryEpoch == var.recovery_epoch
     )
     error_message = "Все каталоги SQL, задания миграций, события брокера и роли приложения должны использовать явно выбранную эпоху первоначальной подготовки."
   }

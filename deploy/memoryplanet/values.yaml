@@ -6,3 +6,7 @@ gateway:
   namespace: istio-ingress
   hostname: memoryplanet.example.org
   credentialSecret: memoryplanet-public-tls
+bootstrap:
+  enabled: false
+journey:
+  enabled: false

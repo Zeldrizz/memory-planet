@@ -1,9 +1,12 @@
-{{- if eq .Values.phase "geodata" }}
+{{- if or (eq .Values.phase "release") (eq .Values.phase "geodata") }}
+{{- $image := include "memoryplanet.bootstrap.image" (dict "root" $ "owner" "discovery" "fallback" .Values.owners.discovery.image) }}
 {{- $fingerprint := dict "values" .Values | toJson | sha256sum | trunc 12 }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "%s-%s" .Release.Name $fingerprint }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  name: {{ printf "%s-geodata-%s" .Release.Name $fingerprint }}
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/part-of: memoryplanet
@@ -15,7 +18,6 @@ spec:
   podReplacementPolicy: Failed
   backoffLimit: 3
   activeDeadlineSeconds: 2400
-  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:
@@ -43,7 +45,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: fetch-public-catalogue
-          image: {{ .Values.owners.discovery.image | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
           args:
             - fetch-catalog
@@ -61,7 +63,7 @@ spec:
             - name: work
               mountPath: /tmp
       containers:
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "import-every-primary" "image" .Values.owners.discovery.image "args" (list "import-catalog-shards" "/tmp/cities500.zip" .Values.geodata.sha256)) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "import-every-primary" "image" $image "args" (list "import-catalog-shards" "/tmp/cities500.zip" .Values.geodata.sha256)) | nindent 10 | trim }}
       volumes:
         - name: migration
           secret:

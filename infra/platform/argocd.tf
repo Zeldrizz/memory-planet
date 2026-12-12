@@ -20,3 +20,38 @@ removed {
     destroy = false
   }
 }
+
+removed {
+  from = helm_release.database_bootstrap
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = helm_release.witness_bootstrap
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = helm_release.geodata_bootstrap
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = helm_release.cors_bootstrap
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = helm_release.journey_prober
+  lifecycle {
+    destroy = false
+  }
+}

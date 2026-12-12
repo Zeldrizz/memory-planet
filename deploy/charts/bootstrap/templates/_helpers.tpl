@@ -39,3 +39,12 @@ volumeMounts:
   - name: work
     mountPath: /tmp
 {{- end -}}
+
+{{/* В составе приложения миграции используют образы того же выпуска. */}}
+{{- define "memoryplanet.bootstrap.image" -}}
+{{- if eq .root.Values.phase "release" -}}
+{{- printf "%s/memory-planet-%s:%s" (required "registry" .root.Values.registry) .owner (required "releaseTag" .root.Values.releaseTag) -}}
+{{- else -}}
+{{- .fallback -}}
+{{- end -}}
+{{- end -}}

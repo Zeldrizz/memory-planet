@@ -2,15 +2,19 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: journey-history
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
   annotations:
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
     helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteOnce]
@@ -23,7 +27,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   replicas: 1
   strategy:
@@ -121,7 +127,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
   labels: {app.kubernetes.io/name: journey-prober}
 spec:
   selector: {app.kubernetes.io/name: journey-prober}
@@ -132,7 +140,9 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/name: journey-prober}

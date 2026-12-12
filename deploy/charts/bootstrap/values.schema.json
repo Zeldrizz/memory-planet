@@ -18,12 +18,18 @@
   "properties": {
     "phase": {
       "enum": [
+        "release",
         "databases",
         "witness",
         "geodata",
         "cors"
       ]
     },
+    "releaseTag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+    },
+    "registry": { "type": "string", "minLength": 1 },
     "revision": {
       "type": "string",
       "minLength": 1

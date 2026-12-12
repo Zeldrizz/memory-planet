@@ -43,6 +43,23 @@ locals {
       deploymentRevision = var.bootstrap_revision
     }
     }, {
+    bootstrap = {
+      enabled             = true
+      registry            = var.image_registry
+      imagePullSecrets    = local.image_pull_secrets
+      publicOrigin        = local.public_origin
+      geodata             = { url = var.geodata_url, sha256 = var.geodata_sha256 }
+      initializePlacement = var.initialize_placement
+      recoveryEpoch       = local.recovery_epoch
+      revision            = var.bootstrap_revision
+    }
+    journey = {
+      enabled            = var.deploy_journey_prober
+      image              = { repository = "${var.image_registry}/memory-planet-journey-prober" }
+      imagePullSecrets   = local.image_pull_secrets
+      configSecret       = var.journey_config_secret
+      deploymentRevision = var.bootstrap_revision
+    }
     privateS3IPv4 = sort(distinct(values(var.private_s3_dns)))
     gateway = {
       enabled          = true
@@ -80,8 +97,7 @@ resource "helm_release" "gitops" {
     helm_release.argocd, helm_release.monitoring, helm_release.ingress_endpoints,
     helm_release.gateway, helm_release.security_profiles,
     helm_release.journal, helm_release.regional_journal,
-    helm_release.database_bootstrap, helm_release.geodata_bootstrap,
-    helm_release.witness_bootstrap, helm_release.cors_bootstrap,
+    helm_release.data,
     helm_release.cache_zone_1, helm_release.cache_zone_3, helm_release.cache_bootstrap
   ]
 }

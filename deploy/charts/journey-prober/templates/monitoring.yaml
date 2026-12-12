@@ -2,7 +2,9 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   jobLabel: app.kubernetes.io/name
   selector:
@@ -16,7 +18,9 @@ apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: journey-prober
-  namespace: {{ .Release.Namespace }}
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   groups:
     - name: memoryplanet-journey-annual

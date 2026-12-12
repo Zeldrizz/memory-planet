@@ -1,9 +1,12 @@
-{{- if eq .Values.phase "witness" }}
+{{- if or (eq .Values.phase "release") (eq .Values.phase "witness") }}
+{{- $image := include "memoryplanet.bootstrap.image" (dict "root" $ "owner" "privacy-journal" "fallback" .Values.witness.image) }}
 {{- $fingerprint := dict "values" .Values | toJson | sha256sum | trunc 12 }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "%s-%s" .Release.Name $fingerprint }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  name: {{ printf "%s-witness-%s" .Release.Name $fingerprint }}
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/part-of: memoryplanet
@@ -14,7 +17,6 @@ spec:
   podReplacementPolicy: Failed
   backoffLimit: 2
   activeDeadlineSeconds: 600
-  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:
@@ -42,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: initialize
-          image: {{ .Values.witness.image | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
           args: [witness-init, --config, /run/keys/witness.json]
           resources:

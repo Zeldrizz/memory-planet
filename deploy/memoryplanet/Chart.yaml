@@ -61,3 +61,13 @@ dependencies:
   alias: archives-worker
   version: 0.1.0
   repository: file://../charts/service
+- name: memoryplanet-bootstrap
+  alias: bootstrap
+  version: 0.1.0
+  repository: file://../charts/bootstrap
+  condition: bootstrap.enabled
+- name: memoryplanet-journey-prober
+  alias: journey
+  version: 0.1.0
+  repository: file://../charts/journey-prober
+  condition: journey.enabled

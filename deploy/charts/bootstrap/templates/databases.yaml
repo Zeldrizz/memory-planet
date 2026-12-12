@@ -1,10 +1,13 @@
-{{- if eq .Values.phase "databases" }}
+{{- if or (eq .Values.phase "release") (eq .Values.phase "databases") }}
 {{- range $owner, $settings := .Values.owners }}
+{{- $image := include "memoryplanet.bootstrap.image" (dict "root" $ "owner" $owner "fallback" $settings.image) }}
 {{- $fingerprint := dict "owner" $owner "values" $.Values | toJson | sha256sum | trunc 12 }}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
   name: {{ printf "%s-%s-%s" $.Release.Name $owner $fingerprint }}
   namespace: {{ $.Release.Namespace }}
   labels:
@@ -17,7 +20,6 @@ spec:
   podReplacementPolicy: Failed
   backoffLimit: 10
   activeDeadlineSeconds: 1800
-  ttlSecondsAfterFinished: 3600
   template:
     metadata:
       labels:
@@ -49,17 +51,17 @@ spec:
       {{- end }}
       {{- if eq $owner "media" }}
       initContainers:
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "schema-and-placement" "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "schema-and-placement" "image" $image "args" (list $command)) | nindent 10 | trim }}
         {{- if $.Values.initializePlacement }}
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "archive-capacity" "image" $settings.image "args" (list "initialize-archive-capacity" ($.Values.archiveCapacityBytes | int64 | toString))) | nindent 10 | trim }}
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-policy" "image" $settings.image "args" (list "initialize-quota-policy")) | nindent 10 | trim }}
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-coordinator" "image" $settings.image "args" (list "initialize-quota-coordinator")) | nindent 10 | trim }}
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "runtime-ready" "image" $settings.image "args" (list "initialize-runtime")) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "archive-capacity" "image" $image "args" (list "initialize-archive-capacity" ($.Values.archiveCapacityBytes | int64 | toString))) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-policy" "image" $image "args" (list "initialize-quota-policy")) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "quota-coordinator" "image" $image "args" (list "initialize-quota-coordinator")) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" "runtime-ready" "image" $image "args" (list "initialize-runtime")) | nindent 10 | trim }}
         {{- end }}
       {{- $command = "initialize-replication" }}
       {{- end }}
       containers:
-        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" (ternary "replication-target" "prepare" (eq $command "initialize-replication")) "image" $settings.image "args" (list $command)) | nindent 10 | trim }}
+        - {{ include "memoryplanet.bootstrap.container" (dict "root" $ "name" (ternary "replication-target" "prepare" (eq $command "initialize-replication")) "image" $image "args" (list $command)) | nindent 10 | trim }}
       volumes:
         - name: migration
           secret:

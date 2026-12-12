@@ -39,7 +39,7 @@ variable "ingress_ip" {
 }
 
 variable "deploy_workloads" {
-  description = "После установки foundation и загрузки приватных Secret разрешает запуск хранилищ и подготовку данных."
+  description = "Разрешает запустить хранилища после установки базовых компонентов и загрузки Secret."
   type        = bool
   default     = false
 }
@@ -70,9 +70,14 @@ variable "recovery_epoch" {
 }
 
 variable "initialize_placement" {
-  description = "Только для первоначального размещения корзин и genesis. После переноса корзин выключается; схемы продолжают обновляться."
+  description = "Первичное размещение корзин допускается только при запуске пустого окружения с фиксированным коммитом."
   type        = bool
-  default     = true
+  default     = false
+
+  validation {
+    condition     = !var.initialize_placement || var.gitops_revision == "" || can(regex("^[0-9a-f]{40}$", var.gitops_revision))
+    error_message = "Для начального размещения укажите SHA коммита. Перед переходом на ветку выключите initialize_placement."
+  }
 }
 
 variable "geodata_url" {
@@ -108,7 +113,7 @@ variable "image_registry" {
 }
 
 variable "image_tag" {
-  description = "Версия образов платформы, заданий подготовки и пробера. Версии сервисов и обработчиков задаются в Git."
+  description = "Версия образов платформы. Для сервисов, миграций и пробера общий тег задаётся в Git."
   type        = string
   default     = "1.0.0"
   validation {
@@ -148,9 +153,14 @@ variable "public_tls_secret" {
 }
 
 variable "deploy_journey_prober" {
-  description = "После запуска приложения и создания Secret с двумя подтвержденными контрольными аккаунтами включает пользовательские проверки."
+  description = "Включает пользовательские проверки после создания Secret с двумя подтверждёнными контрольными аккаунтами."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.deploy_journey_prober || (var.deploy_workloads && var.gitops_revision != "" && !var.initialize_placement)
+    error_message = "Пробер включается после первого выпуска и подготовки контрольных аккаунтов."
+  }
 }
 
 variable "journey_config_secret" {

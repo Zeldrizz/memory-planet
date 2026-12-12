@@ -71,7 +71,7 @@ def check(root: Path) -> list[dict]:
     roles = {
         name
         for name, value in profiles.items()
-        if isinstance(value, dict) and "image" in value
+        if isinstance(value, dict) and "image" in value and "replicaCount" in value
     }
     if roles != model["roles"].keys():
         raise ValueError("planning assumptions must cover every application role")

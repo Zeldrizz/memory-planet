@@ -17,7 +17,7 @@ rules:
     resources: [poddisruptionbudgets]
     verbs: *write
   - apiGroups: [batch]
-    resources: [cronjobs]
+    resources: [cronjobs, jobs]
     verbs: *write
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
@@ -41,7 +41,33 @@ rules:
   - apiGroups: [networking.istio.io]
     resources: [gateways]
     verbs: [create, update, patch, delete]
-{{- range $namespace := list "memoryplanet-app" "istio-ingress" }}
+{{- $namespaces := list "memoryplanet-app" "istio-ingress" }}
+{{- if .Values.runtime.journey.enabled }}
+{{- $namespaces = append $namespaces "monitoring" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: memoryplanet-sync
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [services, serviceaccounts]
+    verbs: &write [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: *write
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *write
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors, prometheusrules]
+    verbs: *write
+{{- end }}
+{{- range $namespace := $namespaces }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

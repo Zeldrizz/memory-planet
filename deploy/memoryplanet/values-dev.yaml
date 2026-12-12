@@ -655,3 +655,28 @@ gateway:
   namespace: istio-ingress
   hostname: memoryplanet.dev.example.org
   credentialSecret: memoryplanet-public-tls
+
+bootstrap:
+  phase: release
+  releaseTag: *releaseTag
+  registry: ghcr.io/zeldrizz
+  initializePlacement: false
+  recoveryEpoch: 593b99ec-fbaf-4a47-a37e-03f7fa04575e
+  archiveCapacityBytes: 2147483648
+  publicOrigin: https://memoryplanet.dev.example.org
+journey:
+  image:
+    tag: *releaseTag
+  controlNamespace: 31efb762-072e-5fb7-aa69-6d3ad4253475
+  deploymentRevision: initial
+  storage:
+    storageClassName: fast-retain
+    size: 1Gi
+  nodeSelector:
+    memoryplanet.io/workload: data
+  resources:
+    requests: {cpu: 50m, memory: 96Mi, ephemeral-storage: 16Mi}
+    limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 32Mi}
+  preparationResources:
+    requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 16Mi}
+    limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 32Mi}

@@ -38,12 +38,13 @@ def application_source(objects: list[dict], inputs: dict) -> dict:
     return spec
 
 
-def check_access(objects: list[dict], manifests: list[dict]) -> None:
+def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> None:
     (project,) = [item["spec"] for item in objects if item["kind"] == "AppProject"]
     namespaces = {item["namespace"] for item in project["destinations"]}
-    if namespaces != {"memoryplanet-app", "istio-ingress"} or project.get(
-        "clusterResourceWhitelist"
-    ):
+    expected = {"memoryplanet-app", "istio-ingress"}
+    if journey:
+        expected.add("monitoring")
+    if namespaces != expected or project.get("clusterResourceWhitelist"):
         raise ValueError("GitOps project exceeds its deployment scope")
     allowed = {(r["group"], r["kind"]) for r in project["namespaceResourceWhitelist"]}
     roles = {
@@ -77,13 +78,84 @@ def check_access(objects: list[dict], manifests: list[dict]) -> None:
             raise ValueError("only the Istio Gateway belongs in istio-ingress")
         # All application kinds use regular Kubernetes resource plurals except Policy.
         resource = kind.lower() + "s" if kind != "NetworkPolicy" else "networkpolicies"
+        verbs = {"create", "patch", "update"}
+        if kind != "PersistentVolumeClaim":
+            verbs.add("delete")
         if not any(
             group in rule["apiGroups"]
             and resource in rule["resources"]
-            and {"create", "patch", "update", "delete"} <= set(rule["verbs"])
+            and verbs <= set(rule["verbs"])
             for rule in roles[namespace]
         ):
             raise ValueError(f"controller cannot sync {namespace}/{kind}")
+
+
+def wave(item: dict) -> int:
+    annotations = item["metadata"].get("annotations", {})
+    return int(annotations.get("argocd.argoproj.io/sync-wave", 0))
+
+
+def check_waves(manifests: list[dict], runtime: dict, tag: str) -> None:
+    jobs = [item for item in manifests if item["kind"] == "Job"]
+    expected = {
+        "identity",
+        "memories",
+        "discovery",
+        "media",
+        "archives",
+        "cors",
+        "geodata",
+        "witness",
+    }
+    accounts = {
+        item["metadata"]["name"]
+        for item in manifests
+        if item["kind"] == "ServiceAccount" and wave(item) == -3
+    }
+    for job in jobs:
+        name = job["metadata"]["name"]
+        stage = name.removeprefix("memoryplanet-").rsplit("-", 1)[0]
+        expected.remove(stage)
+        if (
+            wave(job) != (-1 if stage == "geodata" else -2)
+            or "ttlSecondsAfterFinished" in job["spec"]
+        ):
+            raise ValueError(f"wrong release order or automatic deletion of {name}")
+        pod = job["spec"]["template"]["spec"]
+        if pod["serviceAccountName"] not in accounts:
+            raise ValueError(f"service account must precede {name}")
+        role = {
+            "witness": "privacy-journal",
+            "geodata": "discovery",
+            "cors": "media",
+        }.get(stage, stage)
+        containers = pod.get("initContainers", []) + pod["containers"]
+        image = runtime[role]["image"]["repository"] + ":" + tag
+        if any(c["image"] != image for c in containers):
+            raise ValueError(f"incorrect migration image for {name}")
+        if stage == role:
+            action = "migrate-shards"
+            if runtime["bootstrap"]["initializePlacement"]:
+                action = (
+                    "bootstrap-genesis" if stage == "identity" else "initialize-shards"
+                )
+            if containers[0]["args"] != [action]:
+                raise ValueError(f"unexpected database operation for {name}")
+    if expected:
+        raise ValueError(f"missing release steps: {expected}")
+    checks = [
+        item for item in manifests if item["metadata"]["namespace"] == "monitoring"
+    ]
+    probes = [item for item in checks if item["kind"] == "Deployment"]
+    journey = runtime["journey"]
+    if len(probes) != int(journey["enabled"]) or any(
+        wave(item) != 1 for item in checks
+    ):
+        raise ValueError("journey probe must follow the application")
+    if probes:
+        pod = probes[0]["spec"]["template"]["spec"]
+        if pod["containers"][0]["image"] != journey["image"]["repository"] + ":" + tag:
+            raise ValueError("journey probe must match the release tag")
 
 
 def render_application(
@@ -105,18 +177,26 @@ def render_application(
         [profile, overrides],
         path,
     )
-    check_access(objects, manifests)
+    check_access(objects, manifests, inputs["runtime"]["journey"]["enabled"])
+    check_waves(manifests, inputs["runtime"], values["releaseTag"])
     deployments = {
         item["metadata"]["name"]: item["spec"]["template"]
         for item in manifests
         if item["kind"] == "Deployment"
+        and item["metadata"]["namespace"] == "memoryplanet-app"
     }
     expected = {
         role
         for role, settings in values.items()
-        if isinstance(settings, dict) and "image" in settings
+        if isinstance(settings, dict)
+        and "image" in settings
+        and "replicaCount" in settings
     }
-    if deployments.keys() != expected:
+    if deployments.keys() != expected or any(
+        wave(item)
+        for item in manifests
+        if item["kind"] == "Deployment" and item["metadata"]["name"] in expected
+    ):
         raise ValueError("GitOps deployment roles differ from the selected profile")
     for role, template in deployments.items():
         runtime = inputs["runtime"][role]

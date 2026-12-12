@@ -257,7 +257,7 @@ def public_variables(inputs: Inputs, metadata: dict) -> dict:
     data = inputs.data
     return {
         "recovery_epoch": metadata["recovery_epoch"],
-        "initialize_placement": True,
+        "initialize_placement": False,
         "public_hostname": data["publicHostname"],
         "image_registry": data["imageRegistry"],
         "image_tag": data["imageTag"],
