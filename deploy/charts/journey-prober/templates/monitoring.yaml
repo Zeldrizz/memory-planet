@@ -72,10 +72,12 @@ spec:
         {{- $quantiles := list "0.5" "0.95" "0.99" }}
         {{- range $scenario, $limits := $thresholds }}
         {{- range $index, $limit := $limits }}
+        {{- /* У целых границ Prometheus 3 сохраняет дробную часть в le. */}}
+        {{- $bucket := ternary $limit (printf "%s.0" $limit) (contains "." $limit) }}
         - record: memoryplanet:journey_latency_within_target:ratio1h
           labels: {scenario: {{ $scenario | quote }}, quantile: {{ index $quantiles $index | quote }}, threshold_seconds: {{ $limit | quote }}}
           expr: >-
-            (sum by (scenario) (increase(memoryplanet_journey_seconds_bucket{job="journey-prober",scenario={{ $scenario | quote }},le={{ $limit | quote }}}[1h]))
+            (sum by (scenario) (increase(memoryplanet_journey_seconds_bucket{job="journey-prober",scenario={{ $scenario | quote }},le={{ $bucket | quote }}}[1h]))
             / (sum by (scenario) (increase(memoryplanet_journey_seconds_count{job="journey-prober",scenario={{ $scenario | quote }}}[1h])) > 0))
             and on() (max(up{job="journey-prober"}) == 1)
         {{- end }}

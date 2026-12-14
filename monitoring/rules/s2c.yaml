@@ -23,7 +23,7 @@ spec:
           expr: |
             1 - (
               sum(rate(istio_request_duration_milliseconds_bucket{
-                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le=~"700([.]0)?"
               }[1h]))
               /
               (sum(rate(istio_request_duration_milliseconds_bucket{
@@ -45,7 +45,7 @@ spec:
           expr: |
             1 - (
               sum(rate(istio_request_duration_milliseconds_bucket{
-                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le=~"700([.]0)?"
               }[10m]))
               /
               (sum(rate(istio_request_duration_milliseconds_bucket{
@@ -67,7 +67,7 @@ spec:
           expr: |
             1 - (
               sum(rate(istio_request_duration_milliseconds_bucket{
-                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le=~"700([.]0)?"
               }[2m]))
               /
               (sum(rate(istio_request_duration_milliseconds_bucket{

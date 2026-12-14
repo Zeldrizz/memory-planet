@@ -17,7 +17,7 @@ tests:
         values: '0+500x240'
       - series: 'istio_requests_total{mp_origin="ingress",scenario="other",response_code="503"}'
         values: '0+500x240'
-      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="700"}'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="700.0"}'
         values: '0+81x240'
       - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="+Inf"}'
         values: '0+90x240'
@@ -31,6 +31,35 @@ tests:
       - expr: 'count(ALERTS{alertstate="firing",severity="page",scenario="S2C"})'
         eval_time: 1h
         exp_samples: [{labels: '{}', value: 2}]
+
+  - name: Граница 700 мс в обоих форматах, без соседних бакетов и трафика других сценариев
+    interval: 15s
+    input_series:
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="a",le="700.0"}'
+        values: '0+40x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="a",le="+Inf"}'
+        values: '0+50x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="b",le="700"}'
+        values: '0+49x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="b",le="+Inf"}'
+        values: '0+50x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="a",le="7000.0"}'
+        values: '0+50x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="other",response_code="200",response_flags="-",le="700.0"}'
+        values: '0+500x240'
+    promql_expr_test:
+      - expr: round(mp:s2c_slow_ratio:rate1h * 100)
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 11}]
+      - expr: round(mp:s2c_slow_ratio:rate10m * 100)
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 11}]
+      - expr: round(mp:s2c_slow_ratio:rate2m * 100)
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 11}]
+      - expr: 'count(ALERTS{alertname="MemoryPlanetS2CLatencyBurn",alertstate="firing"})'
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 1}]
 
   - name: Всплеск виден только в коротком окне, затем только в длинном
     interval: 15s
