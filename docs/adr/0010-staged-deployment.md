@@ -152,6 +152,8 @@ fi
 
 python3 deploy/bootstrap/prepare.py initialize \
   --environment prod --directory "$MP_AUTHORITY_DIR"
+python3 deploy/bootstrap/prepare.py prepare-rpc \
+  --environment prod --directory "$MP_AUTHORITY_DIR"
 ```
 
 Перед следующей командой заполняется `MP_INPUTS_FILE`. `fullchain.pem` и `privkey.pem` в примере заданы относительно каталога этого файла; они тоже сохраняются с правами 600. Для prod проверяются цепочка публичного сертификата, имя сервера, соответствие закрытого ключа и срок действия. Dev допускает явно предоставленный локальный сертификат.
@@ -183,7 +185,7 @@ python3 deploy/bootstrap/release.py check \
 Закрытый ключ CA остаётся в каталоге bootstrap и не передаётся репликам. Готовый набор публикуется атомарно. Повтор с теми же входными параметрами сохраняет все байты; отличающийся набор останавливает команду, существующие ключи и Secret не перезаписываются.
 
 После установки foundation нужно загрузить Secret по нужным kubeconfig и контекстам.
-Первый набор содержит секреты приложения, второй — только секреты реплики `ru-1`. Сертификат для `ru-8` нужно установить по инструкции для ВМ. [Размещение реплик](0012-regional-journal-placement.md#подготовка-prod).
+В основной кластер попадают секреты приложения и отдельные сертификаты локальных входов Envoy. В кластер `ru-1` попадают только секреты реплики журнала. Сертификат для `ru-8` нужно установить по инструкции для ВМ. [Размещение реплик](0012-regional-journal-placement.md#подготовка-prod).
 
 ```bash
 terraform -chdir=infra/terraform output -json storage_release_inputs \
@@ -194,6 +196,9 @@ KUBECONFIG="$MP_PRIMARY_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
   --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$KUBE_CONTEXT"
+
+KUBECONFIG="$MP_PRIMARY_KUBECONFIG" python3 deploy/bootstrap/prepare.py apply-rpc \
+  --environment prod --directory "$MP_AUTHORITY_DIR" --context "$KUBE_CONTEXT"
 
 KUBECONFIG="$MP_REGIONAL_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
@@ -244,7 +249,7 @@ terraform -chdir=infra/platform plan \
 terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/gitops-prod.tfplan"
 ```
 
-[Чарт регистрации приложения](../../deploy/charts/gitops/templates/) создаёт проект Argo CD, права контроллера и объект `Application`. Если собрать чарт регистрации только с файлом `values-dev.yaml` или `values-prod.yaml`, автоматическая синхронизация выключена. Её включает Terraform при регистрации, когда передаёт адрес репозитория, ревизию и настройки окружения. Само приложение устанавливает Argo CD. Он получает из Git каталог `deploy/memoryplanet`, передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет полученные манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только объекты `Gateway` Istio. Сам шлюз с подами Envoy по-прежнему устанавливает Terraform.
+[Чарт регистрации приложения](../../deploy/argocd/templates/) создаёт в Argo CD два проекта и два объекта `Application`. Каждый проект отвечает за свой каталог в Git. Права контроллера ограничены ролями Kubernetes. Если собрать чарт регистрации только с файлом `values-dev.yaml` или `values-prod.yaml`, автоматическая синхронизация выключена. Её включает Terraform при регистрации, когда передаёт адрес репозитория, ревизию и настройки окружения. Само приложение устанавливает Argo CD. Он получает из Git каталог `deploy/memoryplanet`, передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет полученные манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только `Gateway` и `Telemetry`. Приложение `memoryplanet-monitoring` доставляет в `monitoring` только `PodMonitor` и `PrometheusRule`. Сам шлюз с подами Envoy по-прежнему устанавливает Terraform.
 
 У [заданий](../../deploy/charts/bootstrap/templates/) и сервисов одно приложение в Argo CD. Контроллер ждёт готовности ресурсов текущей волны, прежде чем начать следующую.
 

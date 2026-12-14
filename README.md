@@ -59,7 +59,7 @@ bash scripts/check-platform.sh
 | `services/`, `pkg/platform/`, `contracts/` | Сервисы, общие протоколы и инфраструктурные библиотеки Go |
 | `web/` | Интерфейс приложения |
 | `deploy/memoryplanet/` | Общий Helm-чарт для четырнадцати ролей приложения и расчёт их ресурсов |
-| [`deploy/charts/gitops/`](deploy/charts/gitops/) | Проект Argo CD, права контроллера и источник приложения в Git |
+| [`deploy/argocd/`](deploy/argocd/) | Проект Argo CD, права контроллера и источник приложения в Git |
 | `deploy/charts/` | Общий чарт роли, хранилища, подготовка, безопасность и сценарный пробер |
 | `infra/terraform/` | Облачные ресурсы; общая конфигурация с dev/prod tfvars |
 | `infra/platform/` | Установка платформы и Argo CD через Helm |

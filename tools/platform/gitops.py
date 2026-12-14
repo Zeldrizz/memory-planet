@@ -6,8 +6,8 @@ import yaml
 
 
 def application_source(objects: list[dict], inputs: dict) -> dict:
-    (app,) = [item for item in objects if item["kind"] == "Application"]
-    (project,) = [item for item in objects if item["kind"] == "AppProject"]
+    (app,) = [item for item in objects if item["kind"] == "Application" and item["metadata"]["name"] == "memoryplanet"]
+    (project,) = [item for item in objects if item["kind"] == "AppProject" and item["metadata"]["name"] == "memoryplanet"]
     spec = app["spec"]
     source = spec["source"]
     policy = spec["syncPolicy"]["automated"]
@@ -38,8 +38,59 @@ def application_source(objects: list[dict], inputs: dict) -> dict:
     return spec
 
 
+
+def check_delivery(objects, spec, manifests):
+    monitors = {
+        item["kind"]: item["spec"]
+        for item in objects
+        if item["metadata"]["name"] == "memoryplanet-monitoring"
+    }
+    app = monitors["Application"]
+    project = monitors["AppProject"]
+    source = app["source"]
+    destination = {"server": "https://kubernetes.default.svc", "namespace": "monitoring"}
+    if (
+        app["project"] != "memoryplanet-monitoring"
+        or source["path"] != "monitoring"
+        or source["directory"] != {"recurse": True, "include": "{scrape/*.yaml,rules/*.yaml}"}
+        or source["repoURL"] != spec["source"]["repoURL"]
+        or source["targetRevision"] != spec["source"]["targetRevision"]
+        or app["destination"] != destination
+        or project["destinations"] != [destination]
+        or project["sourceRepos"] != [source["repoURL"]]
+        or project["clusterResourceWhitelist"]
+        or project["namespaceResourceWhitelist"] != [
+            {"group": "monitoring.coreos.com", "kind": "PodMonitor"},
+            {"group": "monitoring.coreos.com", "kind": "PrometheusRule"},
+        ]
+    ):
+        raise ValueError("Источник или права проекта мониторинга расходятся с настройками доставки")
+    for policy in (app["syncPolicy"], spec["syncPolicy"]):
+        if policy.get("automated") != {"prune": True, "selfHeal": True, "allowEmpty": False}:
+            raise ValueError("Нарушена политика синхронизации Argo CD")
+
+    targets = {
+        item["spec"]["scaleTargetRef"]["name"]
+        for item in manifests
+        if item["kind"] == "HorizontalPodAutoscaler"
+    }
+    ignored = spec.get("ignoreDifferences", [])
+    if (
+        {rule["name"] for rule in ignored} != targets
+        or any(
+            rule["group"] != "apps"
+            or rule["kind"] != "Deployment"
+            or rule["namespace"] != "memoryplanet-app"
+            or rule["jsonPointers"] != ["/spec/replicas"]
+            for rule in ignored
+        )
+        or bool(targets) != ("RespectIgnoreDifferences=true" in spec["syncPolicy"]["syncOptions"])
+    ):
+        raise ValueError("Исключения Argo CD не совпадают с целями HPA")
+
+
 def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> None:
-    (project,) = [item["spec"] for item in objects if item["kind"] == "AppProject"]
+    (project,) = [item["spec"] for item in objects if item["kind"] == "AppProject" and item["metadata"]["name"] == "memoryplanet"]
     namespaces = {item["namespace"] for item in project["destinations"]}
     expected = {"memoryplanet-app", "istio-ingress"}
     if journey:
@@ -66,7 +117,7 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
             }
         ]
     }
-    if bindings != namespaces or roles.keys() != namespaces:
+    if bindings != namespaces | {"monitoring"} or roles.keys() != bindings:
         raise ValueError("missing or unexpected namespace binding for Argo CD")
     for item in manifests:
         group = item["apiVersion"].rpartition("/")[0]
@@ -74,10 +125,13 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
         namespace = item["metadata"]["namespace"]
         if (group, kind) not in allowed or namespace not in namespaces:
             raise ValueError(f"AppProject rejects {namespace}/{kind}")
-        if (namespace == "istio-ingress") != (kind == "Gateway"):
-            raise ValueError("only the Istio Gateway belongs in istio-ingress")
-        # All application kinds use regular Kubernetes resource plurals except Policy.
-        resource = kind.lower() + "s" if kind != "NetworkPolicy" else "networkpolicies"
+        if (namespace == "istio-ingress") != (kind in {"Gateway", "Telemetry"}):
+            raise ValueError("В istio-ingress разрешены только Gateway и Telemetry")
+        resource = {
+            "NetworkPolicy": "networkpolicies",
+            "ServiceEntry": "serviceentries",
+            "Telemetry": "telemetries",
+        }.get(kind, kind.lower() + "s")
         verbs = {"create", "patch", "update"}
         if kind != "PersistentVolumeClaim":
             verbs.add("delete")
@@ -177,6 +231,7 @@ def render_application(
         [profile, overrides],
         path,
     )
+    check_delivery(objects, spec, manifests)
     check_access(objects, manifests, inputs["runtime"]["journey"]["enabled"])
     check_waves(manifests, inputs["runtime"], values["releaseTag"])
     deployments = {

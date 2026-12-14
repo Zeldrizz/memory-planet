@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: memoryplanet-monitoring
+  namespace: {{ .Release.Namespace }}
+spec:
+  sourceRepos: [{{ .Values.repository | quote }}]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: monitoring.coreos.com, kind: PodMonitor}
+    - {group: monitoring.coreos.com, kind: PrometheusRule}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: memoryplanet-monitoring
+  namespace: {{ .Release.Namespace }}
+spec:
+  project: memoryplanet-monitoring
+  source:
+    repoURL: {{ .Values.repository | quote }}
+    targetRevision: {{ .Values.revision | quote }}
+    path: monitoring
+    directory:
+      recurse: true
+      include: '{scrape/*.yaml,rules/*.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+{{ include "memoryplanet.sync" (dict "automated" .Values.automated) }}

@@ -26,7 +26,7 @@ rules:
     resources: [servicemonitors]
     verbs: *write
   - apiGroups: [networking.istio.io]
-    resources: [virtualservices, destinationrules]
+    resources: [virtualservices, destinationrules, serviceentries, envoyfilters]
     verbs: *write
   - apiGroups: [security.istio.io]
     resources: [peerauthentications]
@@ -41,9 +41,9 @@ rules:
   - apiGroups: [networking.istio.io]
     resources: [gateways]
     verbs: [create, update, patch, delete]
-{{- $namespaces := list "memoryplanet-app" "istio-ingress" }}
-{{- if .Values.runtime.journey.enabled }}
-{{- $namespaces = append $namespaces "monitoring" }}
+  - apiGroups: [telemetry.istio.io]
+    resources: [telemetries]
+    verbs: [create, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -51,6 +51,10 @@ metadata:
   name: memoryplanet-sync
   namespace: monitoring
 rules:
+  - apiGroups: [monitoring.coreos.com]
+    resources: [podmonitors, prometheusrules]
+    verbs: [create, update, patch, delete]
+{{- if .Values.runtime.journey.enabled }}
   - apiGroups: [""]
     resources: [services, serviceaccounts]
     verbs: &write [create, update, patch, delete]
@@ -64,10 +68,10 @@ rules:
     resources: [networkpolicies]
     verbs: *write
   - apiGroups: [monitoring.coreos.com]
-    resources: [servicemonitors, prometheusrules]
+    resources: [servicemonitors]
     verbs: *write
 {{- end }}
-{{- range $namespace := $namespaces }}
+{{- range $namespace := list "memoryplanet-app" "istio-ingress" "monitoring" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
