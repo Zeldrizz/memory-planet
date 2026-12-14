@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 TESTS = {
+    "monitoring-kube-prometheus-kube-apiserver-availability.rules": "apiserver",
     "memoryplanet-postgresql": "postgres",
     "journey-prober": "journey",
     "memoryplanet-s2c": "s2c",
@@ -38,13 +39,7 @@ def check_rules(rendered: list, work: Path, command) -> int:
 
     if tested != TESTS.keys():
         raise ValueError(f"В манифестах отсутствуют правила {TESTS.keys() - tested}")
-    upstream = [
-        str(r) for r in specs.values() if not r.with_name("tests.yaml").exists()
-    ]
-    project = [str(r) for r in specs.values() if r.with_name("tests.yaml").exists()]
-    if upstream:
-        command("promtool", "check", "rules", *upstream)
-    command("promtool", "check", "rules", "--lint-fatal", *project)
+    command("promtool", "check", "rules", "--lint-fatal", *map(str, specs.values()))
     for rules in specs.values():
         tests = rules.with_name("tests.yaml")
         if tests.exists():
