@@ -20,8 +20,10 @@ spec:
     - {group: "", kind: Service}
     - {group: "", kind: ServiceAccount}
     - {group: apps, kind: Deployment}
+    {{- if eq .Values.environment "prod" }}
     - {group: autoscaling, kind: HorizontalPodAutoscaler}
     - {group: policy, kind: PodDisruptionBudget}
+    {{- end }}
     - {group: batch, kind: CronJob}
     - {group: batch, kind: Job}
     {{- if .Values.runtime.journey.enabled }}

@@ -132,6 +132,12 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
         for rule in roles["monitoring"]
     ):
         raise ValueError("Контроллер не может обновить мониторинг")
+    # Проекты приложения и мониторинга используют один контроллер.
+    required_kinds = set()
+    required_resources = {
+        ("monitoring", "monitoring.coreos.com", "podmonitors"),
+        ("monitoring", "monitoring.coreos.com", "prometheusrules"),
+    }
     for item in manifests:
         group = item["apiVersion"].rpartition("/")[0]
         kind = item["kind"]
@@ -145,6 +151,8 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
             "ServiceEntry": "serviceentries",
             "Telemetry": "telemetries",
         }.get(kind, kind.lower() + "s")
+        required_kinds.add((group, kind))
+        required_resources.add((namespace, group, resource))
         verbs = {"create", "patch", "update"}
         if kind != "PersistentVolumeClaim":
             verbs.add("delete")
@@ -155,6 +163,18 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
             for rule in roles[namespace]
         ):
             raise ValueError(f"controller cannot sync {namespace}/{kind}")
+
+    if allowed - required_kinds:
+        raise ValueError(f"Лишние виды ресурсов в AppProject: {sorted(allowed - required_kinds)}")
+    granted = {
+        (namespace, group, resource)
+        for namespace, rules in roles.items()
+        for rule in rules
+        for group in rule["apiGroups"]
+        for resource in rule["resources"]
+    }
+    if granted - required_resources:
+        raise ValueError(f"Лишние права контроллера: {sorted(granted - required_resources)}")
 
 
 def wave(item: dict) -> int:
