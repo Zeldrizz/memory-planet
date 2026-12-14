@@ -3,6 +3,7 @@
 from decimal import Decimal as D
 from pathlib import Path
 
+from config import hcl
 from network_capacity import budget
 from resources import quantity
 from sizing import load_peaks
@@ -41,6 +42,27 @@ def check(root: Path, cloud: dict) -> dict:
             raise ValueError(f"Selectel S3 limit exceeded on a {name} bucket: {rates}")
         result[name] = {"serving_buckets": available, "rps_per_bucket": {method: str(rate.quantize(D('0.01'))) for method, rate in rates.items()}}
     return result
+
+
+def prod_network(module: Path, configured: dict | None) -> tuple[dict, str]:
+    """Use the same private S3 links as the offline Terraform plan."""
+    if configured is not None:
+        return configured, "prod.tfvars"
+
+    # В репозитории нет выделенных облаком адресов. Параметры частной сети
+    # для локальной проверки заданы в плане Terraform с подменой провайдеров.
+    fixture = "tests/regional.tftest.hcl"
+    tests = hcl((module / fixture).read_text())
+    networks = [
+        values["storage_network"]
+        for run in tests["run"]
+        for case in run.values()
+        for values in case.get("variables", [])
+        if values.get("environment") == "prod" and values.get("storage_network")
+    ]
+    if len(networks) != 1:
+        raise ValueError("Для расчёта сети S3 нужен один тестовый профиль prod")
+    return networks[0], fixture
 
 
 def check_transport(architecture: Path, stores: list[dict], storage_network: dict | None) -> dict:
