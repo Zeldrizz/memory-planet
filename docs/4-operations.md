@@ -133,26 +133,45 @@ Web BFF одновременно обслуживает короткие зап�
 
 ## Как Argo CD выпускает изменения
 
-В каждом кластере [Terraform](../infra/platform/application.tf) регистрирует [два приложения](../deploy/argocd/templates/). Оба читают один репозиторий и одну ревизию. Адрес `https://kubernetes.default.svc` указывает на локальный API каждого кластера.
+В dev и prod [Terraform устанавливает Argo CD](../infra/platform/argocd.tf) в основной кластер каждого окружения. В резервном кластере контроллера Argo CD нет. Адрес `https://kubernetes.default.svc` одинаков в обоих окружениях, потому что каждый контроллер обращается к API своего кластера.
 
-- `memoryplanet` собирает [общий чарт](../deploy/memoryplanet/) с [профилем dev](../deploy/memoryplanet/values-dev.yaml) или [профилем prod](../deploy/memoryplanet/values-prod.yaml). Через `valuesObject` поступают адреса и параметры конкретной установки. Сервисы, обработчики и их ServiceMonitor попадают в `memoryplanet-app`. В `istio-ingress` попадают Gateway и Telemetry. Сам входной шлюз устанавливает Terraform.
-- `memoryplanet-monitoring` выбирает в [каталоге мониторинга](../monitoring/) файлы `scrape/*.yaml` и `rules/*.yaml`. Это готовые объекты PodMonitor и PrometheusRule. Их можно синхронизировать независимо от миграций приложения. Тестовые ряды для promtool лежат [за пределами этого каталога](../tools/platform/s2c-prometheus-tests.yaml).
+[Helm-релиз `memoryplanet-gitops`](../infra/platform/application.tf#L73-L104) создаёт в каждом основном кластере два объекта `Application`. Оба читают один репозиторий и одну ревизию, но следят за разными каталогами.
 
-По умолчанию [dev](../deploy/argocd/values-dev.yaml) следит за `refs/heads/releases/dev`, [prod](../deploy/argocd/values-prod.yaml) — за `refs/heads/releases/prod`. Отдельные ветки позволяют проверить выпуск в dev до его переноса в prod.
+- [`memoryplanet`](../deploy/argocd/templates/application.yaml) собирает [общий чарт](../deploy/memoryplanet/) с [профилем dev](../deploy/memoryplanet/values-dev.yaml) или [профилем prod](../deploy/memoryplanet/values-prod.yaml). Через `valuesObject` Terraform передаёт адреса и параметры окружения. Сервисы, обработчики и их ServiceMonitor попадают в `memoryplanet-app`. В `istio-ingress` попадают Gateway и Telemetry. Сам входной шлюз устанавливает Terraform.
+- [`memoryplanet-monitoring`](../deploy/argocd/templates/monitoring.yaml) выбирает в [каталоге мониторинга](../monitoring/) файлы `scrape/*.yaml` и `rules/*.yaml`. Это готовые манифесты PodMonitor и PrometheusRule. Их можно синхронизировать независимо от миграций приложения. [Тестовые данные для promtool](../tools/platform/s2c-prometheus-tests.yaml) лежат вне этого каталога и в кластер не попадают.
 
-При первой установке важно, чтобы миграции и сервисы относились к одному выпуску. Поэтому для первого размещения данных нужна фиксированная ревизия. Terraform передаёт её через `gitops_revision` вместо значения по умолчанию. Пока ревизия пуста, регистрация отключена. При отдельной сборке чарта без параметров кластера автосинхронизация тоже выключена.
+### Как выбирается версия для выпуска
 
-При регистрации Terraform включает [одинаковую политику синхронизации](../deploy/argocd/templates/_sync.tpl) в обоих окружениях. Argo CD исправляет ручные изменения (`selfHeal`) и удаляет исчезнувшие из Git ресурсы в конце синхронизации (`prune`, `PruneLast`). Пустой результат сборки не даёт удалить всё приложение. Если объект уже принадлежит другому приложению, синхронизация останавливается.
+Terraform регистрирует приложения, когда `deploy_workloads=true` и задана [`gitops_revision`](../infra/platform/variables.tf#L255-L266). Её значение попадает в `spec.source.targetRevision` обоих приложений. По умолчанию переменная пуста, поэтому при подготовке платформы Terraform устанавливает Argo CD без этих двух приложений.
 
-[Проект мониторинга](../deploy/argocd/templates/monitoring.yaml) разрешает создавать и обновлять PodMonitor и PrometheusRule только в `monitoring`. [Проект приложения](../deploy/argocd/templates/project.yaml) ограничивает источник, адрес кластера и виды объектов. [Роли Kubernetes](../deploy/argocd/templates/permissions.yaml) уточняют права для каждого пространства имён. Например, в `istio-ingress` разрешена запись только Gateway и Telemetry.
+1. При [первичном размещении данных](adr/0010-staged-deployment.md#первый-запуск-через-argo-cd) в пустой базе (`initialize_placement=true`) нужен полный SHA коммита. Так миграции и сервисы берутся из одной версии, даже если за время установки в ветке появятся новые коммиты.
+2. После инициализации нужно установить `initialize_placement=false` и выбрать [ветку выпуска](adr/0010-staged-deployment.md#одна-конфигурация-выпуска), которая указывает на тот же коммит. В [профиле dev](../deploy/argocd/values-dev.yaml) указана `refs/heads/releases/dev`, в [профиле prod](../deploy/argocd/values-prod.yaml) — `refs/heads/releases/prod`. Ветки нужно создать заранее. Если приняты другие имена, в `gitops_revision` указывается полная ссылка на нужную ветку. Terraform передаёт выбранную ревизию вместо значения из профиля.
 
-При включении отдельного пробера добавляются права на его ресурсы в `monitoring`. Права на запись Secret и создание общекластерных объектов этим проектам не нужны.
+Отдельные ветки позволяют проверить новый образ и изменения чарта в dev. После проверки в prod переносятся те же изменения и тот же тег образа. Если оставить в `gitops_revision` фиксированный SHA, новые коммиты в ветке не попадут в кластер.
 
-Например, для изменения порога оповещения достаточно исправить [правило](../monitoring/rules/s2c.yaml) и проверить его в dev. После переноса изменения в ревизию prod приложение `memoryplanet-monitoring` обновит PrometheusRule. Оператор передаст новые правила Prometheus. Образы сервисов при таком изменении остаются прежними.
+### Что обновляется автоматически
+
+При регистрации Terraform включает [автоматическую синхронизацию](../deploy/argocd/templates/_sync.tpl) в обоих окружениях. При отдельной сборке чарта без параметров Terraform она [отключена](../deploy/argocd/values.yaml). В этой схеме решение о выпуске в prod принимается при слиянии изменений в ветку prod. Дополнительное подтверждение в Argo CD не требуется.
+
+Например, для изменения порога оповещения достаточно исправить [правило](../monitoring/rules/s2c.yaml) и проверить его в dev. Когда изменение попадёт в ветку prod, `memoryplanet-monitoring` обновит PrometheusRule, а Prometheus Operator передаст правила в Prometheus. Пересборка образов и запуск Terraform для этого не нужны.
+
+Если вручную изменить управляемый ресурс в кластере, Argo CD вернёт его к состоянию из Git (`selfHeal`). Ресурсы, удалённые из Git, он удалит в конце синхронизации, когда новые ресурсы будут готовы (`prune`, `PruneLast`). Пустой результат сборки не даёт удалить всё приложение. Если объект уже принадлежит другому приложению, синхронизация останавливается.
+
+### Как обновляются сами Application
+
+Оба объекта `Application`, их проекты `AppProject` и права контроллера находятся в [чарте регистрации](../deploy/argocd/). Им управляет Terraform. Для двух приложений с заранее известными каталогами и параметрами окружения достаточно одного Helm-релиза. Корневое приложение (App of Apps) и `ApplicationSet` здесь не используются.
+
+Например, если изменился [шаблон Application](../deploy/argocd/templates/application.yaml), одного коммита в ветке выпуска недостаточно. Ни одно из приложений не следит за каталогом `deploy/argocd/`. Terraform вычисляет контрольную сумму файлов этого каталога и передаёт её в `chartRevision`. Поэтому при запуске из обновлённой копии проекта `terraform plan` покажет изменение `helm_release.gitops`, а `terraform apply` обновит релиз. Отдельно выполнять `helm upgrade` или `kubectl apply` для Application не требуется.
+
+### Какие права нужны для развёртывания
+
+[Проект мониторинга](../deploy/argocd/templates/monitoring.yaml) разрешает управлять только PodMonitor и PrometheusRule в `monitoring`. Изменение правил через этот проект не даёт права менять Deployment приложения.
+
+[Проект приложения](../deploy/argocd/templates/project.yaml) ограничивает источник Git, кластер, пространства имён и виды ресурсов. [Роли Kubernetes](../deploy/argocd/templates/permissions.yaml) уточняют права на запись в каждом пространстве имён. Например, в `istio-ingress` можно менять только Gateway и Telemetry. При включении отдельного пробера добавляются права на его ресурсы в `monitoring`. Права на запись Secret и создание общекластерных объектов этим проектам не нужны.
 
 ### Кто управляет числом реплик
 
-В dev число реплик задаёт Helm. Профиль dev не создаёт HorizontalPodAutoscaler (HPA) и PodDisruptionBudget, поэтому проект Argo CD и роль контроллера не дают права изменять эти ресурсы.
+В dev чарт берёт число реплик из поля `replicaCount` в профиле окружения. В этом профиле отключены HorizontalPodAutoscaler (HPA) и PodDisruptionBudget, поэтому проект Argo CD и роль контроллера не дают права изменять эти ресурсы.
 
 В prod у каждой из 14 ролей приложения есть свой HPA. Он подбирает число реплик по загрузке процессора. [Шаблон Deployment](../deploy/charts/service/templates/deployment.yaml) опускает `spec.replicas`, а [Application](../deploy/argocd/templates/application.yaml) исключает это поле из сравнения только у целей HPA. Параметр `RespectIgnoreDifferences=true` сохраняет значение и при записи. Например, если HPA увеличил число реплик Web BFF перед выпуском, обновление образа не вернёт их к минимуму.
 
