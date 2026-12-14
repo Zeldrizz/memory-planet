@@ -1,0 +1,5 @@
+apiVersion: v2
+name: memoryplanet-gitops
+description: Проект Argo CD и права на синхронизацию Memory Planet.
+type: application
+version: 0.1.0

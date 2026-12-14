@@ -1,0 +1,60 @@
+{{- if and (eq .Values.mode "cluster") (or (eq .Values.role "bootstrap") (and (eq .Values.role "zone") .Release.IsUpgrade)) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-configure
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: {{ if eq .Values.role "bootstrap" }}post-install,post-upgrade{{ else }}pre-upgrade,post-upgrade{{ end }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 1900
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis-configure
+        app.kubernetes.io/part-of: memoryplanet
+      annotations:
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: redis-configure
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "cache.podSecurity" . | nindent 8 }}
+      containers:
+        - name: configure
+          image: {{ .Values.bootstrap.image }}
+          args: [{{ if eq .Values.role "bootstrap" }}configure-cache{{ else }}configure-cache-upgrade{{ end }}]
+          env:
+            - {name: MP_REDIS_PLAN_FILE, value: /run/plan/plan.json}
+            - {name: MP_REDIS_OPERATOR_PASSWORD_FILE, value: /run/credentials/operator-password}
+            - {name: MP_TLS_CERT_FILE, value: /run/operator-tls/tls.crt}
+            - {name: MP_TLS_KEY_FILE, value: /run/operator-tls/tls.key}
+            - {name: MP_TLS_CA_FILE, value: /run/operator-tls/ca.crt}
+          securityContext:
+            {{- include "cache.security" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - {name: plan, mountPath: /run/plan, readOnly: true}
+            - {name: credentials, mountPath: /run/credentials, readOnly: true}
+            - {name: operator-tls, mountPath: /run/operator-tls, readOnly: true}
+      volumes:
+        - name: plan
+          configMap: {name: redis-plan}
+        - name: credentials
+          secret:
+            secretName: {{ .Values.credentialsSecret }}
+            defaultMode: 0440
+            items:
+              - {key: operator-password, path: operator-password}
+        - name: operator-tls
+          secret: {secretName: {{ .Values.operatorTLSSecret }}, defaultMode: 0440}
+{{- end }}

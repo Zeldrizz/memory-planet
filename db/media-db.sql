@@ -1,4 +1,4 @@
--- Каждый файл применяется к отдельной базе своего сервиса.
+-- Apply each file to its service's separate database.
 CREATE SCHEMA IF NOT EXISTS app;
 
 CREATE TABLE app.command_results (
@@ -43,7 +43,7 @@ CREATE TABLE app.inbox (
   PRIMARY KEY (consumer, event_id)
 );
 
--- outbox_read возвращает отправителю до 32 событий за пакет. Публикация подтверждается после PubAck.
+-- outbox_read returns up to 32 events per publisher batch. Mark them published after PubAck.
 PREPARE outbox_read AS
   SELECT event_id, subject, body
   FROM app.outbox
@@ -51,7 +51,7 @@ PREPARE outbox_read AS
   ORDER BY created_at, event_id
   LIMIT 32;
 
--- command_lookup возвращает сохранённый результат после проверки совпадения request_hash.
+-- command_lookup returns the saved result after verifying that request_hash matches.
 PREPARE command_lookup(uuid, text, text) AS
   SELECT request_hash, status, response
   FROM app.command_results
@@ -60,7 +60,7 @@ PREPARE command_lookup(uuid, text, text) AS
     AND idempotency_key = $3
     AND (expires_at > now() OR NOT finalized);
 
--- Квоты, загрузки и файлы.
+-- Quotas, uploads, and files.
 CREATE TABLE app.quotas (
   owner_id uuid PRIMARY KEY,
   limit_bytes bigint NOT NULL CHECK (limit_bytes >= 0),
@@ -133,7 +133,7 @@ CREATE INDEX assets_owner
 CREATE INDEX assets_memory
   ON app.assets (memory_id, id);
 
--- Привязка вложений и фоновые задания.
+-- Attachment bindings and background jobs.
 CREATE TABLE app.binding_receipts (
   asset_id uuid PRIMARY KEY REFERENCES app.uploads (asset_id),
   memory_id uuid NOT NULL,
@@ -176,8 +176,8 @@ CREATE INDEX jobs_pending
   ON app.jobs (created_at, id)
   WHERE state = 'PENDING';
 
--- reserve_upload резервирует место в транзакции с command_lookup, этим UPDATE,
--- созданием загрузки через INSERT и сохранением command_results. Ошибка INSERT откатывает резерв.
+-- reserve_upload reserves space in one transaction with command_lookup, this UPDATE,
+-- the upload INSERT, and command_results persistence. An INSERT failure rolls back the reservation.
 PREPARE reserve_upload(uuid, bigint) AS
   UPDATE app.quotas
   SET reserved_bytes = reserved_bytes + $2, version = version + 1
@@ -200,8 +200,8 @@ PREPARE upload_state(uuid, uuid) AS
   FROM app.uploads AS u
   WHERE u.owner_id = $1 AND u.id = $2;
 
--- Третий параметр — тело Completion, прошедшее проверку по OpenAPI.
--- Состав частей и контрольная сумма должны соответствовать исходной загрузке.
+-- The third parameter is the Completion body validated against OpenAPI.
+-- The part list and checksum must match the original upload.
 PREPARE request_upload_completion(uuid, uuid, jsonb) AS
   WITH manifest AS MATERIALIZED (
            SELECT part_number, bytes, etag, sha256
@@ -237,7 +237,7 @@ PREPARE request_upload_completion(uuid, uuid, jsonb) AS
          )
   SELECT id, version FROM accepted;
 
--- Обработчик читает принятый список частей. Обработчики используют разные разделы очереди либо временное право на задание.
+-- The worker reads the accepted part list. Workers use separate queue partitions or a temporary job lease.
 PREPARE read_completion(uuid) AS
   SELECT u.id,
          u.version,
@@ -252,7 +252,7 @@ PREPARE read_completion(uuid) AS
   WHERE u.id = $1 AND u.state = 'COMPLETING'
   ORDER BY p.part_number;
 
--- complete_upload одной транзакцией переводит резерв в занятое место и выполняет разрешённый переход состояния.
+-- complete_upload converts reserved bytes to committed usage and applies an allowed transition in one transaction.
 PREPARE complete_upload(uuid, bigint, bigint) AS
   WITH locked AS MATERIALIZED (
            SELECT id, owner_id, expected_bytes, reservation_bytes
@@ -306,8 +306,8 @@ PREPARE complete_upload(uuid, bigint, bigint) AS
     FROM created
     RETURNING asset_id;
 
--- Брошенные загрузки возвращают ровно свой резерв. Завершение и отмена
--- сериализуются на строке загрузки. COMPLETING разбирает обработчик сверки S3.
+-- Abandoned uploads release exactly their own reservation. Completion and cancellation
+-- are serialized on the upload row. The S3 reconciliation worker handles COMPLETING uploads.
 PREPARE cancel_upload(uuid, uuid, boolean) AS
   WITH locked AS MATERIALIZED (
     SELECT id, owner_id, reservation_bytes FROM app.uploads
@@ -328,7 +328,7 @@ PREPARE cancel_upload(uuid, uuid, boolean) AS
   WHERE u.id = l.id
   RETURNING u.id;
 
--- process_file проверяет файл до READY. Отметки inbox и outbox фиксируются вместе с изменением.
+-- process_file validates the file before READY. Commit inbox and outbox records with the state change.
 PREPARE process_file(uuid, bigint, bytea, jsonb) AS
   WITH ready AS (
            UPDATE app.assets
@@ -377,7 +377,7 @@ PREPARE accept_binding(uuid, uuid, uuid) AS
   WHERE asset_id = $1 AND memory_id = $2 AND owner_id = $3
   ON CONFLICT (asset_id) DO NOTHING;
 
--- Актуальное разрешение Memories проверяется до открытия объекта или возврата условного ответа.
+-- Current Memories authorization is checked before the object is opened or a conditional response is returned.
 PREPARE content_asset(uuid, uuid, uuid, uuid) AS
   SELECT a.id,
          COALESCE(v.object_key, a.object_key) AS object_key,
@@ -391,8 +391,8 @@ PREPARE content_asset(uuid, uuid, uuid, uuid) AS
     AND a.state = 'READY'
     AND ($4 IS NULL OR v.id IS NOT NULL);
 
--- При публикации с вложениями Memories передаёт ID записи в пути и до десяти ID файлов.
--- Недостающая строка или состояние, отличное от READY, не подтверждает готовность.
+-- When publishing attachments, Memories passes the memory ID in the path and up to ten file IDs.
+-- A missing row or a state other than READY does not confirm readiness.
 PREPARE inspect_assets(uuid, uuid, uuid[]) AS
   SELECT id AS asset_id, state
   FROM app.assets
@@ -400,7 +400,7 @@ PREPARE inspect_assets(uuid, uuid, uuid[]) AS
     AND cardinality($3) BETWEEN 1 AND 10 AND state <> 'DELETED'
   ORDER BY id;
 
--- Локальная версия общей политики устанавливается до обслуживания шарда.
+-- Install the local global policy version before serving the shard.
 CREATE TABLE app.storage_policy (
   singleton boolean PRIMARY KEY DEFAULT TRUE CHECK (singleton),
   default_limit_bytes bigint NOT NULL CHECK (default_limit_bytes >= 0),
@@ -415,8 +415,8 @@ PREPARE admin_quota_snapshot(uuid[]) AS
   LEFT JOIN app.quotas AS q ON q.owner_id = owners.id
   WHERE cardinality($1) BETWEEN 1 AND 50;
 
--- Журнал административных команд. Запись берётся из outbox вместе с ID команды.
--- Один административный раздел на сервис; повтор команды сохраняет прежний ID записи.
+-- Administrative command log. Read the outbox entry together with the command ID.
+-- One administrative partition per service. A command retry retains the original entry ID.
 CREATE TABLE app.admin_audit (
   id bigint PRIMARY KEY CHECK (id > 0),
   command_id uuid NOT NULL UNIQUE,

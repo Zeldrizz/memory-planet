@@ -1,0 +1,10 @@
+environment: ""
+repository: https://github.com/Zeldrizz/memory-planet.git
+revision: ""
+# Отдельный рендер профиля не должен запускать выпуск без параметров кластера.
+automated: false
+runtime:
+  bootstrap:
+    enabled: true
+  journey:
+    enabled: false

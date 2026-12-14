@@ -1,0 +1,23 @@
+environment: dev
+region: ru-6
+zone: ru-6b
+deploymentRevision: initial
+image:
+  repository: ghcr.io/zeldrizz/memory-planet-privacy-journal
+  tag: 1.0.0
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+existingTLSSecret: journal-replica-tls
+loadBalancerIP: 192.0.2.21
+storage:
+  className: fast-retain
+  size: 2Gi
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: '2'
+    memory: 2Gi
+    ephemeral-storage: 128Mi

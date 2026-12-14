@@ -1,0 +1,7 @@
+apiVersion: v2
+name: memoryplanet-cache
+description: Native TLS Redis cache with explicit zone placement and serial zone releases.
+type: application
+version: 0.1.0
+appVersion: 8.12.1
+kubeVersion: '>=1.36.0-0'

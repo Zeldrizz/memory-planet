@@ -1,0 +1,20 @@
+environment: prod
+mode: cluster
+zone: ru-6a
+zones: [ru-6a, ru-6b, ru-6c]
+shards: 36
+nodeSelector:
+  memoryplanet.io/workload: cache
+server:
+  # Reserve room for replication buffers, fragmentation and a snapshot fork.
+  maxMemoryBytes: 11811160064
+  backlogBytes: 134217728
+  ioThreads: 4
+  storage: 64Gi
+  resources:
+    requests: {cpu: '4', memory: 32Gi}
+    limits: {cpu: '8', memory: 32Gi}
+exporter:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 128Mi}

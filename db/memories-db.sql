@@ -1,4 +1,4 @@
--- Каждый файл применяется к отдельной базе своего сервиса.
+-- Apply each file to its service's separate database.
 CREATE SCHEMA IF NOT EXISTS app;
 
 CREATE TABLE app.command_results (
@@ -43,7 +43,7 @@ CREATE TABLE app.inbox (
   PRIMARY KEY (consumer, event_id)
 );
 
--- outbox_read возвращает отправителю до 32 событий за пакет. Публикация подтверждается после PubAck.
+-- outbox_read returns up to 32 events per publisher batch. Mark them published after PubAck.
 PREPARE outbox_read AS
   SELECT event_id, subject, body
   FROM app.outbox
@@ -51,7 +51,7 @@ PREPARE outbox_read AS
   ORDER BY created_at, event_id
   LIMIT 32;
 
--- command_lookup возвращает сохранённый результат после проверки совпадения request_hash.
+-- command_lookup returns the saved result after verifying that request_hash matches.
 PREPARE command_lookup(uuid, text, text) AS
   SELECT request_hash, status, response
   FROM app.command_results
@@ -62,7 +62,7 @@ PREPARE command_lookup(uuid, text, text) AS
 
 CREATE EXTENSION IF NOT EXISTS postgis;
 
--- Пользователи, дружба и действующие разрешения.
+-- Users, friendships, and current permissions.
 CREATE TABLE app.subjects (
   id uuid PRIMARY KEY,
   handle text,
@@ -95,8 +95,8 @@ CREATE TABLE app.user_blocks (
 CREATE INDEX blocks_reverse
   ON app.user_blocks (blocked_id, blocker_id);
 
--- Координатор Memories хранит решение до завершения обоих участников.
--- Это отдельные короткие транзакции, вне подготовленной транзакции пары.
+-- The Memories coordinator retains its decision until both participants finish.
+-- These are separate short transactions outside the pair's prepared transaction.
 CREATE TABLE app.relationship_transactions (
   command_id uuid PRIMARY KEY,
   actor_id uuid NOT NULL,
@@ -113,8 +113,8 @@ CREATE TABLE app.relationship_transactions (
 CREATE INDEX relationship_transactions_unfinished
   ON app.relationship_transactions (created_at) WHERE finished_at IS NULL;
 
--- Участник сохраняет квитанцию в той же транзакции, что и изменение отношений.
--- После COMMIT PREPARED она видна даже при потере ответа координатору.
+-- The participant stores its receipt in the same transaction as the relationship change.
+-- After COMMIT PREPARED, the receipt is visible even if the coordinator loses the response.
 CREATE TABLE app.relationship_receipts (
   command_id uuid PRIMARY KEY,
   request_hash bytea NOT NULL CHECK (octet_length(request_hash) = 32)
@@ -125,8 +125,8 @@ PREPARE decide_relationship(uuid, text) AS
   WHERE command_id = $1 AND decision = 'PREPARING' AND $2 IN ('COMMIT', 'ABORT')
   RETURNING decision;
 
--- Запрос к первичному узлу читателя. Обе ветви используют индекс своего конца дружбы.
--- Лимит включает одну дополнительную запись для следующей страницы владельцев.
+-- Query the reader's primary. Each branch uses the index for its end of the friendship.
+-- The limit includes one extra row for the next page of owners.
 PREPARE reader_owners(uuid, uuid, integer) AS
   SELECT peer_id
   FROM (
@@ -186,7 +186,7 @@ CREATE TABLE app.category_group_grants (
 CREATE INDEX grants_group
   ON app.category_group_grants (group_id, category_id);
 
--- Воспоминания, теги и альбомы.
+-- Memories, tags, and albums.
 CREATE TABLE app.memories (
   id uuid PRIMARY KEY,
   owner_id uuid NOT NULL REFERENCES app.subjects (id),
@@ -273,7 +273,7 @@ CREATE TABLE app.collection_memories (
 CREATE INDEX collection_memories_memory
   ON app.collection_memories (memory_id, collection_id);
 
--- Вложения и согласование загрузки с Media.
+-- Attachments and upload coordination with Media.
 CREATE TABLE app.attachments (
   asset_id uuid PRIMARY KEY,
   owner_id uuid NOT NULL,
@@ -308,7 +308,7 @@ CREATE INDEX upload_sagas_owner
 CREATE INDEX upload_sagas_memory
   ON app.upload_sagas (memory_id, id);
 
--- Ограничения доступа и подтверждения независимого журнала.
+-- Access restrictions and independent journal acknowledgements.
 CREATE TABLE app.privacy_intents (
   id uuid PRIMARY KEY,
   owner_id uuid NOT NULL REFERENCES app.subjects (id),
@@ -379,7 +379,7 @@ BEGIN
 END
 $$;
 
--- Редакции пространственного индекса.
+-- Spatial index revisions.
 CREATE TABLE app.owner_revisions (
   owner_id uuid PRIMARY KEY REFERENCES app.subjects (id),
   generation bigint NOT NULL DEFAULT 1,
@@ -395,8 +395,8 @@ CREATE TABLE app.projection_changes (
   PRIMARY KEY (owner_id, revision, memory_id)
 );
 
--- Координатор передаёт актуальные статусы пользователей после проверки в Identity.
--- Без контекста доступ закрыт. Контекст действует только в текущей транзакции и не переносится через пул соединений.
+-- The coordinator passes current user statuses after checking Identity.
+-- Access is denied without context. Context is transaction-local and does not survive connection pooling.
 CREATE FUNCTION app.live_subject(
     subject uuid
 )
@@ -406,8 +406,8 @@ AS $$
   SELECT CAST(COALESCE(NULLIF(current_setting('app.readable_owners', TRUE), ''), '[]') AS jsonb) ? CAST(subject AS text);
 $$;
 
--- Категории вычисляются один раз для набора владельцев на физическом узле.
--- Условия дружбы и блокировки читаются из той же SQL-копии, что и категория.
+-- Resolve categories once for the set of owners on the physical node.
+-- Friendship and block conditions use the same SQL copy as the category.
 CREATE FUNCTION app.visible_categories(viewer uuid, owners uuid[])
 RETURNS TABLE (owner_id uuid, category_id uuid)
 LANGUAGE sql STABLE
@@ -449,7 +449,7 @@ AS $$
     );
 $$;
 
--- memory_read обслуживает S2C. Media проверяет ту же политику при Range и условном чтении файла.
+-- memory_read serves S2C. Media checks the same policy for Range and conditional file reads.
 PREPARE memory_read(uuid, uuid, uuid) AS
   SELECT id,
          owner_id,
@@ -475,8 +475,8 @@ PREPARE memory_read(uuid, uuid, uuid) AS
   FROM app.memories AS m
   WHERE m.owner_id = $3 AND id = $2 AND app.can_view_memory($1, m);
 
--- memory_list обслуживает S2L. Курсор привязан к пользователю и фильтрам и проверяется до SQL.
--- До вызова фильтры разбираются и проверяются по HTTP-контракту.
+-- memory_list serves S2L. Bind the cursor to the user and filters and validate it before SQL.
+-- Parse and validate filters against the HTTP contract before calling.
 CREATE FUNCTION app.matches_memory_filters(
     viewer uuid,
     m app.memories,
@@ -519,7 +519,7 @@ AS $$
                         AND a.descriptor ->> 'kind' = f ->> 'media_kind'));
 $$;
 
--- Вызывается только для записи, права на которую уже проверены в этом запросе.
+-- Call only for a memory whose permissions have already been checked in this request.
 CREATE FUNCTION app.memory_cover(viewer uuid, target_memory uuid) RETURNS jsonb
   LANGUAGE sql STABLE STRICT AS $$
   SELECT jsonb_build_object('owner_id', a.owner_id, 'asset_id', a.asset_id,
@@ -534,7 +534,7 @@ CREATE FUNCTION app.memory_cover(viewer uuid, target_memory uuid) RETURNS jsonb
   LIMIT 1;
 $$;
 
--- Одинаковая формула используется при построении карты и раскрытии ячейки.
+-- Map rendering and cell expansion use the same formula.
 CREATE FUNCTION app.cell_index(pos double precision, low double precision, high double precision, cells integer)
   RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT LEAST(cells - 1, GREATEST(0, floor(
@@ -542,7 +542,7 @@ CREATE FUNCTION app.cell_index(pos double precision, low double precision, high 
   )::integer));
 $$;
 
--- Границы и параметры ячейки извлекаются только из проверенного токена кластера.
+-- Read bounds and cell parameters only from a validated cluster token.
 PREPARE memory_list(uuid,
                     timestamptz,
                     uuid,
@@ -586,9 +586,9 @@ PREPARE memory_list(uuid,
   ORDER BY created_at DESC, id DESC
   LIMIT ($5 + 1);
 
--- memory_map обслуживает S1. Права проверяются до агрегации, в том числе при заданном списке кандидатов.
--- Адаптер вычисляет положительное число ячеек по размерам области и масштабу кластеризации.
--- LIMIT не должен отбрасывать доступные записи из результата карты.
+-- memory_map serves S1. Permission checks precede aggregation, including when candidate IDs are supplied.
+-- The adapter computes a positive cell count from the area dimensions and clustering zoom.
+-- LIMIT must not discard accessible memories from the map result.
 PREPARE memory_map(uuid,
                    double precision,
                    double precision,
@@ -653,7 +653,7 @@ PREPARE memory_map(uuid,
     FROM grouped
     ORDER BY cx, cy;
 
--- memory_mutate создаёт одну запись в транзакции BEGIN/COMMIT вместе с command_results и outbox.
+-- memory_mutate creates one memory with command_results and outbox in one BEGIN/COMMIT transaction.
 PREPARE memory_mutate(uuid, uuid, uuid, text, text, double precision, double precision) AS
   INSERT INTO app.memories (id,
                             owner_id,
@@ -699,7 +699,7 @@ PREPARE start_upload(uuid, uuid, uuid, uuid, bytea) AS
          t.generation AS owner_generation, t.recovery_epoch
   FROM saga AS s JOIN slot AS a USING (asset_id) CROSS JOIN target AS t;
 
--- После сетевого вызова поколения из квитанции сверяются под короткой блокировкой.
+-- Receipt generations are checked under a short lock after the network call.
 PREPARE bind_upload(uuid, bytea, bigint, bigint, bigint, uuid) AS
   WITH current_slot AS MATERIALIZED (
     SELECT s.id FROM app.upload_sagas AS s
@@ -729,8 +729,8 @@ PREPARE owner_revision(uuid) AS
   FROM app.owner_revisions
   WHERE owner_id = $1;
 
--- Вызов выполняется в той же транзакции, что и изменение записи с событием outbox.
--- Пустые координаты удаляют точку из индекса либо подтверждают отсутствие точки.
+-- This query shares a transaction with the memory change and its outbox event.
+-- Empty coordinates remove the index point or confirm its absence.
 PREPARE record_projection_change(uuid, uuid, uuid) AS
   WITH changed AS (
            SELECT id,
@@ -770,7 +770,7 @@ PREPARE memory_restore(uuid, uuid, bigint) AS
     AND purge_after > now()
   RETURNING id, version;
 
--- privacy_ack завершает операцию только после проверки квитанции журнала.
+-- privacy_ack completes the operation only after validating the journal receipt.
 PREPARE privacy_ack(uuid, text, bytea) AS
   WITH acknowledged AS (
            UPDATE app.privacy_intents
@@ -791,7 +791,7 @@ PREPARE privacy_ack(uuid, text, bytea) AS
     SELECT id, state FROM app.privacy_intents
     WHERE id = $1 AND state = 'DURABLE' AND journal_reference = $2 AND digest = $3;
 
--- attachment_apply одной транзакцией сохраняет отметку inbox и новое состояние вложения.
+-- attachment_apply saves the inbox record and new attachment state in one transaction.
 PREPARE attachment_apply(uuid, uuid, uuid, bigint, bigint, uuid, jsonb) AS
   UPDATE app.attachments AS a
   SET state = 'READY',
@@ -840,7 +840,7 @@ PREPARE authorize_upload(uuid, uuid) AS
     AND s.state = 'BOUND' AND a.state <> 'DELETED'
     AND app.can_view_memory($1, m);
 
--- authorize_content проверяет право до выдачи байтов для GET, HEAD, Range и условного запроса.
+-- authorize_content checks permission before serving bytes for GET, HEAD, Range, or conditional requests.
 PREPARE authorize_content(uuid, uuid, uuid, uuid) AS
   SELECT a.asset_id,
          m.id AS memory_id,

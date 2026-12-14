@@ -1,0 +1,43 @@
+phase: databases
+revision: initial
+initializePlacement: true
+recoveryEpoch: 593b99ec-fbaf-4a47-a37e-03f7fa04575e
+databaseCASecret: postgres-ca
+archiveCapacityBytes: 274877906944
+imagePullSecrets: []
+nodeSelector:
+  memoryplanet.io/workload: data
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+    ephemeral-storage: 64Mi
+  limits:
+    cpu: '1'
+    memory: 512Mi
+    ephemeral-storage: 256Mi
+owners:
+  identity:
+    image: ghcr.io/zeldrizz/memory-planet-identity:1.0.0
+    existingMigrationSecret: identity-migration
+  memories:
+    image: ghcr.io/zeldrizz/memory-planet-memories:1.0.0
+    existingMigrationSecret: memories-migration
+  media:
+    image: ghcr.io/zeldrizz/memory-planet-media:1.0.0
+    existingMigrationSecret: media-migration
+  discovery:
+    image: ghcr.io/zeldrizz/memory-planet-discovery:1.0.0
+    existingMigrationSecret: discovery-migration
+  archives:
+    image: ghcr.io/zeldrizz/memory-planet-archives:1.0.0
+    existingMigrationSecret: archives-migration
+witness:
+  image: ghcr.io/zeldrizz/memory-planet-privacy-journal:1.0.0
+  existingConfigSecret: privacy-journal-control
+geodata:
+  url: https://download.geonames.org/export/dump/cities500.zip
+  sha256: 75f912ddb8d04f9d3d053523b2878ee7c3cb161a3b6884469ea059636b37b37c
+publicOrigin: https://memoryplanet.example.org
+cors:
+  existingCredentialSecret: media-cors-s3

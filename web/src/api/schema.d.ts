@@ -13,7 +13,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Зарегистрировать аккаунт */
+        /** Register an account */
         post: operations["postAuthRegister"];
         delete?: never;
         options?: never;
@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Подтвердить почту */
+        /** Verify an email address */
         post: operations["postAuthVerifyEmail"];
         delete?: never;
         options?: never;
@@ -47,7 +47,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить восстановление пароля */
+        /** Request a password reset */
         post: operations["postAuthPasswordResetRequests"];
         delete?: never;
         options?: never;
@@ -64,7 +64,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Установить пароль по одноразовому токену */
+        /** Set a password using a single-use token */
         post: operations["postAuthPasswordResets"];
         delete?: never;
         options?: never;
@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Войти в аккаунт */
+        /** Log in */
         post: operations["postAuthLogin"];
         delete?: never;
         options?: never;
@@ -96,7 +96,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить текущий сеанс */
+        /** Get the current session */
         get: operations["getAuthSession"];
         put?: never;
         post?: never;
@@ -116,8 +116,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Выйти из текущего сеанса
-         * @description Требуется точный разрешённый Origin. При действующем сеансе также проверяется CSRF, после чего сеанс отзывается. Если сеанса нет или он уже истёк либо отозван, сервер очищает cookie и возвращает 204. Ошибка зависимости не трактуется как истечение сеанса.
+         * Log out of the current session
+         * @description An exact match with an allowed Origin is required. An active session also requires CSRF verification before revocation. If the session is missing, expired, or revoked, the server clears the cookie and returns 204. A dependency error is not treated as an expired session.
          */
         post: operations["postAuthLogout"];
         delete?: never;
@@ -135,7 +135,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Завершить все сеансы */
+        /** Revoke all sessions */
         post: operations["postAuthLogoutAll"];
         delete?: never;
         options?: never;
@@ -150,7 +150,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить список своих сеансов */
+        /** Current account sessions */
         get: operations["getMeSessions"];
         put?: never;
         post?: never;
@@ -170,7 +170,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Отозвать выбранный сеанс */
+        /** Revoke a selected session */
         delete: operations["deleteMeSessionsId"];
         options?: never;
         head?: never;
@@ -185,7 +185,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Изменить пароль */
+        /** Change the password */
         put: operations["putMePassword"];
         post?: never;
         delete?: never;
@@ -201,14 +201,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить свой профиль */
+        /** Current account profile */
         get: operations["getMe"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Изменить свой профиль */
+        /** Current account profile update */
         patch: operations["patchMe"];
         trace?: never;
     };
@@ -219,7 +219,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить историю действий аккаунта */
+        /** Get account activity history */
         get: operations["getMeAuditEvents"];
         put?: never;
         post?: never;
@@ -238,7 +238,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить удаление аккаунта */
+        /** Request account deletion */
         post: operations["postMeDeletion"];
         delete?: never;
         options?: never;
@@ -254,12 +254,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить категории доступа
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * List access categories
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getAccessCategories"];
         put?: never;
-        /** Создать категорию доступа */
+        /** Create an access category */
         post: operations["postAccessCategories"];
         delete?: never;
         options?: never;
@@ -274,14 +274,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить категорию доступа */
+        /** Get an access category */
         get: operations["getAccessCategoriesId"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** Изменить категорию доступа */
+        /** Update an access category */
         patch: operations["patchAccessCategoriesId"];
         trace?: never;
     };
@@ -295,8 +295,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Удалить категорию с переносом записей
-         * @description Операция одной транзакцией переносит воспоминания в указанную категорию того же владельца и удаляет исходную. Если исходная категория не пуста, категория назначения обязательна. Категория Private не удаляется.
+         * Delete a category and move its memories
+         * @description The operation moves memories to the specified category of the same owner and deletes the source category in one transaction. A destination category is required if the source is not empty. The Private category cannot be deleted.
          */
         post: operations["postAccessCategoriesIdDeletion"];
         delete?: never;
@@ -313,12 +313,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить группы друзей
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * List friend groups
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getAudienceGroups"];
         put?: never;
-        /** Создать группу друзей */
+        /** Create a friend group */
         post: operations["postAudienceGroups"];
         delete?: never;
         options?: never;
@@ -333,15 +333,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить группу друзей */
+        /** Get a friend group */
         get: operations["getAudienceGroupsId"];
         put?: never;
         post?: never;
-        /** Удалить группу друзей */
+        /** Delete a friend group */
         delete: operations["deleteAudienceGroupsId"];
         options?: never;
         head?: never;
-        /** Изменить группу друзей */
+        /** Update a friend group */
         patch: operations["patchAudienceGroupsId"];
         trace?: never;
     };
@@ -353,12 +353,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить теги
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * List tags
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getTags"];
         put?: never;
-        /** Создать тег */
+        /** Create a tag */
         post: operations["postTags"];
         delete?: never;
         options?: never;
@@ -373,15 +373,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить тег */
+        /** Get a tag */
         get: operations["getTagsId"];
         put?: never;
         post?: never;
-        /** Удалить тег */
+        /** Delete a tag */
         delete: operations["deleteTagsId"];
         options?: never;
         head?: never;
-        /** Изменить тег */
+        /** Update a tag */
         patch: operations["patchTagsId"];
         trace?: never;
     };
@@ -393,14 +393,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить альбомы
-         * @description Владелец собирает записи в альбом. Право чтения каждой записи определяется её категорией и разрешениями групп друзей.
+         * List albums
+         * @description The owner organizes memories into an album. Each memory's category and friend group permissions determine who can read it.
          */
         get: operations["getCollections"];
         put?: never;
         /**
-         * Создать альбом
-         * @description Владелец собирает записи в альбом. Право чтения каждой записи определяется её категорией и разрешениями групп друзей.
+         * Create an album
+         * @description The owner organizes memories into an album. Each memory's category and friend group permissions determine who can read it.
          */
         post: operations["postCollections"];
         delete?: never;
@@ -417,22 +417,22 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить альбом
-         * @description Владелец собирает записи в альбом. Право чтения каждой записи определяется её категорией и разрешениями групп друзей.
+         * Get an album
+         * @description The owner organizes memories into an album. Each memory's category and friend group permissions determine who can read it.
          */
         get: operations["getCollectionsId"];
         put?: never;
         post?: never;
         /**
-         * Удалить альбом
-         * @description Владелец собирает записи в альбом. Право чтения каждой записи определяется её категорией и разрешениями групп друзей.
+         * Delete an album
+         * @description The owner organizes memories into an album. Each memory's category and friend group permissions determine who can read it.
          */
         delete: operations["deleteCollectionsId"];
         options?: never;
         head?: never;
         /**
-         * Изменить альбом
-         * @description Владелец собирает записи в альбом. Право чтения каждой записи определяется её категорией и разрешениями групп друзей.
+         * Update an album
+         * @description The owner organizes memories into an album. Each memory's category and friend group permissions determine who can read it.
          */
         patch: operations["patchCollectionsId"];
         trace?: never;
@@ -445,7 +445,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Заменить разрешения категории */
+        /** Replace category permissions */
         put: operations["putAccessCategoriesIdGrants"];
         post?: never;
         delete?: never;
@@ -462,8 +462,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить друзей
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * List friends
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getFriends"];
         put?: never;
@@ -482,12 +482,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить заявки в друзья
-         * @description Фильтр direction выбирает входящие или исходящие заявки.
+         * List friend requests
+         * @description The direction filter selects incoming or outgoing requests.
          */
         get: operations["getFriendRequests"];
         put?: never;
-        /** Отправить заявку в друзья */
+        /** Send a friend request */
         post: operations["postFriendRequests"];
         delete?: never;
         options?: never;
@@ -503,8 +503,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить свои блокировки
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * Current account block list
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getMeBlocks"];
         put?: never;
@@ -524,7 +524,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Принять заявку в друзья */
+        /** Accept a friend request */
         post: operations["postFriendRequestsIdAccept"];
         delete?: never;
         options?: never;
@@ -540,13 +540,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить заявку в друзья
-         * @description Текущее состояние отношений доступно только их участникам.
+         * Get a friend request
+         * @description Only the participants can read the current relationship state.
          */
         get: operations["getFriendRequest"];
         put?: never;
         post?: never;
-        /** Отменить или отклонить заявку */
+        /** Cancel or decline a friend request */
         delete: operations["deleteFriendRequestsId"];
         options?: never;
         head?: never;
@@ -563,7 +563,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Удалить друга */
+        /** Remove a friend */
         delete: operations["deleteFriendsId"];
         options?: never;
         head?: never;
@@ -578,10 +578,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Заблокировать пользователя */
+        /** Block a user */
         put: operations["putMeBlocksId"];
         post?: never;
-        /** Снять блокировку пользователя */
+        /** Unblock a user */
         delete: operations["deleteMeBlocksId"];
         options?: never;
         head?: never;
@@ -596,8 +596,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить участников группы
-         * @description Страницы упорядочены по ID. При запросе следующей страницы сервер снова проверяет права.
+         * List group members
+         * @description Pages are ordered by ID. The server checks permissions again for each subsequent page.
          */
         get: operations["getAudienceGroupsIdMembers"];
         put?: never;
@@ -616,10 +616,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Добавить друга в группу */
+        /** Add a friend to a group */
         put: operations["putAudienceGroupsIdMembersUserId"];
         post?: never;
-        /** Удалить друга из группы */
+        /** Remove a friend from a group */
         delete: operations["deleteAudienceGroupsIdMembersUserId"];
         options?: never;
         head?: never;
@@ -636,8 +636,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Предварительно проверить аудиторию категории
-         * @description Возвращает аудиторию для предложенного набора групп. Состав категории остаётся прежним.
+         * Preview a category audience
+         * @description Returns the audience for the proposed group set. The category remains unchanged.
          */
         post: operations["postAccessCategoriesIdAudiencePreview"];
         delete?: never;
@@ -654,8 +654,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Проверить аудиторию воспоминания
-         * @description Показывает владельцу аудиторию записи с учётом текущих прав.
+         * Get a memory audience
+         * @description Shows the memory's audience to its owner using current permissions.
          */
         get: operations["getMemoriesIdAudiencePreview"];
         put?: never;
@@ -673,7 +673,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Проверить видимость записи для выбранного читателя */
+        /** Check memory visibility for a selected reader */
         get: operations["getMemoriesIdPreviewAsViewer"];
         put?: never;
         post?: never;
@@ -690,10 +690,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить страницу воспоминаний */
+        /** Get a page of memories */
         get: operations["getMemories"];
         put?: never;
-        /** Создать черновик воспоминания */
+        /** Create a memory draft */
         post: operations["postMemories"];
         delete?: never;
         options?: never;
@@ -709,17 +709,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Открыть карточку воспоминания
-         * @description Ссылка содержит ID записи и ID владельца. Сервис выбирает шард по владельцу и проверяет право читателя.
+         * Open a memory card
+         * @description The link contains the memory ID and owner ID. The service selects the owner's shard and checks the reader's permission.
          */
         get: operations["getMemoriesId"];
         put?: never;
         post?: never;
-        /** Переместить воспоминание в корзину */
+        /** Move a memory to trash */
         delete: operations["deleteMemoriesId"];
         options?: never;
         head?: never;
-        /** Изменить воспоминание */
+        /** Update a memory */
         patch: operations["patchMemoriesId"];
         trace?: never;
     };
@@ -732,7 +732,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Опубликовать воспоминание */
+        /** Publish a memory */
         post: operations["postMemoriesIdPublish"];
         delete?: never;
         options?: never;
@@ -749,7 +749,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Снять воспоминание с публикации */
+        /** Unpublish a memory */
         post: operations["postMemoriesIdUnpublish"];
         delete?: never;
         options?: never;
@@ -766,7 +766,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Восстановить воспоминание из корзины */
+        /** Restore a memory from trash */
         post: operations["postMemoriesIdRestore"];
         delete?: never;
         options?: never;
@@ -783,7 +783,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить окончательное удаление воспоминания */
+        /** Request permanent memory deletion */
         post: operations["postMemoriesIdPurge"];
         delete?: never;
         options?: never;
@@ -799,7 +799,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Изменить порядок вложений */
+        /** Reorder attachments */
         put: operations["putMemoriesIdMediaOrder"];
         post?: never;
         delete?: never;
@@ -817,7 +817,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Применить выбранные метаданные к воспоминанию */
+        /** Apply selected metadata to a memory */
         post: operations["postMemoriesIdApplyMetadata"];
         delete?: never;
         options?: never;
@@ -833,8 +833,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить доступные фильтры библиотеки
-         * @description Возвращает доступные читателю фасеты библиотеки в порядке типа и ID.
+         * Get available library filters
+         * @description Returns library facets accessible to the reader, ordered by type and ID.
          */
         get: operations["getMemoryFilters"];
         put?: never;
@@ -852,7 +852,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить состояние принятой операции */
+        /** Get the status of an accepted operation */
         get: operations["getOperationsId"];
         put?: never;
         post?: never;
@@ -869,7 +869,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить настройки карты */
+        /** Get map settings */
         get: operations["getMapConfig"];
         put?: never;
         post?: never;
@@ -886,7 +886,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Найти город в справочнике */
+        /** Find a city in the catalog */
         get: operations["getMapCities"];
         put?: never;
         post?: never;
@@ -903,7 +903,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить точки и кластеры на карте */
+        /** Get map points and clusters */
         get: operations["getMapMemories"];
         put?: never;
         post?: never;
@@ -923,8 +923,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Раскрыть кластер в страницу списка
-         * @description Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан к пользователю, фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются повторно.
+         * Expand a cluster into a list page
+         * @description Expands a cluster without changing data. The token is valid for 10 minutes and bound to the user, filters, and map bounds. Current permissions are checked again before reading.
          */
         post: operations["postMapClustersExpand"];
         delete?: never;
@@ -943,8 +943,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Получить страницу обложек кластера
-         * @description Операция раскрывает кластер без изменения данных. Токен действует 10 минут и привязан к пользователю, фильтрам и границам карты. Он не разрешает чтение сам по себе: текущие права проверяются повторно.
+         * Get a page of cluster covers
+         * @description Expands a cluster without changing data. The token is valid for 10 minutes and bound to the user, filters, and map bounds. Current permissions are checked again before reading.
          */
         post: operations["postMapClustersPreviews"];
         delete?: never;
@@ -960,7 +960,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить занятый объём и лимит хранилища */
+        /** Get storage usage and quota */
         get: operations["getMeStorage"];
         put?: never;
         post?: never;
@@ -979,7 +979,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Подготовить вложение для загрузки */
+        /** Prepare an attachment upload */
         post: operations["postMemoriesIdUploads"];
         delete?: never;
         options?: never;
@@ -994,7 +994,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить состояние загрузки */
+        /** Get upload status */
         get: operations["getUploadsId"];
         put?: never;
         post?: never;
@@ -1014,8 +1014,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Получить ссылки для загрузки частей
-         * @description Клиент указывает контрольную сумму и точный размер части. Media выдаёт ссылку только на PUT сроком до 5 минут и не дольше оставшегося времени сеанса загрузки. Подписанная ссылка не разрешает GET.
+         * Get part upload URLs
+         * @description The client provides the checksum and exact part size. Media issues a PUT-only URL valid for at most 5 minutes and no longer than the remaining upload session lifetime. The signed URL does not permit GET.
          */
         post: operations["postUploadsIdPartUrls"];
         delete?: never;
@@ -1033,7 +1033,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Принять команду завершения загрузки */
+        /** Accept an upload completion command */
         post: operations["postUploadsIdComplete"];
         delete?: never;
         options?: never;
@@ -1050,7 +1050,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Продлить загрузку */
+        /** Extend an upload */
         post: operations["postUploadsIdRenew"];
         delete?: never;
         options?: never;
@@ -1067,7 +1067,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Отменить загрузку */
+        /** Cancel an upload */
         post: operations["postUploadsIdCancel"];
         delete?: never;
         options?: never;
@@ -1082,7 +1082,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить состояние обработки файла */
+        /** Get file processing status */
         get: operations["getMediaIdProcessing"];
         put?: never;
         post?: never;
@@ -1099,7 +1099,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить подсказки из метаданных файла */
+        /** Get metadata suggestions from a file */
         get: operations["getMediaIdMetadataProposals"];
         put?: never;
         post?: never;
@@ -1118,7 +1118,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Повторить неудачную обработку файла */
+        /** Retry failed file processing */
         post: operations["postMediaIdRetry"];
         delete?: never;
         options?: never;
@@ -1136,11 +1136,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Удалить вложение */
+        /** Delete an attachment */
         delete: operations["deleteMediaId"];
         options?: never;
         head?: never;
-        /** Изменить подпись файла */
+        /** Update a file caption */
         patch: operations["patchMediaId"];
         trace?: never;
     };
@@ -1152,8 +1152,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Скачать оригинал файла
-         * @description Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу, а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления в объектное хранилище. Поддерживается один диапазон байтов.
+         * Download the original file
+         * @description Permissions are checked before Range and conditional headers are processed. Only the owner can access the original. Sanitized versions follow the memory's current permissions. The service streams bytes without redirecting to object storage. A single byte range is supported.
          */
         get: operations["getMediaIdOriginal"];
         put?: never;
@@ -1161,8 +1161,8 @@ export interface paths {
         delete?: never;
         options?: never;
         /**
-         * Получить заголовки оригинала
-         * @description После проверки прав сервер возвращает заголовки файла. If-None-Match может дать 304.
+         * Get original file headers
+         * @description Returns file headers after authorization. If-None-Match may result in 304.
          */
         head: operations["headMediaIdOriginal"];
         patch?: never;
@@ -1176,8 +1176,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Скачать подготовленный вариант файла
-         * @description Права проверяются до обработки Range и условных заголовков. Оригинал доступен только владельцу, а очищенные версии выдаются по текущим правам воспоминания. Сервис сам передаёт байты без перенаправления в объектное хранилище. Поддерживается один диапазон байтов.
+         * Download a processed file variant
+         * @description Permissions are checked before Range and conditional headers are processed. Only the owner can access the original. Sanitized versions follow the memory's current permissions. The service streams bytes without redirecting to object storage. A single byte range is supported.
          */
         get: operations["getMediaIdVariantsVariantIdContent"];
         put?: never;
@@ -1185,8 +1185,8 @@ export interface paths {
         delete?: never;
         options?: never;
         /**
-         * Получить заголовки варианта файла
-         * @description После проверки прав сервер возвращает заголовки файла. If-None-Match может дать 304.
+         * Get file variant headers
+         * @description Returns file headers after authorization. If-None-Match may result in 304.
          */
         head: operations["headMediaIdVariantsVariantIdContent"];
         patch?: never;
@@ -1201,7 +1201,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Повторно запросить письмо подтверждения */
+        /** Request another verification email */
         post: operations["postAuthResendVerification"];
         delete?: never;
         options?: never;
@@ -1218,14 +1218,14 @@ export interface paths {
         };
         get?: never;
         /**
-         * Добавить воспоминание в альбом
-         * @description Только владелец меняет состав альбома. Изменение увеличивает версии альбома и воспоминания. Повтор того же состава ничего не меняет. Право чтения определяется категориями воспоминаний.
+         * Add a memory to an album
+         * @description Only the owner can change album membership. A change increments both the album and memory versions. Repeating the same membership has no effect. Memory categories determine read permissions.
          */
         put: operations["putCollectionMemory"];
         post?: never;
         /**
-         * Удалить воспоминание из альбома
-         * @description Только владелец меняет состав альбома. Изменение увеличивает версии альбома и воспоминания. Повтор того же состава ничего не меняет. Право чтения определяется категориями воспоминаний.
+         * Remove a memory from an album
+         * @description Only the owner can change album membership. A change increments both the album and memory versions. Repeating the same membership has no effect. Memory categories determine read permissions.
          */
         delete: operations["deleteCollectionMemory"];
         options?: never;
@@ -1241,8 +1241,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Найти профиль по имени
-         * @description Поиск одного профиля по имени доступен после входа и ограничен по частоте. Блокировка в любую сторону скрывает карточку. Почта, приватные счётчики и массовый каталог пользователей не выдаются.
+         * Find a profile by name
+         * @description Single-profile lookup by name requires authentication and is rate limited. A block in either direction hides the profile. Email addresses, private counters, and a bulk user directory are excluded.
          */
         get: operations["getUserByHandle"];
         put?: never;
@@ -1263,8 +1263,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Заново подготовить версии файла из оригинала
-         * @description Владелец явно запускает повторную обработку сохранённого оригинала с актуальными If-Match и Idempotency-Key. Пока обработка идёт, превью недоступны, а оригинал сохраняется. Старые производные файлы занимают место до подтверждённого удаления. Обработчик использует текущие настройки подготовки файлов.
+         * Reprocess file variants from the original
+         * @description The owner explicitly requests reprocessing of the saved original with current If-Match and Idempotency-Key headers. Previews are unavailable during processing, while the original is retained. Old derivatives occupy storage until deletion is confirmed. The worker uses the current processing settings.
          */
         post: operations["reprocessMediaId"];
         delete?: never;
@@ -1281,19 +1281,19 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Оценить экономию от удаления оригинала
-         * @description Владелец получает оценку места, которое освободится после удаления оригинала.
+         * Estimate storage savings from deleting the original
+         * @description The owner receives an estimate of space that will be released after the original is deleted.
          */
         get: operations["getMediaEconomy"];
         put?: never;
         /**
-         * Запросить отложенное удаление оригинала
-         * @description Владелец запрашивает удаление оригинала через 24 часа. Проверенные очищенные копии сохраняются. Место освобождается после подтверждения удаления объекта.
+         * Request delayed deletion of the original
+         * @description The owner requests original deletion after 24 hours. Verified sanitized copies are retained. Space is released after object deletion is confirmed.
          */
         post: operations["requestMediaEconomy"];
         /**
-         * Отменить удаление оригинала
-         * @description Владелец может отменить запрос до выполнения удаления.
+         * Cancel original deletion
+         * @description The owner can cancel the request before deletion runs.
          */
         delete: operations["cancelMediaEconomy"];
         options?: never;
@@ -1309,8 +1309,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить список аккаунтов для администрирования
-         * @description Администратор может искать аккаунты и фильтровать их по статусу.
+         * List accounts for administration
+         * @description An administrator can search accounts and filter them by status.
          */
         get: operations["getAdminUsers"];
         put?: never;
@@ -1329,13 +1329,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить общую политику хранилища
-         * @description Администратор получает общий лимит хранилища и версию политики.
+         * Get the global storage policy
+         * @description An administrator retrieves the global storage limit and policy version.
          */
         get: operations["getAdminStoragePolicy"];
         /**
-         * Изменить общую политику хранилища
-         * @description Администратор меняет общий лимит. Индивидуальные настройки сохраняются, пока apply_to_all выключен. Уменьшение лимита сохраняет загруженные файлы.
+         * Update the global storage policy
+         * @description An administrator changes the global limit. Individual settings are retained while apply_to_all is disabled. Lowering the limit preserves uploaded files.
          */
         put: operations["putAdminStoragePolicy"];
         post?: never;
@@ -1353,8 +1353,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить журнал действий администратора
-         * @description Администратор получает страницу журнала действий. Для следующей страницы используется курсор.
+         * Get the administrator activity log
+         * @description An administrator retrieves a page of the activity log. The cursor identifies the next page.
          */
         get: operations["getAdminAudit"];
         put?: never;
@@ -1374,8 +1374,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Изменить лимит пользователя
-         * @description Администратор задаёт индивидуальный лимит или возвращает аккаунт к общему. Уже загруженные файлы сохраняются.
+         * Update a user's storage limit
+         * @description An administrator sets an individual limit or returns the account to the global policy. Uploaded files are retained.
          */
         put: operations["putAdminUserQuota"];
         post?: never;
@@ -1394,8 +1394,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Изменить блокировку аккаунта
-         * @description Администратор меняет статус блокировки аккаунта и указывает причину.
+         * Update account suspension
+         * @description An administrator changes the account suspension status and provides a reason.
          */
         put: operations["putAdminUserBlock"];
         post?: never;
@@ -1415,8 +1415,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Отозвать сеансы пользователя
-         * @description Администратор отзывает сеансы выбранного аккаунта и указывает причину.
+         * Revoke a user's sessions
+         * @description An administrator revokes the selected account's sessions and provides a reason.
          */
         post: operations["postAdminUserRevokeSessions"];
         delete?: never;
@@ -1432,7 +1432,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Получить историю изменений доступного воспоминания */
+        /** Get the change history of an accessible memory */
         get: operations["getMemoriesIdActivity"];
         put?: never;
         post?: never;
@@ -1450,14 +1450,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить список своих экспортов
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Current account exports
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesExports"];
         put?: never;
         /**
-         * Создать экспорт библиотеки
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Create a library export
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         post: operations["postArchivesExports"];
         delete?: never;
@@ -1474,8 +1474,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить состояние экспорта
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Get export status
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesExportsId"];
         put?: never;
@@ -1494,8 +1494,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Скачать готовый экспорт
-         * @description Доступен только владельцу экспорта. Права проверяются до условного ответа. GET поддерживает один диапазон байтов; HEAD возвращает метаданные полного файла и игнорирует Range. Перенаправления в объектное хранилище не используются.
+         * Download a completed export
+         * @description Available only to the export owner. Permissions are checked before a conditional response. GET supports a single byte range. HEAD returns complete file metadata and ignores Range. The service does not redirect to object storage.
          */
         get: operations["getArchivesExportsIdContent"];
         put?: never;
@@ -1503,8 +1503,8 @@ export interface paths {
         delete?: never;
         options?: never;
         /**
-         * Проверить метаданные готового экспорта
-         * @description Доступен только владельцу экспорта. Права проверяются до условного ответа. GET поддерживает один диапазон байтов; HEAD возвращает метаданные полного файла и игнорирует Range. Перенаправления в объектное хранилище не используются.
+         * Check completed export metadata
+         * @description Available only to the export owner. Permissions are checked before a conditional response. GET supports a single byte range. HEAD returns complete file metadata and ignores Range. The service does not redirect to object storage.
          */
         head: operations["headArchivesExportsIdContent"];
         patch?: never;
@@ -1518,14 +1518,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить список своих импортов
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Current account imports
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesImports"];
         put?: never;
         /**
-         * Подготовить загрузку архива
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Prepare an archive upload
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         post: operations["postArchivesImports"];
         delete?: never;
@@ -1542,8 +1542,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить состояние импорта
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Get import status
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesImportsId"];
         put?: never;
@@ -1564,8 +1564,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Применить проверенный архив
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Apply a validated archive
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         post: operations["postArchivesImportsIdApply"];
         delete?: never;
@@ -1584,8 +1584,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Отменить импорт
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Cancel an import
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         post: operations["postArchivesImportsIdCancel"];
         delete?: never;
@@ -1602,8 +1602,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Получить страницу результатов импорта
-         * @description Доступен только текущему владельцу библиотеки. Чужой архив не раскрывается. Состояние фоновой операции читается по ее ресурсу.
+         * Get a page of import results
+         * @description Available only to the current library owner. Other users' archives are hidden. Background operation status is read from its resource.
          */
         get: operations["getArchivesImportsIdItems"];
         put?: never;
@@ -1651,7 +1651,7 @@ export interface components {
             state?: string;
             /** Format: date-time */
             created_at: string;
-            /** @description Операция разрешает администрирование аккаунта и не предоставляет доступ к личному содержимому. */
+            /** @description Allows account administration without granting access to personal content. */
             is_admin?: boolean;
         };
         Session: {
@@ -1674,7 +1674,7 @@ export interface components {
         Registration: {
             /** Format: email */
             email: string;
-            /** @description Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает его. */
+            /** @description The value occupies at most 1024 UTF-8 bytes. The service does not normalize or truncate it. */
             password: string;
             handle: string;
             display_name: string;
@@ -1781,10 +1781,10 @@ export interface components {
             can_edit?: boolean;
             /**
              * Format: uuid
-             * @description ID участника, добавившего воспоминание. Может отличаться от владельца хранилища. Значение null означает, что автор неизвестен.
+             * @description ID of the participant who added the memory. May differ from the storage owner. Null means the author is unknown.
              */
             created_by?: string | null;
-            /** @description Текущее публичное имя автора. Пустая строка означает, что автор неизвестен или его аккаунт удален. */
+            /** @description Current public display name of the author. An empty string means the author is unknown or the account has been deleted. */
             creator_name?: string;
         };
         MemoryPage: {
@@ -1809,36 +1809,36 @@ export interface components {
             /** Format: uuid */
             owner_id?: string;
             owner_name?: string;
-            /** @description Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой массив отзывает явные разрешения. */
+            /** @description Individual album permissions for friends. Only the album creator can change them. An empty array revokes explicit permissions. */
             members?: components["schemas"]["AlbumMember"][];
             share_with_friends?: boolean;
             /** Format: uuid */
             category_id?: string;
-            /** @description Совместная работа с участниками аудитории альбома. Индивидуальные права задаются через members. */
+            /** @description Collaboration with members of the album audience. Individual permissions are configured through members. */
             collaborative?: boolean;
         };
         LibraryInput: {
             name?: string;
             title?: string;
             description?: string;
-            /** @description Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой массив отзывает явные разрешения. */
+            /** @description Individual album permissions for friends. Only the album creator can change them. An empty array revokes explicit permissions. */
             members?: components["schemas"]["AlbumMember"][];
             share_with_friends?: boolean;
-            /** @description Категория доступа; пустая строка отменяет выбор категории. */
+            /** @description Access category. An empty string clears the category selection. */
             category_id?: string;
-            /** @description Совместная работа с участниками аудитории альбома. Индивидуальные права задаются через members. */
+            /** @description Collaboration with members of the album audience. Individual permissions are configured through members. */
             collaborative?: boolean;
         };
         LibraryPatch: {
             name?: string;
             title?: string;
             description?: string;
-            /** @description Индивидуальные права друзей на альбом. Их меняет только создатель альбома. Пустой массив отзывает явные разрешения. */
+            /** @description Individual album permissions for friends. Only the album creator can change them. An empty array revokes explicit permissions. */
             members?: components["schemas"]["AlbumMember"][];
             share_with_friends?: boolean;
-            /** @description Категория доступа; пустая строка отменяет выбор категории. */
+            /** @description Access category. An empty string clears the category selection. */
             category_id?: string;
-            /** @description Совместная работа с участниками аудитории альбома. Индивидуальные права задаются через members. */
+            /** @description Collaboration with members of the album audience. Individual permissions are configured through members. */
             collaborative?: boolean;
         };
         Operation: {
@@ -1954,7 +1954,7 @@ export interface components {
             bounds: components["schemas"]["Bounds"];
             cluster_token?: string;
             preview?: components["schemas"]["MapPreview"];
-            /** @description Одна необязательная обложка ячейки. Остальные записи доступны при раскрытии кластера. */
+            /** @description One optional cell cover. Other memories are available when the cluster is expanded. */
             previews?: components["schemas"]["MapPreview"][];
         } & (unknown & unknown);
         MapPage: {
@@ -1983,7 +1983,7 @@ export interface components {
             attribution: string;
             /** @constant */
             satellite: false;
-            /** @description Необязательный предел размера одного файла в байтах. Ноль отключает этот предел. Квота хранилища и ограничения протокола загрузки частями продолжают действовать. */
+            /** @description Optional per-file size limit in bytes. Zero disables this limit. Storage quotas and multipart upload protocol limits still apply. */
             max_file_bytes: number;
         };
         City: {
@@ -2016,7 +2016,7 @@ export interface components {
             limit_per_facet: number;
             next_cursor: string;
         };
-        /** @description Корзина и ожидающие очистки файлы входят в уже занятый объем и могут пересекаться. Их объемы не прибавляются к committed повторно. Временные архивы учитываются отдельно. */
+        /** @description Trashed files and files awaiting cleanup are included in committed usage and may overlap. Their sizes are already part of committed usage. Temporary archives are counted separately. */
         StorageUsage: {
             limit_bytes: number;
             committed_bytes: number;
@@ -2090,7 +2090,7 @@ export interface components {
             error_code: string | null;
             original_available: boolean;
         };
-        /** @description Извлечённые подсказки доступны только владельцу. Набор метаданных зависит от кодека. Они применяются к воспоминанию только по явной команде пользователя. */
+        /** @description Extracted suggestions are available only to the owner. Metadata depends on the codec. It is applied to a memory only through an explicit user command. */
         MetadataProposals: {
             location?: components["schemas"]["Location"];
             capture_time?: components["schemas"]["CaptureTime"];
@@ -2171,7 +2171,7 @@ export interface components {
         AdminAuditEntry: {
             /**
              * Format: uuid
-             * @description Постоянный ID записи аудита, сохраняемый при переносе корзины.
+             * @description Persistent audit entry ID, retained when the bucket moves.
              */
             id: string;
             /** Format: uuid */
@@ -2240,7 +2240,7 @@ export interface components {
             items: components["schemas"]["MemoryActivity"][];
             next_cursor: string;
         };
-        /** @description Краткая карточка списка. Полный текст и описания вложений возвращаются при открытии воспоминания. Подпись места в списке ограничена 300 символами. */
+        /** @description Compact list card. Full text and attachment descriptions are returned when the memory is opened. Place labels in the list are limited to 300 characters. */
         MemorySummary: {
             /** Format: uuid */
             id: string;
@@ -2340,7 +2340,7 @@ export interface components {
             items: components["schemas"]["ImportItem"][];
             next_cursor: string;
         };
-        /** @description Метаданные корзины доступны только владельцу. Текст, координаты и категории не выдаются. */
+        /** @description Trash metadata is available only to the owner. Text, coordinates, and categories are excluded. */
         TrashMemory: {
             title: string;
             /** @constant */
@@ -2377,7 +2377,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Статус и заголовки ошибки соответствуют GET того же ресурса. Ответ HEAD всегда без тела. */
+        /** @description Error status and headers match GET on the same resource. HEAD responses never have a body. */
         HeadError: {
             headers: {
                 "X-Request-ID"?: string;
@@ -2386,7 +2386,7 @@ export interface components {
             };
             content?: never;
         };
-        /** @description Ошибки возвращаются в application/problem+json. Статус 400 означает неверный формат запроса, 401 требует аутентификации, а 403 сообщает об отказе в доступе или проверке CSRF. Статус 404 скрывает отсутствующий либо недоступный ресурс. Для конфликта используется 409, для истёкшего ресурса — 410, для устаревшей версии — 412. Статусы 413 и 415 означают недопустимый размер и тип содержимого. Ошибка проверки полей возвращает 422, отсутствие обязательного условия — 428, превышение частоты — 429. Статус 500 означает неожиданную ошибку, 503 — недоступную зависимость, а 504 — истечение срока запроса. */
+        /** @description Errors use application/problem+json. Status 400 indicates an invalid request format, 401 requires authentication, and 403 indicates an access or CSRF denial. Status 404 hides a missing or inaccessible resource. Status 409 indicates a conflict, 410 an expired resource, and 412 a stale version. Statuses 413 and 415 indicate an invalid content size or type. Field validation returns 422, a missing required precondition returns 428, and rate limiting returns 429. Status 500 indicates an unexpected error, 503 an unavailable dependency, and 504 a request deadline exceeded. */
         Problem: {
             headers: {
                 "X-Request-ID"?: string;
@@ -2399,9 +2399,9 @@ export interface components {
         };
     };
     parameters: {
-        /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+        /** @description Token obtained after session verification and bound to that session. */
         CSRF: string;
-        /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+        /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
         Idempotency: string;
     };
     requestBodies: never;
@@ -2414,7 +2414,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -2426,14 +2426,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2451,7 +2451,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -2461,13 +2461,13 @@ export interface operations {
             content: {
                 "application/json": {
                     token: string;
-                    /** @description Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает его. */
+                    /** @description The value occupies at most 1024 UTF-8 bytes. The service does not normalize or truncate it. */
                     password: string;
                 };
             };
         };
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -2483,7 +2483,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -2498,14 +2498,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2523,7 +2523,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -2533,13 +2533,13 @@ export interface operations {
             content: {
                 "application/json": {
                     token: string;
-                    /** @description Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает его. */
+                    /** @description The value occupies at most 1024 UTF-8 bytes. The service does not normalize or truncate it. */
                     new_password: string;
                 };
             };
         };
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -2555,7 +2555,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -2571,19 +2571,19 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     /**
-                     * @description Устанавливает cookie подтверждённого сеанса.
+                     * @description Sets the cookie for the authenticated session.
                      * @example __Host-mp_session=<token>; Path=/; Secure; HttpOnly; SameSite=Lax
                      */
                     "Set-Cookie"?: string;
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2603,14 +2603,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2625,9 +2625,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Заголовок обязателен, если cookie относится к действующему сеансу. */
+                /** @description Required when the cookie refers to an active session. */
                 "X-CSRF-Token"?: string;
             };
             path?: never;
@@ -2635,11 +2635,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     /**
-                     * @description Удаляет cookie сеанса.
+                     * @description Clears the session cookie.
                      * @example __Host-mp_session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
                      */
                     "Set-Cookie"?: string;
@@ -2656,9 +2656,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path?: never;
@@ -2672,11 +2672,11 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     /**
-                     * @description Удаляет cookie сеанса.
+                     * @description Clears the session cookie.
                      * @example __Host-mp_session=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax
                      */
                     "Set-Cookie"?: string;
@@ -2698,14 +2698,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2722,9 +2722,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path: {
@@ -2734,7 +2734,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -2750,9 +2750,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path?: never;
@@ -2762,13 +2762,13 @@ export interface operations {
             content: {
                 "application/json": {
                     current_password: string;
-                    /** @description Значение занимает не более 1024 байт в UTF-8. Сервис не нормализует и не обрезает его. */
+                    /** @description The value occupies at most 1024 UTF-8 bytes. The service does not normalize or truncate it. */
                     new_password: string;
                 };
             };
         };
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -2789,14 +2789,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2811,13 +2811,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path?: never;
@@ -2829,14 +2829,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2858,14 +2858,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2880,13 +2880,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path?: never;
@@ -2902,14 +2902,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2924,7 +2924,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -2933,14 +2933,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -2958,11 +2958,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -2974,14 +2974,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3003,14 +3003,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3025,13 +3025,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"category:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"category:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3045,14 +3045,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3067,13 +3067,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"category:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"category:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3090,12 +3090,12 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -3103,7 +3103,7 @@ export interface operations {
                     "application/json": components["schemas"]["Operation"];
                 };
             };
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -3119,7 +3119,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -3128,14 +3128,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3153,11 +3153,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -3169,14 +3169,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3198,14 +3198,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3220,13 +3220,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"group:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"group:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3236,12 +3236,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -3249,7 +3249,7 @@ export interface operations {
                     "application/json": components["schemas"]["Operation"];
                 };
             };
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -3265,13 +3265,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"group:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"group:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3285,14 +3285,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3307,7 +3307,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -3316,14 +3316,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3341,11 +3341,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -3357,14 +3357,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3386,14 +3386,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3408,13 +3408,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"tag:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"tag:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3424,7 +3424,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -3440,13 +3440,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"tag:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"tag:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3460,14 +3460,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3482,9 +3482,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
-                /** @description При включении параметра ответ содержит альбомы с записями, доступными по разрешениям категорий. По умолчанию возвращаются альбомы самого пользователя. */
+                /** @description When enabled, the response includes albums containing memories accessible through category permissions. By default, only the user's own albums are returned. */
                 include_shared?: boolean;
             };
             header?: never;
@@ -3493,14 +3493,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3518,11 +3518,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -3534,14 +3534,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3563,14 +3563,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3585,13 +3585,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"collection:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"collection:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3601,7 +3601,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Изменение принято; подтверждение ограничений читается по Location. */
+            /** @description The change has been accepted. Read restriction acknowledgement status at Location. */
             202: {
                 headers: {
                     /** @description Present on versioned resource responses. */
@@ -3614,7 +3614,7 @@ export interface operations {
                     "application/json": components["schemas"]["Operation"];
                 };
             };
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -3630,13 +3630,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"collection:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"collection:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3650,14 +3650,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3665,7 +3665,7 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryNode"];
                 };
             };
-            /** @description Изменение принято; подтверждение ограничений читается по Location. */
+            /** @description The change has been accepted. Read restriction acknowledgement status at Location. */
             202: {
                 headers: {
                     /** @description Present on versioned resource responses. */
@@ -3685,13 +3685,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"category:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"category:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3707,14 +3707,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3722,12 +3722,12 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryNode"];
                 };
             };
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -3742,7 +3742,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -3751,14 +3751,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3777,7 +3777,7 @@ export interface operations {
             query?: {
                 direction?: "incoming" | "outgoing";
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -3786,14 +3786,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3811,11 +3811,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -3829,14 +3829,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3851,7 +3851,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -3860,14 +3860,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3885,13 +3885,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"friendship:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"friendship:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3901,14 +3901,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3930,14 +3930,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -3952,13 +3952,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"friendship:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"friendship:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -3968,7 +3968,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -3984,11 +3984,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -3998,12 +3998,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4011,7 +4011,7 @@ export interface operations {
                     "application/json": components["schemas"]["Operation"];
                 };
             };
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -4027,11 +4027,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -4041,12 +4041,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4054,7 +4054,7 @@ export interface operations {
                     "application/json": components["schemas"]["Operation"];
                 };
             };
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -4070,11 +4070,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -4084,7 +4084,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Запрос выполнен, ответ без тела. */
+            /** @description The request succeeded with no response body. */
             204: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -4100,7 +4100,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -4111,14 +4111,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4136,13 +4136,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"group:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"group:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4153,14 +4153,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4175,13 +4175,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"group:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"group:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4192,14 +4192,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4207,12 +4207,12 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryNode"];
                 };
             };
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4227,13 +4227,13 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path: {
@@ -4249,14 +4249,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4271,7 +4271,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -4282,14 +4282,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4312,14 +4312,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4353,14 +4353,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4375,11 +4375,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -4391,14 +4391,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4412,7 +4412,7 @@ export interface operations {
     getMemoriesId: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
             };
             header?: never;
@@ -4423,14 +4423,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4445,13 +4445,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4461,14 +4461,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4476,12 +4476,12 @@ export interface operations {
                     "application/json": components["schemas"]["Memory"];
                 };
             };
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4496,13 +4496,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4516,14 +4516,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4531,12 +4531,12 @@ export interface operations {
                     "application/json": components["schemas"]["Memory"];
                 };
             };
-            /** @description Изменение принято. Состояние команды доступно по указанному адресу операции. */
+            /** @description The change has been accepted. Command status is available at the specified operation URL. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4551,13 +4551,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4567,14 +4567,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4589,13 +4589,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4605,14 +4605,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4620,12 +4620,12 @@ export interface operations {
                     "application/json": components["schemas"]["Memory"];
                 };
             };
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4640,13 +4640,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4656,14 +4656,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4678,13 +4678,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4701,14 +4701,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4716,12 +4716,12 @@ export interface operations {
                     "application/json": components["schemas"]["Memory"];
                 };
             };
-            /** @description Ограничение уже действует в PostgreSQL. Подтверждение независимого журнала может ещё ожидаться. */
+            /** @description The restriction is already active in PostgreSQL. Independent journal acknowledgement may still be pending. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4736,13 +4736,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4758,14 +4758,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4780,13 +4780,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"memory:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"memory:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -4805,14 +4805,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4820,12 +4820,12 @@ export interface operations {
                     "application/json": components["schemas"]["Memory"];
                 };
             };
-            /** @description Изменение принято. Состояние команды доступно по указанному адресу операции. */
+            /** @description The change has been accepted. Command status is available at the specified operation URL. */
             202: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -4840,7 +4840,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description Непрозрачный курсор продолжения привязан к пользователю и операции и действует 15 минут. */
+                /** @description Opaque continuation cursor bound to the user and operation, valid for 15 minutes. */
                 cursor?: string;
             };
             header?: never;
@@ -4849,14 +4849,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4870,7 +4870,7 @@ export interface operations {
     getOperationsId: {
         parameters: {
             query: {
-                /** @description Имя сервиса, который вернул Location. BFF направляет опрос только этому владельцу операции. */
+                /** @description Name of the service that returned Location. BFF polls only that operation owner. */
                 owner: "identity" | "memories" | "media";
             };
             header?: never;
@@ -4881,14 +4881,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4908,14 +4908,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4937,14 +4937,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -4972,7 +4972,7 @@ export interface operations {
                 east: number;
                 south: number;
                 north: number;
-                /** @description Масштаб камеры должен быть конечным числом не больше 22. На глобусе он зависит от широты и может быть отрицательным. Все значения не выше нуля используют обзорную сетку кластеризации для нулевого масштаба. */
+                /** @description Camera zoom must be finite and at most 22. On the globe it depends on latitude and may be negative. Values at or below zero use the overview clustering grid for zoom zero. */
                 zoom: number;
                 viewport_id?: string;
             };
@@ -4982,14 +4982,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5004,9 +5004,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path?: never;
@@ -5022,14 +5022,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5044,9 +5044,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path?: never;
@@ -5063,14 +5063,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5090,14 +5090,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5112,11 +5112,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -5130,14 +5130,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5159,14 +5159,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5181,9 +5181,9 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
             };
             path: {
@@ -5199,14 +5199,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5223,11 +5223,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -5241,14 +5241,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5263,11 +5263,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -5277,14 +5277,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5299,11 +5299,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -5313,14 +5313,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5342,14 +5342,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5371,14 +5371,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5393,13 +5393,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5409,14 +5409,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5436,13 +5436,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5452,14 +5452,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location: string;
                     [name: string]: unknown;
                 };
@@ -5474,13 +5474,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5497,14 +5497,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5518,7 +5518,7 @@ export interface operations {
     getMediaIdOriginal: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
             };
             header?: {
@@ -5533,10 +5533,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Файл целиком после успешной проверки прав. */
+            /** @description The complete file after successful authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -5544,7 +5544,7 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5552,7 +5552,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Запрошенный диапазон байтов после успешной проверки прав. */
+            /** @description The requested byte range after successful authorization. */
             206: {
                 headers: {
                     ETag?: string;
@@ -5569,7 +5569,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -5583,10 +5583,10 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description После проверки прав запрошенный диапазон оказался за пределами файла. */
+            /** @description After authorization, the requested range was found to exceed the file bounds. */
             416: {
                 headers: {
-                    /** @description Полный размер доступного файла в байтах. */
+                    /** @description Total size of the accessible file in bytes. */
                     "Content-Range"?: string;
                     [name: string]: unknown;
                 };
@@ -5598,7 +5598,7 @@ export interface operations {
     headMediaIdOriginal: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
             };
             header?: {
@@ -5611,10 +5611,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Заголовки полного файла после проверки прав. */
+            /** @description Headers for the complete file after authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -5622,13 +5622,13 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -5648,7 +5648,7 @@ export interface operations {
     getMediaIdVariantsVariantIdContent: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
             };
             header?: {
@@ -5664,10 +5664,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Файл целиком после успешной проверки прав. */
+            /** @description The complete file after successful authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -5675,7 +5675,7 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5683,7 +5683,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Запрошенный диапазон байтов после успешной проверки прав. */
+            /** @description The requested byte range after successful authorization. */
             206: {
                 headers: {
                     ETag?: string;
@@ -5700,7 +5700,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -5714,10 +5714,10 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description После проверки прав запрошенный диапазон оказался за пределами файла. */
+            /** @description After authorization, the requested range was found to exceed the file bounds. */
             416: {
                 headers: {
-                    /** @description Полный размер доступного файла в байтах. */
+                    /** @description Total size of the accessible file in bytes. */
                     "Content-Range"?: string;
                     [name: string]: unknown;
                 };
@@ -5729,7 +5729,7 @@ export interface operations {
     headMediaIdVariantsVariantIdContent: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
             };
             header?: {
@@ -5743,10 +5743,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Заголовки полного файла после проверки прав. */
+            /** @description Headers for the complete file after authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -5754,13 +5754,13 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -5781,7 +5781,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
             };
             path?: never;
@@ -5796,14 +5796,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5821,13 +5821,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"collection:<UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"collection:<UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5838,14 +5838,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5853,7 +5853,7 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryNode"];
                 };
             };
-            /** @description Изменение принято; подтверждение ограничений читается по Location. */
+            /** @description The change has been accepted. Read restriction acknowledgement status at Location. */
             202: {
                 headers: {
                     /** @description Present on versioned resource responses. */
@@ -5873,13 +5873,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"collection:<UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"collection:<UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5890,14 +5890,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5905,7 +5905,7 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryNode"];
                 };
             };
-            /** @description Изменение принято; подтверждение ограничений читается по Location. */
+            /** @description The change has been accepted. Read restriction acknowledgement status at Location. */
             202: {
                 headers: {
                     /** @description Present on versioned resource responses. */
@@ -5932,14 +5932,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -5954,13 +5954,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -5970,14 +5970,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -6004,14 +6004,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -6026,13 +6026,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -6051,14 +6051,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -6073,13 +6073,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Строгая метка версии в формате `"media:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"media:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -6089,14 +6089,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята для дальнейшей обработки. Этот ответ не подтверждает достижение конечного состояния. */
+            /** @description The command has been accepted for further processing. This response does not confirm the final state. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
                     "Cache-Control"?: string;
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -6120,7 +6120,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Страница аккаунтов, соответствующих фильтрам. */
+            /** @description Page of accounts matching the filters. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6141,7 +6141,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущая политика хранилища. */
+            /** @description Current storage policy. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6157,13 +6157,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path?: never;
@@ -6175,7 +6175,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Результат изменения общей политики. */
+            /** @description Result of updating the global policy. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6198,7 +6198,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Страница журнала действий администратора. */
+            /** @description Page of the administrator activity log. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6214,13 +6214,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -6234,7 +6234,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Результат изменения индивидуального лимита. */
+            /** @description Result of updating the individual limit. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6250,13 +6250,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -6270,7 +6270,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Результат изменения статуса блокировки. */
+            /** @description Result of updating the suspension status. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6286,13 +6286,13 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
-                /** @description Origin должен точно совпадать с разрешённым адресом браузерного приложения. */
+                /** @description Origin must exactly match the allowed browser application origin. */
                 Origin: string;
-                /** @description Строгая метка версии в формате `"user:<resource UUID>:<version>"`. */
+                /** @description Strong version tag in the format `"user:<resource UUID>:<version>"`. */
                 "If-Match": string;
             };
             path: {
@@ -6306,7 +6306,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Результат отзыва сеансов. */
+            /** @description Result of session revocation. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6321,7 +6321,7 @@ export interface operations {
     getMemoriesIdActivity: {
         parameters: {
             query: {
-                /** @description Владелец записи из списка, метки или ссылки. Сервер проверяет пару владельца и ресурса на выбранном шарде и права читателя. */
+                /** @description Memory owner from a list, map marker, or link. The server validates the owner and resource pair on the selected shard and checks the reader's permissions. */
                 owner_id: string;
                 cursor?: string;
             };
@@ -6333,7 +6333,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Операция завершена успешно. Тело ответа соответствует указанной схеме. */
+            /** @description The operation succeeded. The response body conforms to the specified schema. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6354,7 +6354,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущий результат. */
+            /** @description Current result. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6376,11 +6376,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Точное значение настроенного origin клиента. */
+                /** @description Exact value of the configured client origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -6397,7 +6397,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята; результат читается по Location. */
+            /** @description The command has been accepted. Read the result at Location. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6424,7 +6424,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущий результат. */
+            /** @description Current result. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6455,10 +6455,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Файл целиком после успешной проверки прав. */
+            /** @description The complete file after successful authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -6466,7 +6466,7 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
@@ -6474,7 +6474,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Запрошенный диапазон байтов после успешной проверки прав. */
+            /** @description The requested byte range after successful authorization. */
             206: {
                 headers: {
                     ETag?: string;
@@ -6491,7 +6491,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -6505,10 +6505,10 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description После проверки прав запрошенный диапазон оказался за пределами файла. */
+            /** @description After authorization, the requested range was found to exceed the file bounds. */
             416: {
                 headers: {
-                    /** @description Полный размер доступного файла в байтах. */
+                    /** @description Total size of the accessible file in bytes. */
                     "Content-Range"?: string;
                     [name: string]: unknown;
                 };
@@ -6530,10 +6530,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Заголовки полного файла после проверки прав. */
+            /** @description Headers for the complete file after authorization. */
             200: {
                 headers: {
-                    /** @description Заголовок возвращается, если ресурс имеет версию. */
+                    /** @description Returned when the resource has a version. */
                     ETag?: string;
                     "Content-Type"?: string;
                     "Content-Length"?: string;
@@ -6541,13 +6541,13 @@ export interface operations {
                     "Content-Disposition"?: string;
                     "Cache-Control"?: string;
                     "X-Request-ID"?: string;
-                    /** @description Канонический адрес ресурса либо адрес принятой операции, если её состояние можно опрашивать. */
+                    /** @description Canonical resource URL or the URL of an accepted operation whose status can be polled. */
                     Location?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Версия не изменилась. Права проверены до принятия решения вернуть 304. */
+            /** @description The version has not changed. Permissions were checked before returning 304. */
             304: {
                 headers: {
                     ETag?: string;
@@ -6573,7 +6573,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущий результат. */
+            /** @description Current result. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6595,11 +6595,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Точное значение настроенного origin клиента. */
+                /** @description Exact value of the configured client origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path?: never;
@@ -6611,7 +6611,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Загрузка подготовлена. */
+            /** @description The upload has been prepared. */
             201: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6641,7 +6641,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущий результат. */
+            /** @description Current result. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6661,11 +6661,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Точное значение настроенного origin клиента. */
+                /** @description Exact value of the configured client origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -6682,7 +6682,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Команда принята; результат читается по Location. */
+            /** @description The command has been accepted. Read the result at Location. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6702,11 +6702,11 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Точное значение настроенного origin клиента. */
+                /** @description Exact value of the configured client origin. */
                 Origin: string;
-                /** @description Токен получен после проверки сеанса и привязан к этому сеансу. */
+                /** @description Token obtained after session verification and bound to that session. */
                 "X-CSRF-Token": components["parameters"]["CSRF"];
-                /** @description Ключ привязан к пользователю, маршруту и операции. При повторе сохраняются тело и If-Match. Другое тело при прежнем ключе вызывает 409. Пока ограничение ожидает записи в журнал, результат команды хранится и после обычного срока 24 часа. */
+                /** @description The key is bound to the user, route, and operation. Retries must preserve the body and If-Match. A different body with the same key returns 409. While a restriction awaits journal persistence, the command result is retained beyond the usual 24-hour lifetime. */
                 "Idempotency-Key": components["parameters"]["Idempotency"];
             };
             path: {
@@ -6716,7 +6716,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Команда принята; результат читается по Location. */
+            /** @description The command has been accepted. Read the result at Location. */
             202: {
                 headers: {
                     "X-Request-ID"?: string;
@@ -6745,7 +6745,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Текущий результат. */
+            /** @description Current result. */
             200: {
                 headers: {
                     "X-Request-ID"?: string;

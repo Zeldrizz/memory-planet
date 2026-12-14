@@ -1,0 +1,61 @@
+{{- if not .Values.postgresql.recovery }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: memoryplanet-postgresql
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    matchExpressions:
+      - key: cnpg.io/cluster
+        operator: In
+        values:
+          {{- range $owner, $database := .Values.postgresql.owners }}
+          {{- range $shard := until (int $database.shards) }}
+          - {{ printf "pg-%s-%02d" $owner $shard | quote }}
+          {{- end }}
+          {{- end }}
+  sampleLimit: 2000
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        - targetLabel: job
+          replacement: memoryplanet-postgresql
+        - sourceLabels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+          targetLabel: pg_cluster
+        - sourceLabels: [__meta_kubernetes_pod_label_cnpg_io_instanceRole]
+          targetLabel: pg_role
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: memoryplanet-postgresql
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+    - name: memoryplanet-postgresql-health
+      interval: 15s
+      rules:
+        # Two scrape intervals plus one scrape timeout bound the age of a reading.
+        - record: memoryplanet:postgres_primary:healthy
+          expr: >-
+            (
+              count by (namespace, pg_cluster) (
+                (up{job="memoryplanet-postgresql",pg_role="primary"} == 1)
+                and on (namespace, pod, pg_cluster, pg_role)
+                  (cnpg_collector_up{job="memoryplanet-postgresql",pg_role="primary"} == 1)
+                and on (namespace, pod, pg_cluster, pg_role)
+                  (cnpg_collector_last_collection_error{job="memoryplanet-postgresql",pg_role="primary"} == 0)
+                and on (namespace, pod, pg_cluster, pg_role)
+                  (time() - timestamp(cnpg_collector_up{job="memoryplanet-postgresql",pg_role="primary"}) <= 35)
+                and on (namespace, pod, pg_cluster, pg_role)
+                  (time() - timestamp(cnpg_collector_last_collection_error{job="memoryplanet-postgresql",pg_role="primary"}) <= 35)
+              ) == 1
+            )
+            and on (namespace, pg_cluster)
+              (count by (namespace, pg_cluster) (up{job="memoryplanet-postgresql",pg_role="primary"}) == 1)
+            or on (namespace, pg_cluster)
+              (0 * group by (namespace, pg_cluster) (up{job="memoryplanet-postgresql"}))
+{{- end }}

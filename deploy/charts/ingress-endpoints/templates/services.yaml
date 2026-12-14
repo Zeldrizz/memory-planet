@@ -1,0 +1,23 @@
+{{- $addresses := .Values.addresses | default list }}
+{{- if ne (len $addresses) (int .Values.expectedAddresses) }}
+{{- fail (printf "expected %v additional addresses, got %d" .Values.expectedAddresses (len $addresses)) }}
+{{- end }}
+{{- range $index, $address := $addresses }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "memoryplanet-ingress-%02d" (add $index 1 | int) }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    {{- toYaml $.Values.service.annotations | nindent 4 }}
+spec:
+  type: LoadBalancer
+  loadBalancerIP: {{ $address | quote }}
+  externalTrafficPolicy: {{ $.Values.service.externalTrafficPolicy }}
+  selector:
+    istio: ingressgateway
+    app: istio-ingressgateway
+  ports:
+    {{- toYaml $.Values.service.ports | nindent 4 }}
+{{- end }}

@@ -1,0 +1,30 @@
+global:
+  proxy:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: '1'
+        memory: 512Mi
+pilot:
+  replicaCount: 1
+  autoscaleEnabled: false
+  env:
+    ENABLE_NATIVE_SIDECARS: 'true'
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: '1'
+      memory: 1Gi
+  cni:
+    enabled: true
+  nodeSelector:
+    memoryplanet.io/workload: data
+meshConfig:
+  defaultConfig:
+    holdApplicationUntilProxyStarts: true
+    terminationDrainDuration: 35s
+  accessLogFile: /dev/stdout

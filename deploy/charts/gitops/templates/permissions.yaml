@@ -1,0 +1,85 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: memoryplanet-sync
+  namespace: memoryplanet-app
+rules:
+  - apiGroups: [""]
+    resources: [services, serviceaccounts]
+    verbs: &write [create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: *write
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: *write
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: *write
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: *write
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *write
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors]
+    verbs: *write
+  - apiGroups: [networking.istio.io]
+    resources: [virtualservices, destinationrules]
+    verbs: *write
+  - apiGroups: [security.istio.io]
+    resources: [peerauthentications]
+    verbs: *write
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: memoryplanet-sync
+  namespace: istio-ingress
+rules:
+  - apiGroups: [networking.istio.io]
+    resources: [gateways]
+    verbs: [create, update, patch, delete]
+{{- $namespaces := list "memoryplanet-app" "istio-ingress" }}
+{{- if .Values.runtime.journey.enabled }}
+{{- $namespaces = append $namespaces "monitoring" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: memoryplanet-sync
+  namespace: monitoring
+rules:
+  - apiGroups: [""]
+    resources: [services, serviceaccounts]
+    verbs: &write [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, update, patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: *write
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *write
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors, prometheusrules]
+    verbs: *write
+{{- end }}
+{{- range $namespace := $namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: memoryplanet-sync
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: memoryplanet-sync
+subjects:
+  - kind: ServiceAccount
+    name: argocd-application-controller
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

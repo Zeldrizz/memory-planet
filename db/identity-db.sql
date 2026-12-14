@@ -1,4 +1,4 @@
--- Каждый файл применяется к отдельной базе своего сервиса.
+-- Apply each file to its service's separate database.
 CREATE SCHEMA IF NOT EXISTS app;
 
 CREATE TABLE app.command_results (
@@ -43,7 +43,7 @@ CREATE TABLE app.inbox (
   PRIMARY KEY (consumer, event_id)
 );
 
--- outbox_read возвращает отправителю до 32 событий за пакет. Публикация подтверждается после PubAck.
+-- outbox_read returns up to 32 events per publisher batch. Mark them published after PubAck.
 PREPARE outbox_read AS
   SELECT event_id, subject, body
   FROM app.outbox
@@ -51,7 +51,7 @@ PREPARE outbox_read AS
   ORDER BY created_at, event_id
   LIMIT 32;
 
--- command_lookup возвращает сохранённый результат после проверки совпадения request_hash.
+-- command_lookup returns the saved result after verifying that request_hash matches.
 PREPARE command_lookup(uuid, text, text) AS
   SELECT request_hash, status, response
   FROM app.command_results
@@ -60,7 +60,7 @@ PREPARE command_lookup(uuid, text, text) AS
     AND idempotency_key = $3
     AND (expires_at > now() OR NOT finalized);
 
--- Аккаунты, сеансы и задания отправки писем.
+-- Accounts, sessions, and email delivery jobs.
 CREATE TABLE app.accounts (
   id uuid PRIMARY KEY,
   email text NOT NULL,
@@ -83,7 +83,7 @@ CREATE UNIQUE INDEX accounts_email
 CREATE UNIQUE INDEX accounts_handle
   ON app.accounts ((lower(handle)));
 
--- Каталог логинов распределяется по нормализованному логину, отдельно от корзины аккаунта.
+-- The login directory is partitioned by normalized login, independently of the account bucket.
 CREATE TABLE app.login_directory (
   kind text NOT NULL CHECK (kind IN ('email', 'handle')),
   login text NOT NULL CHECK (login = lower(login)),
@@ -119,7 +119,7 @@ CREATE TABLE app.mail_jobs (
   owner_id uuid NOT NULL REFERENCES app.accounts (id),
   purpose text NOT NULL CHECK (purpose IN ('VERIFY', 'RESET')),
   token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),
-  -- До отправки воркеру нужны исходные байты токена. Ключ шифрования хранится вне базы.
+  -- The worker needs the original token bytes before sending. The encryption key stays outside the database.
   encrypted_token bytea,
   delivery_state text NOT NULL DEFAULT 'QUEUED'
     CHECK (delivery_state IN ('QUEUED', 'SENDING', 'ACCEPTED', 'UNKNOWN', 'FAILED')),
@@ -137,7 +137,7 @@ CREATE INDEX mail_jobs_pending
   ON app.mail_jobs (expires_at, id)
   WHERE delivery_state = 'QUEUED';
 
--- identity_read читает сеанс и текущее состояние аккаунта. Выдача делегирования повторяет эту проверку.
+-- identity_read checks the session and current account state. Delegation issuance repeats this check.
 PREPARE identity_read(bytea) AS
   SELECT a.id,
          a.state,
@@ -154,13 +154,13 @@ PREPARE identity_read(bytea) AS
     AND a.state = 'ACTIVE'
     AND NOT a.blocked;
 
--- identity_subjects получает статусы пользователей одним SQL-пакетом для владельцев на конкретном шарде.
+-- identity_subjects reads user statuses in one SQL batch for owners on the selected shard.
 PREPARE identity_subjects(uuid[]) AS
   SELECT id, state, blocked, generation, auth_version, display_name
   FROM app.accounts
   WHERE id = ANY($1) AND cardinality($1) <= 200;
 
--- Владелец, сеанс и версия поступают из проверенного делегирования.
+-- Owner, session, and version come from a verified delegation.
 PREPARE session_authority(uuid, uuid, bigint) AS
   SELECT a.id, a.display_name, a.blocked, a.state, a.generation, a.auth_version
   FROM app.sessions AS s
@@ -174,8 +174,8 @@ PREPARE session_revoke(uuid, uuid) AS
   SET revoked_at = now()
   WHERE owner_id = $1 AND id = $2 AND revoked_at IS NULL;
 
--- Журнал административных команд. Запись берётся из outbox вместе с ID команды.
--- Один административный раздел на сервис; повтор команды сохраняет прежний ID записи.
+-- Administrative command log. Read the outbox entry together with the command ID.
+-- One administrative partition per service. A command retry retains the original entry ID.
 CREATE TABLE app.admin_audit (
   id bigint PRIMARY KEY CHECK (id > 0),
   command_id uuid NOT NULL UNIQUE,
