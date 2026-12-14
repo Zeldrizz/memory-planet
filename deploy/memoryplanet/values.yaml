@@ -10,3 +10,25 @@ bootstrap:
   enabled: false
 journey:
   enabled: false
+
+# Только перечисленные клиенты получают локальный TLS-вход для соответствующего API.
+global:
+  rpc:
+    identity:
+      port: 19001
+      callers: [web-bff, memories, memories-worker, media, media-control, media-transfer, discovery, archives, archives-worker]
+    memories:
+      port: 19002
+      callers: [web-bff, identity-worker, media, media-control, media-transfer, discovery, discovery-projector, archives, archives-worker]
+    media:
+      port: 19003
+      callers: [web-bff, identity-worker, memories, memories-worker, archives, archives-worker]
+    discovery:
+      port: 19004
+      callers: [web-bff, identity-worker, memories, memories-worker]
+    privacy-journal:
+      port: 19005
+      callers: [identity-worker, memories-worker, media-control, identity, memories, media]
+    archives:
+      port: 19006
+      callers: [web-bff, identity-worker, memories, memories-worker, media, media-control]

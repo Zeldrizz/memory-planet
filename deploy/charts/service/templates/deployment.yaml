@@ -1,3 +1,9 @@
+{{- $targets := list }}
+{{- range $name, $rpc := (.Values.global | default dict).rpc }}
+  {{- if has $.Values.name $rpc.callers }}
+    {{- $targets = append $targets $name }}
+  {{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,7 +30,15 @@ spec:
       labels:
         app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
         app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- range $targets }}
+        memoryplanet.io/calls-{{ . }}: "true"
+        {{- end }}
       annotations:
+        prometheus.istio.io/merge-metrics: "false"
+        {{- if $targets }}
+        sidecar.istio.io/userVolumeMount: >-
+          {"tls":{"mountPath":"/etc/mp/client","readOnly":true},"rpc-servers":{"mountPath":"/etc/mp/servers","readOnly":true}}
+        {{- end }}
         memoryplanet.io/revision: {{ .Values.deploymentRevision | quote }}
         sidecar.istio.io/inject: "true"
         sidecar.istio.io/nativeSidecar: "true"
@@ -32,6 +46,14 @@ spec:
         sidecar.istio.io/proxyCPU: "100m"
         sidecar.istio.io/proxyMemory: "128Mi"
     spec:
+      {{- if $targets }}
+      hostAliases:
+        - ip: 127.0.0.1
+          hostnames:
+            {{- range $targets }}
+            - {{ . }}.rpc.internal
+            {{- end }}
+      {{- end }}
       serviceAccountName: {{ include "memoryplanet.name" . }}
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
@@ -82,6 +104,10 @@ spec:
           env:
             - name: MP_DIAGNOSTICS_ADDR
               value: "0.0.0.0:{{ .Values.diagnosticsPort }}"
+            {{- range $targets }}
+            - name: MP_{{ . | replace "privacy-journal" "journal" | upper }}_URL
+              value: https://{{ . }}.rpc.internal:18443
+            {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}
@@ -155,6 +181,19 @@ spec:
             - name: scratch
               mountPath: /tmp
       volumes:
+        {{- if $targets }}
+        - name: rpc-servers
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- range $targets }}
+              - secret:
+                  name: rpc-{{ . }}-tls
+                  items:
+                    - {key: tls.crt, path: {{ . }}/tls.crt}
+                    - {key: tls.key, path: {{ . }}/tls.key}
+              {{- end }}
+        {{- end }}
         - name: tls
           secret:
             secretName: {{ required "existingTLSSecret is required" .Values.existingTLSSecret }}

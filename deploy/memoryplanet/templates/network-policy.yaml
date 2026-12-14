@@ -25,6 +25,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
       ports:
         - protocol: TCP
           port: 9090
@@ -110,8 +113,7 @@ spec:
         - protocol: TCP
           port: 443
 {{- end }}
-    # S3, place search and encrypted mail use external public endpoints.
-    # Private networks and link-local metadata are never part of this rule.
+    # Для внешних HTTPS и SMTP исключены частные сети и локальные адреса.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
