@@ -1,0 +1,22 @@
+{{- if .Values.gateway.enabled }}
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: memoryplanet-scenarios
+  namespace: {{ .Values.gateway.namespace }}
+spec:
+  selector:
+    matchLabels:
+      istio: ingressgateway
+      app: istio-ingressgateway
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        {{- range list "REQUEST_COUNT" "REQUEST_DURATION" }}
+        - match: {metric: {{ . }}}
+          tagOverrides:
+            scenario:
+              value: >-
+                request.method == 'GET' && request.url_path.matches('^/api/v1/memories/[^/]+$') ? 'S2C' : 'other'
+        {{- end }}
+{{- end }}

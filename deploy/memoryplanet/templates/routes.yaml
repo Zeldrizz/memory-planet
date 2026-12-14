@@ -50,7 +50,6 @@ spec:
     {{- end }}
     # Для потоков и операций вне BUDGET срок задаёт сам клиент.
     - name: other
-      timeout: 0s
       retries: {attempts: 0}
       route:
         - destination:

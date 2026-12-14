@@ -1,0 +1,93 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: memoryplanet-s2c
+  namespace: monitoring
+spec:
+  groups:
+    - name: memoryplanet.s2c
+      interval: 15s
+      rules:
+        - record: mp:s2c_error_ratio:rate1h
+          expr: |
+            1 - (
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-"
+              }[1h])) or vector(0))
+              /
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code=~"200|408|429|5..|0"
+              }[1h])) > 0)
+            )
+        - record: mp:s2c_slow_ratio:rate1h
+          expr: |
+            1 - (
+              sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+              }[1h]))
+              /
+              (sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="+Inf"
+              }[1h])) > 0)
+            )
+        - record: mp:s2c_error_ratio:rate10m
+          expr: |
+            1 - (
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-"
+              }[10m])) or vector(0))
+              /
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code=~"200|408|429|5..|0"
+              }[10m])) > 0)
+            )
+        - record: mp:s2c_slow_ratio:rate10m
+          expr: |
+            1 - (
+              sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+              }[10m]))
+              /
+              (sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="+Inf"
+              }[10m])) > 0)
+            )
+        - record: mp:s2c_error_ratio:rate2m
+          expr: |
+            1 - (
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-"
+              }[2m])) or vector(0))
+              /
+              (sum(rate(istio_requests_total{
+                mp_origin="ingress", scenario="S2C", response_code=~"200|408|429|5..|0"
+              }[2m])) > 0)
+            )
+        - record: mp:s2c_slow_ratio:rate2m
+          expr: |
+            1 - (
+              sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="700"
+              }[2m]))
+              /
+              (sum(rate(istio_request_duration_milliseconds_bucket{
+                mp_origin="ingress", scenario="S2C", response_code="200", response_flags="-", le="+Inf"
+              }[2m])) > 0)
+            )
+        # Округление убирает погрешность вычитания на границе трёх бюджетов.
+        - alert: MemoryPlanetS2CErrorBurn
+          expr: |
+            (round(mp:s2c_error_ratio:rate10m / 0.001 * 1e6) / 1e6 > 3)
+            and (round(mp:s2c_error_ratio:rate2m / 0.001 * 1e6) / 1e6 > 3)
+          labels: {severity: page, scenario: S2C}
+          annotations:
+            summary: 'S2C. При открытии воспоминаний слишком много ошибок'
+            description: 'Доля ошибок выше 0,3% за 10 и 2 минуты. На шлюзе нужно проверить коды ответов и причины обрывов, затем доступность Web BFF.'
+        - alert: MemoryPlanetS2CLatencyBurn
+          expr: |
+            (round(mp:s2c_slow_ratio:rate10m / 0.01 * 1e6) / 1e6 > 3)
+            and (round(mp:s2c_slow_ratio:rate2m / 0.01 * 1e6) / 1e6 > 3)
+          labels: {severity: page, scenario: S2C}
+          annotations:
+            summary: 'S2C. Карточка воспоминания открывается медленно'
+            description: 'Более 3% успешных ответов заняли свыше 700 мс за 10 и 2 минуты. Нужно сравнить время ответа Web BFF, Identity и Memories.'

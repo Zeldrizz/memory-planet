@@ -61,7 +61,7 @@ spec:
             (sum by (scenario) (increase(memoryplanet_journey_actions_total{job="journey-prober",outcome="failure"}[1h]))
             / (sum by (scenario) (increase(memoryplanet_journey_actions_total{job="journey-prober",outcome=~"success|failure"}[1h])) > 0))
             and on() (max(up{job="journey-prober"}) == 1)
-        {{- /* The thresholds in docs/2-architecture.md must be exact histogram boundaries. */}}
+        {{- /* Границы бакетов должны совпадать с порогами из docs/2-architecture.md. */}}
         {{- $thresholds := dict
           "S1"  (list "0.3" "0.7" "1.5")
           "S2L" (list "0.3" "0.7" "1.5")
@@ -73,7 +73,7 @@ spec:
         {{- range $scenario, $limits := $thresholds }}
         {{- range $index, $limit := $limits }}
         - record: memoryplanet:journey_latency_within_target:ratio1h
-          labels: {quantile: {{ index $quantiles $index | quote }}, threshold_seconds: {{ $limit | quote }}}
+          labels: {scenario: {{ $scenario | quote }}, quantile: {{ index $quantiles $index | quote }}, threshold_seconds: {{ $limit | quote }}}
           expr: >-
             (sum by (scenario) (increase(memoryplanet_journey_seconds_bucket{job="journey-prober",scenario={{ $scenario | quote }},le={{ $limit | quote }}}[1h]))
             / (sum by (scenario) (increase(memoryplanet_journey_seconds_count{job="journey-prober",scenario={{ $scenario | quote }}}[1h])) > 0))

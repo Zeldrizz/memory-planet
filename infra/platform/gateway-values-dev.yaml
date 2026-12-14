@@ -24,3 +24,9 @@ topologySpreadConstraints: []
 terminationGracePeriodSeconds: 60
 nodeSelector:
   memoryplanet.io/workload: data
+podAnnotations:
+  prometheus.io/scrape: "false"
+  prometheus.istio.io/merge-metrics: "false"
+  # Граница в миллисекундах позволяет посчитать долю ответов S2C за 700 мс.
+  sidecar.istio.io/statsHistogramBuckets: >-
+    {"istio":[0.5,1,5,10,25,50,100,250,500,700,1000,2500,5000,10000,30000,60000,300000,600000,1800000,3600000]}

@@ -51,6 +51,8 @@ kube-state-metrics:
 prometheus:
   enabled: true
   prometheusSpec:
+    alertingEndpoints:
+      - {name: alertmanager, namespace: monitoring, port: web, apiVersion: v2}
     replicas: 2
     retention: 7d
     walCompression: true
