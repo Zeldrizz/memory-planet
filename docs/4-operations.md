@@ -4,6 +4,8 @@
 
 На шлюзе отслеживается открытие карточки. Это действие можно выделить по одному запросу `GET /api/v1/memories/{id}`. За каждый час доля успешных запросов должна составлять не менее 99,9%. Из них не менее 99% должны уложиться в 700 мс.
 
+[Локальная проверка для Linux, macOS и Windows](#как-повторить-проверку)
+
 ## Как проходит запрос
 
 Пользователь выбирает воспоминание в списке. Прежде чем вернуть текст и сведения о вложениях, нужно проверить сеанс и право на чтение именно этой записи.
@@ -218,7 +220,7 @@ Web BFF одновременно обслуживает короткие зап�
 
 ### Когда придёт уведомление
 
-Скорость расходования бюджета показывает, во сколько раз фактическая доля ошибок превышает допустимую. Допустим, за 10 мин на шлюз пришло 10 000 учитываемых запросов. Из них 40 завершились ошибкой. Доля ошибок составила 0,4%, а допустимая доля равна 0,1%. Значит, бюджет расходуется в четыре раза быстрее.
+Скорость расходования бюджета показывает, во сколько раз фактическая доля ошибок превышает допустимую. Например, за 10 мин на шлюз пришло 10 000 учитываемых запросов. Из них 40 завершились ошибкой. Доля ошибок составила 0,4%, а допустимая доля равна 0,1%. Значит, бюджет расходуется в четыре раза быстрее.
 
 При равномерном потоке за час придёт 60 000 запросов. Бюджет на час составит 60 ошибок, из которых 40 уже произошли за 10 мин. Чтобы понять, продолжается ли сбой, Prometheus отдельно смотрит на последние 2 мин. Если из 2 000 запросов ошибкой закончились восемь, доля и здесь равна 0,4%. Оповещение сработает. Если ошибок было шесть, доля составит ровно 0,3%. Этого для срабатывания недостаточно.
 
@@ -250,31 +252,94 @@ sum by (response_code, response_flags) (
 
 ## Как повторить проверку
 
-Команды выполняются из корня репозитория. Нужны Python 3.12, OpenSSL 3, Terraform 1.17.3, Helm 4.3.1, istioctl 1.32.1, kubeconform 0.7.0 и promtool 3.5.0. Для загрузки чартов, провайдеров и схем нужен доступ в интернет. Для проверки шифрования нужны `age` и `age-keygen` 1.4.0, для проверки совместимости с SDK — Go 1.27.1.
+Один запуск охватывает оба окружения, `dev` и `prod`. Для этого достаточно Docker с Buildx и доступа в интернет. Кластер Kubernetes, учётная запись Selectel, `kubeconfig`, файлы с секретами и готовые образы Memory Planet не нужны. Команды не создают облачных ресурсов.
 
-```bash
-python3 -m venv .venv-platform
-. .venv-platform/bin/activate
-python -m pip install -r tools/platform/requirements.txt
-MP_RELEASE_CHECK_GO=1 python -m unittest discover -s deploy/bootstrap
-python -m unittest discover -s tools/platform
-bash scripts/check-platform.sh
+### 1. Подготовка
+
+| Система | Что требуется |
+| --- | --- |
+| Linux | [Docker Engine с плагином Buildx](https://docs.docker.com/engine/install/) или Docker Desktop. У текущего пользователя должен быть доступ к запущенному Docker. Для команд подходит Bash. |
+| macOS | [Docker Desktop для процессора Mac](https://docs.docker.com/desktop/setup/install/mac-install/). После запуска Docker Desktop команды можно выполнять в «Терминале». |
+| Windows | [Docker Desktop с WSL 2](https://docs.docker.com/desktop/setup/install/windows-install/) в режиме Linux-контейнеров. Команды выполняются в PowerShell. При первой установке WSL может потребоваться перезагрузка. |
+
+На всех трёх системах используется образ `linux/amd64`, поэтому внутри совпадают версии программ и архитектура провайдеров Terraform. На Apple Silicon Docker Desktop запускает образ [через эмуляцию](https://docs.docker.com/build/building/multi-platform/). Сборка там может занять больше времени.
+
+Для начала нужно проверить, что клиент видит сервер Docker, а сборщик поддерживает `linux/amd64`. В выводе первой команды должны быть разделы `Client` и `Server`, в выводе последней — `linux/amd64` в строке `Platforms`.
+
+```text
+docker version
+docker buildx version
+docker buildx inspect --bootstrap
 ```
 
-[Скрипт](../tools/platform/check.py) проверяет оба окружения без подключения к кластеру и без `terraform apply`.
+Если раздела `Server` нет, нужно запустить Docker Desktop или службу Docker Engine и проверить права доступа. Если в списке нет `linux/amd64`, нужен сборщик с поддержкой этой платформы. На Linux с ARM для этого подходит [эмуляция через QEMU](https://docs.docker.com/build/building/multi-platform/#qemu).
 
-1. Helm собирает локальные зависимости и выполняет `helm lint` и `helm template` для релизов. Проверка включает параметры из планов Terraform и манифесты, которые Argo CD получает из общего чарта.
-2. [Проверка маршрутов](../tools/platform/operations.py) сопоставляет метод и путь из OpenAPI, сроки из BUDGET и настройки Istio. Дополнительно запускается `istioctl validate`. [Проверка доставки](../tools/platform/gitops.py) сопоставляет разрешения AppProject и роли контроллера с ресурсами выпуска. Она также проверяет, что Argo CD оставляет управление числом реплик за HPA.
-3. Для `infra/terraform` и `infra/platform` проверяются формат, инициализация с отключённым хранилищем состояния, `validate` и тесты с имитацией провайдеров.
-4. [Проверка правил](../tools/platform/prometheus_rules.py) извлекает `spec` каждого PrometheusRule. Одинаковые наборы проверяются один раз через `promtool check rules`. Для правил проекта также выполняется `promtool test rules`. Проверяются два окна, точное равенство порогу, перезапуск реплики, отсутствие запросов и сбои всех запросов.
-5. [Скрипт подготовки схем](../tools/platform/schemas.py) извлекает схемы CRD из тех же чартов, что устанавливает платформа. Используются Istio 1.32.1, kube-prometheus-stack 94.5.0, argo-cd 10.20.9 и cloudnative-pg 0.29.2. Для стандартных ресурсов kubeconform использует схемы Kubernetes 1.36.2, для самой CustomResourceDefinition — OpenAPI Kubernetes той же версии. Все манифесты проходят `kubeconform -strict`. Пропуск неизвестной схемы считается ошибкой.
+### 2. Копия проекта
 
-Путь к результатам записан в `.local/platform-check/last-run.json`. Для двух окружений с учётом вариантов установки проверено 4 560 объектов в 187 наборах манифестов. Не пропущено ни одной схемы. Извлечено 38 разных наборов правил.
+На странице ветки [`homework-4`](https://github.com/Zeldrizz/memory-planet/tree/homework-4) архив доступен в меню **Code → Download ZIP**. После распаковки нужно открыть терминал в каталоге, где рядом лежат `go.work`, `deploy`, `infra`, `scripts` и `tools`. В этом случае Git не нужен.
 
-Для правил Memory Planet включён `--lint-fatal`. Любая ошибка линтера останавливает проверку. В стандартной группе `kube-apiserver-availability.rules` из kube-prometheus-stack команда `promtool check rules` выводит `FAILED` и сообщение о повторе имени `code_verb:apiserver_request_total:increase1h`. Для внешних правил такая диагностика не меняет код возврата команды.
+Вместо скачивания архива можно воспользоваться [Git](https://git-scm.com/downloads). Команды выполняются в каталоге, где нужно создать папку проекта. Параметр `core.autocrlf=false` сохраняет окончания строк LF в скриптах и шаблонах, в том числе на Windows.
 
-В этой группе четыре выражения считают ответы 2xx, 3xx, 4xx и 5xx. Каждое сохраняет метку `code`, поэтому у разных ответов получаются разные ряды. В отдельной проверке через `promtool test rules` для кодов 200, 204, 301, 404 и 503 получены пять рядов с ожидаемыми значениями.
+```text
+git clone -c core.autocrlf=false --single-branch --branch homework-4 https://github.com/Zeldrizz/memory-planet.git memory-planet-hw4
+cd memory-planet-hw4
+```
 
-Istioctl предупреждает, что EnvoyFilter зависит от версии прокси. Поэтому при обновлении Istio нужна [проверка маршрута в dev](#два-уровня-шифрования).
+Профили окружений уже лежат в [`infra/terraform/envs`](../infra/terraform/envs), [`infra/platform/envs`](../infra/platform/envs) и [чартах](../deploy). Создавать `.env`, заполнять локальные `tfvars` и менять адреса сервисов не требуется. Тестовые ключи и сертификаты создаются во временных каталогах.
 
-В расчёте сети остаётся [ограничение общего NAT](3-platform.md) для копирования объектов S3 и холодного восстановления PostgreSQL. Общий NAT пропускает до 5 Гбит/с. Для копирования с запасом требуется 9,89 Гбит/с на отправку и 19,79 Гбит/с на приём, для восстановления — 55,04 Гбит/с. Для таких операций нужен отдельный сетевой маршрут.
+### 3. Сборка и запуск
+
+Обе команды выполняются из корня проекта, по одной. Точка в конце первой команды обозначает каталог с исходниками. Вторую команду нужно запускать после успешной сборки.
+
+```text
+docker buildx build --load --platform linux/amd64 -f tools/platform/Dockerfile -t memoryplanet-platform-check:hw4 .
+docker run --rm --platform linux/amd64 memoryplanet-platform-check:hw4
+```
+
+Первая команда собирает [образ для проверки](../tools/platform/Dockerfile). Инструменты загружаются из официальных выпусков. Для сборки нужен доступ к Docker Hub, GitHub, PyPI, `get.helm.sh`, `releases.hashicorp.com`, `dl.google.com` и прокси модулей Go. При запуске контейнер загружает чарты, провайдеры с `registry.terraform.io` и схемы с `raw.githubusercontent.com`.
+
+Вторая команда запускает [`scripts/verify-platform.sh`](../scripts/verify-platform.sh). При ошибке скрипт останавливается на проблемном шаге. Признаки успеха — сообщение «Проверка платформы завершена успешно» и код возврата `0`. Сразу после завершения команды код возврата можно посмотреть через `echo $?` в Bash и zsh или `$LASTEXITCODE` в PowerShell.
+
+В образ входит копия файлов на момент сборки. После правок нужно повторить обе команды. Если загрузка прервалась на этапе `docker run`, после восстановления связи достаточно повторить вторую команду. Контейнер удаляется автоматически вместе с промежуточными файлами. Вывод команд сохранять не требуется.
+
+Если Docker не находит `tools/platform/Dockerfile`, стоит проверить ветку и текущий каталог. Если в ошибке встречается `bash\r` или `$'\r'`, в файлах остались окончания строк Windows. В таком случае подойдёт свежая копия из ZIP без преобразования строк.
+
+### Что именно проверяется
+
+1. **Подготовка выпуска.** Тесты [`deploy/bootstrap`](../deploy/bootstrap) проверяют подготовку конфигурации, сертификаты и шифрование. Скрипт задаёт `MP_RELEASE_CHECK_GO=1`, чтобы проверить, что [пакет Go](../pkg/platform/shards) читает созданные файлы. Затем [тесты платформы](../tools/platform) проверяют, как скрипты читают конфигурацию и находят ошибки в ней.
+2. **Релизы Helm.** [Скрипт](../tools/platform/check.py) собирает зависимости командой `helm dependency build deploy/memoryplanet --skip-refresh`. Для каждого релиза в обоих окружениях он проверяет чарт через `helm lint` и собирает манифесты через `helm template`. Перед запуском каждой команды скрипт печатает её вместе с параметрами. Например, для приложения в `dev` это релиз `memoryplanet`, пространство `memoryplanet-app` и файл [`values-dev.yaml`](../deploy/memoryplanet/values-dev.yaml). В проверку входят также хранилища, операторы, Istio, Argo CD и мониторинг.
+3. **Маршруты и выпуск.** [Проверка маршрутов](../tools/platform/operations.py) сопоставляет метод и путь из OpenAPI с правилами Istio, а таймауты — с бюджетами задержки. Конфигурацию каждого окружения проверяет `istioctl validate`. [Проверка Argo CD](../tools/platform/gitops.py) сверяет права AppProject и контроллера, порядок миграций и управление числом реплик через HPA.
+4. **Terraform.** В [`infra/terraform`](../infra/terraform) и [`infra/platform`](../infra/platform) последовательно выполняются `terraform fmt -check -recursive`, `terraform init -backend=false -input=false -lockfile=readonly`, `terraform validate -json` и `terraform test`. [Тесты](../tools/platform/terraform.py) подменяют провайдеры. Параметры Helm из полученных планов проходят ту же проверку, что и профили из репозитория. Подключения к удалённому состоянию и `terraform apply` нет.
+5. **Правила Prometheus.** Из каждого `PrometheusRule` [скрипт](../tools/platform/prometheus_rules.py) извлекает `spec`. Одинаковые наборы проверяются один раз командой `promtool check rules --lint-fatal`. Команда `promtool test rules` проверяет срабатывание оповещений в обоих окнах, точное равенство порогу, перезапуск реплики, отсутствие трафика и отказ всех запросов.
+6. **Манифесты.** Итоговые ресурсы Helm, манифесты Argo CD и файлы из [`monitoring`](../monitoring) проходят `kubeconform -strict -summary -kubernetes-version 1.36.2`. Отсутствие схемы, пропуск ресурса или несовпадение схем одного типа останавливают проверку.
+
+### Версии инструментов и источники схем
+
+В контрольном запуске использовались Docker 29.1.3 и Buildx 0.39.1. Подходит и другая версия с поддержкой команд выше. Остальные программы находятся внутри образа. Устанавливать их на компьютер по отдельности не требуется.
+
+| Назначение | Версии внутри образа |
+| --- | --- |
+| Запуск скриптов и тестов | Bash 5.2.15, Python 3.12.16, pip 25.0.1, Go 1.27.1 |
+| [Зависимости Python](../tools/platform/requirements.txt) | PyYAML 6.0.3, python-hcl2 8.2.0, lark 1.3.1, regex 2026.12.10 |
+| Ключи и сертификаты | OpenSSL 3.0.22, age и age-keygen 1.4.0 |
+| Инфраструктура | Terraform 1.17.3. [Провайдеры облака](../infra/terraform/.terraform.lock.hcl) — Selectel 8.6.0, OpenStack 3.4.0, AWS 6.8.0. [Провайдер Helm](../infra/platform/.terraform.lock.hcl) — 3.1.2 |
+| Манифесты и правила | Helm 4.3.1, istioctl 1.32.1, kubeconform 0.7.0, promtool 3.5.0 |
+
+Для стандартных ресурсов используется [каталог строгих схем Kubernetes 1.36.2](https://github.com/yannh/kubernetes-json-schema/tree/master/v1.36.2-standalone-strict). Для самого объекта `CustomResourceDefinition` берётся [OpenAPI Kubernetes 1.36.2](https://raw.githubusercontent.com/kubernetes/kubernetes/v1.36.2/api/openapi-spec/v3/apis__apiextensions.k8s.io__v1_openapi.json).
+
+Для пользовательских ресурсов [скрипт](../tools/platform/schemas.py) извлекает `openAPIV3Schema` из каждой версии CRD с `served: true`. Источники — те же чарты, которые указаны в Terraform.
+
+| Ресурсы | Источник схем |
+| --- | --- |
+| Маршруты и политики Istio | [Istio base](https://blob.istio.io/istio-release/charts/index.yaml) 1.32.1 |
+| Application и AppProject | [argo-cd](https://argoproj.github.io/argo-helm/index.yaml) 10.20.9 |
+| ServiceMonitor, PodMonitor и PrometheusRule | [kube-prometheus-stack](https://prometheus-community.github.io/helm-charts/index.yaml) 94.5.0 |
+| Cluster и Pooler PostgreSQL | [cloudnative-pg](https://cloudnative-pg.github.io/charts/index.yaml) 0.29.2 |
+
+### Как читать результат
+
+В двух окружениях с учётом вариантов установки и обновления проверено 4 560 объектов в 187 наборах манифестов и 38 разных наборов правил Prometheus. В сводках kubeconform значения `Invalid`, `Errors` и `Skipped` равны нулю.
+
+В [правиле для API Kubernetes](../infra/platform/apiserver-rules.yaml) четыре выражения для ответов 2xx–5xx объединены в одно. Группировка по `cluster`, `code` и `verb` сохраняет отдельные ряды для каждого кластера, кода ответа и метода. [Тест](../tools/platform/apiserver-prometheus-tests.yaml) проверяет, что запросы двух реплик складываются, а ответы 200 и 204 остаются разными рядами.
+
+Для [расчёта сети S3](3-platform.md#пропускная-способность-s3) используются параметры частного маршрута из [тестового плана](../infra/terraform/tests/regional.tftest.hcl). У общего NAT предел 5 Гбит/с. Даже для передачи копии в одну сторону нужно 9,89 Гбит/с. Поэтому скрипт отдельно сравнивает эти варианты и завершается с ошибкой, если полосы не хватает на проектном маршруте. Фактическую скорость передачи и работу [EnvoyFilter](#два-уровня-шифрования) после обновления прокси можно проверить только на стенде.
