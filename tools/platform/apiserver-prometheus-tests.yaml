@@ -1,0 +1,32 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: Раздельный учёт кодов ответа API Kubernetes и суммирование по репликам
+    interval: 1m
+    input_series:
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="200",instance="first"}'
+        values: '0+1x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="200",instance="second"}'
+        values: '0+2x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="204"}'
+        values: '0+1x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="301"}'
+        values: '0+2x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="404"}'
+        values: '0+4x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="503"}'
+        values: '0+5x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="a",verb="GET",code="101"}'
+        values: '0+10x60'
+      - series: 'apiserver_request_total{job="apiserver",cluster="b",verb="POST",code="503"}'
+        values: '0+1x60'
+    promql_expr_test:
+      - expr: code_verb:apiserver_request_total:increase1h
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="a",code="200",verb="GET"}', value: 180}
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="a",code="204",verb="GET"}', value: 60}
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="a",code="301",verb="GET"}', value: 120}
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="a",code="404",verb="GET"}', value: 240}
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="a",code="503",verb="GET"}', value: 300}
+          - {labels: 'code_verb:apiserver_request_total:increase1h{cluster="b",code="503",verb="POST"}', value: 60}

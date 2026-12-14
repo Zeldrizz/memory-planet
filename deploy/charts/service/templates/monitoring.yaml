@@ -10,7 +10,7 @@ spec:
       app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
       app.kubernetes.io/instance: {{ .Release.Name }}
   endpoints:
-    - port: diagnostics
+    - port: http-metrics
       path: /metrics
       interval: 15s
       scrapeTimeout: 5s

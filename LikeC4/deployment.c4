@@ -94,7 +94,7 @@ deployment {
 
                     workload ingress 'istio-ingressgateway ×108' {
                         technology 'Envoy · Istio'
-                        description 'HTTPS; 36 реплик на зону, по одной на узел'
+                        description 'TLS 1.3, по 36 реплик в каждой зоне'
                     }
                 }
 
@@ -103,7 +103,7 @@ deployment {
                     description 'На узел: 32 vCPU, 128 ГиБ RAM; Cinder boot 150 ГБ'
 
                     bff = instanceOf planet.web_bff 'Web BFF · 132–165 реплик' {
-                        technology 'Go · HTTPS · Istio sidecar'
+                        technology 'Go · HTTP внутри mTLS Istio'
                         description 'Публичный API; вход, маршрутизация и выдача Web'
                     }
 
@@ -196,14 +196,19 @@ deployment {
                 pool operations 'Мониторинг и операторы' {
                     technology 'Pod на тех же узлах data-pool'
 
-                    workload monitoring 'Prometheus и операторы' {
+                    workload monitoring 'Prometheus ×2 и операторы' {
                         technology 'Prometheus Operator · ServiceMonitor'
-                        description 'Служебные метрики; Istio CNI и istiod; оператор PostgreSQL'
+                        description 'Сбор метрик и расчёт SLO. Здесь же работают istiod и оператор PostgreSQL.'
+                    }
+
+                    workload alertmanager 'Alertmanager' {
+                        technology 'API v2'
+                        description 'Принимает оповещения о расходе бюджета ошибок'
                     }
 
                     workload argocd 'Argo CD' {
                         technology 'Helm · Kubernetes API'
-                        description 'Запускает миграции и обновляет сервисы из Git'
+                        description 'Синхронизирует приложение и правила мониторинга из Git'
                     }
 
                     workload prober 'Journey Prober ×1' {
@@ -330,11 +335,11 @@ deployment {
     load_balancers .physicalLink ingress 'Service LoadBalancer' {
         technology 'TCP :443'
     }
-    ingress .physicalLink bff 'Публичный маршрут' {
-        technology 'Istio mTLS + HTTPS'
+    ingress .physicalLink bff 'Публичный API · порт 8080' {
+        technology 'HTTP внутри mTLS Istio'
     }
 
-    bff .physicalLink identity_api 'Сеанс и выдача делегирования' {
+    bff .physicalLink identity_api 'Проверка сеанса и выдача токена' {
         technology 'mTLS 1.3'
     }
     bff .physicalLink memories_api 'Записи и права' {
@@ -417,8 +422,12 @@ deployment {
     argocd .physicalLink git_source 'Чтение версии выпуска' {
         technology 'HTTPS'
     }
-    argocd .physicalLink app_pool 'Синхронизация через API Kubernetes'
-    monitoring .scrape app_pool 'Метрики API и workers · закрытый HTTP :9090'
+    argocd .physicalLink app_pool 'Релиз приложения через API Kubernetes'
+    monitoring .scrape app_pool 'Сервисы и обработчики · 9090, прокси · 15090'
+    argocd .physicalLink monitoring 'PodMonitor и PrometheusRule через API Kubernetes'
+    monitoring .scrape ingress 'Метрики шлюза · 15090'
+    monitoring .scrape journal 'Журнал · 9090, прокси · 15090'
+    monitoring .physicalLink alertmanager 'Оповещения S2C · API v2'
     monitoring .scrape prober 'Метрики сценариев · закрытый HTTP :9090'
 
     browser .physicalLink edge 'Публичные тайлы' {
@@ -449,13 +458,27 @@ views {
         includeAncestors true
         include client.**, selectel.**, external_services.**
         include selectel.primary.mks.app_pool.workers
-        // Deployment defines physical routes. Logical relationships may bypass gateways and pools.
+        // Физический маршрут учитывает промежуточные шлюзы и пулы соединений.
         exclude * -> * where kind is request or kind is event
 
         style selectel.primary.private_router, selectel.edge, selectel.backup.regional_mks.recovery_db {
             color amber
         }
 
+        autoLayout LeftRight
+    }
+
+    deployment view operations_prod {
+        title 'Чтение карточки и контроль SLO в prod'
+        description 'Сплошные линии показывают запросы и доставку конфигурации. Пунктир показывает, откуда Prometheus забирает метрики.'
+        includeAncestors false
+        include external_services.git_source, selectel.primary.load_balancers
+        include selectel.primary.mks.ingress_pool.ingress
+        include selectel.primary.mks.app_pool, selectel.primary.mks.app_pool.bff
+        include selectel.primary.mks.app_pool.identity_api, selectel.primary.mks.app_pool.memories_api
+        include selectel.primary.mks.operations.argocd, selectel.primary.mks.operations.monitoring
+        include selectel.primary.mks.operations.alertmanager
+        exclude * -> * where kind is request or kind is event
         autoLayout LeftRight
     }
 }

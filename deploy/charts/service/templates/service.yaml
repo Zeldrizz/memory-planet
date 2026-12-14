@@ -27,6 +27,6 @@ spec:
     app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - name: diagnostics
+    - name: http-metrics
       port: {{ .Values.diagnosticsPort }}
       targetPort: diagnostics

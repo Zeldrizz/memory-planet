@@ -1,0 +1,17 @@
+environment: prod
+revision: refs/heads/releases/prod
+hpaTargets:
+  - web-bff
+  - identity
+  - memories
+  - media
+  - discovery
+  - archives
+  - privacy-journal
+  - identity-worker
+  - memories-worker
+  - discovery-projector
+  - media-control
+  - media-transfer
+  - media-codec
+  - archives-worker

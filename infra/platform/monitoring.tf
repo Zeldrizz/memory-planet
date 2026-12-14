@@ -8,7 +8,10 @@ resource "helm_release" "monitoring" {
   wait             = true
   wait_for_jobs    = true
   timeout          = 900
-  values           = [file("${path.module}/${var.monitoring_values_file}")]
+  values = [
+    file("${path.module}/${var.monitoring_values_file}"),
+    file("${path.module}/apiserver-rules.yaml"),
+  ]
 
   lifecycle {
     precondition {

@@ -1,0 +1,24 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: memoryplanet-sidecars
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [memoryplanet-app]
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: memoryplanet
+      memoryplanet.io/metrics: application
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      path: /stats/prometheus
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        - targetLabel: mp_origin
+          replacement: sidecar
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: 'istio_requests_total|istio_tcp_(connections_(opened|closed)|sent_bytes|received_bytes)_total|envoy_server_(live|memory_allocated|uptime)'

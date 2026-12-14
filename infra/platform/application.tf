@@ -75,19 +75,19 @@ resource "helm_release" "gitops" {
   count     = var.deploy_workloads && var.gitops_revision != "" ? 1 : 0
   name      = "memoryplanet-gitops"
   namespace = helm_release.argocd.namespace
-  chart     = "${path.module}/../../deploy/charts/gitops"
+  chart     = "${path.module}/../../deploy/argocd"
   wait      = true
   timeout   = 300
   values = [yamlencode(merge(
-    yamldecode(file("${path.module}/../../deploy/charts/gitops/values-${var.environment}.yaml")),
+    yamldecode(file("${path.module}/../../deploy/argocd/values-${var.environment}.yaml")),
     {
       automated  = true
       repository = var.gitops_repository
       revision   = var.gitops_revision
       runtime    = local.application_values
       chartRevision = sha256(join("", [
-        for filename in sort(tolist(fileset("${path.module}/../../deploy/charts/gitops", "**"))) :
-        filesha256("${path.module}/../../deploy/charts/gitops/${filename}")
+        for filename in sort(tolist(fileset("${path.module}/../../deploy/argocd", "**"))) :
+        filesha256("${path.module}/../../deploy/argocd/${filename}")
       ]))
   }))]
 

@@ -152,6 +152,8 @@ fi
 
 python3 deploy/bootstrap/prepare.py initialize \
   --environment prod --directory "$MP_AUTHORITY_DIR"
+python3 deploy/bootstrap/prepare.py prepare-rpc \
+  --environment prod --directory "$MP_AUTHORITY_DIR"
 ```
 
 Перед следующей командой заполняется `MP_INPUTS_FILE`. `fullchain.pem` и `privkey.pem` в примере заданы относительно каталога этого файла; они тоже сохраняются с правами 600. Для prod проверяются цепочка публичного сертификата, имя сервера, соответствие закрытого ключа и срок действия. Dev допускает явно предоставленный локальный сертификат.
@@ -183,7 +185,7 @@ python3 deploy/bootstrap/release.py check \
 Закрытый ключ CA остаётся в каталоге bootstrap и не передаётся репликам. Готовый набор публикуется атомарно. Повтор с теми же входными параметрами сохраняет все байты; отличающийся набор останавливает команду, существующие ключи и Secret не перезаписываются.
 
 После установки foundation нужно загрузить Secret по нужным kubeconfig и контекстам.
-Первый набор содержит секреты приложения, второй — только секреты реплики `ru-1`. Сертификат для `ru-8` нужно установить по инструкции для ВМ. [Размещение реплик](0012-regional-journal-placement.md#подготовка-prod).
+В основной кластер попадают секреты приложения и отдельные сертификаты локальных входов Envoy. В кластер `ru-1` попадают только секреты реплики журнала. Сертификат для `ru-8` нужно установить по инструкции для ВМ. [Размещение реплик](0012-regional-journal-placement.md#подготовка-prod).
 
 ```bash
 terraform -chdir=infra/terraform output -json storage_release_inputs \
@@ -194,6 +196,9 @@ KUBECONFIG="$MP_PRIMARY_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
   --inputs "$MP_INPUTS_FILE" --directory "$MP_RELEASE_DIR" \
   --cloud-inputs "$MP_RELEASE_DIR/cloud-storage.json" \
   --context "$KUBE_CONTEXT"
+
+KUBECONFIG="$MP_PRIMARY_KUBECONFIG" python3 deploy/bootstrap/prepare.py apply-rpc \
+  --environment prod --directory "$MP_AUTHORITY_DIR" --context "$KUBE_CONTEXT"
 
 KUBECONFIG="$MP_REGIONAL_KUBECONFIG" python3 deploy/bootstrap/release.py apply \
   --environment prod --authority "$MP_AUTHORITY_DIR" \
@@ -244,7 +249,11 @@ terraform -chdir=infra/platform plan \
 terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/gitops-prod.tfplan"
 ```
 
-[Чарт регистрации приложения](../../deploy/charts/gitops/templates/) создаёт проект Argo CD, права контроллера и объект `Application`. Если собрать чарт регистрации только с файлом `values-dev.yaml` или `values-prod.yaml`, автоматическая синхронизация выключена. Её включает Terraform при регистрации, когда передаёт адрес репозитория, ревизию и настройки окружения. Само приложение устанавливает Argo CD. Он получает из Git каталог `deploy/memoryplanet`, передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет полученные манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только объекты `Gateway` Istio. Сам шлюз с подами Envoy по-прежнему устанавливает Terraform.
+[Чарт регистрации](../../deploy/argocd/templates/) создаёт два проекта Argo CD и по одному объекту `Application` в каждом. При сборке только с `values-dev.yaml` или `values-prod.yaml` автоматическая синхронизация выключена. Её включает Terraform, когда передаёт адрес репозитория, ревизию и настройки окружения.
+
+Приложение `memoryplanet` читает чарт из `deploy/memoryplanet`. Argo CD передаёт Helm профиль окружения и параметры кластера из `valuesObject`, затем применяет манифесты через API Kubernetes. В `memoryplanet-app` контроллер управляет сервисами, обработчиками, сетевыми правилами и сбором метрик. В `istio-ingress` ему разрешено менять только `Gateway` и `Telemetry`. Поды входного шлюза устанавливает Terraform.
+
+Приложение `memoryplanet-monitoring` читает `monitoring/`. Его проект разрешает устанавливать только `PodMonitor` и `PrometheusRule` в пространстве имён `monitoring`.
 
 У [заданий](../../deploy/charts/bootstrap/templates/) и сервисов одно приложение в Argo CD. Контроллер ждёт готовности ресурсов текущей волны, прежде чем начать следующую.
 
@@ -260,23 +269,23 @@ terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/gitops-prod.tfplan"
 
 В имя каждого задания входит хеш его параметров. Завершённые Job остаются в кластере до замены, иначе самовосстановление Argo CD запускало бы их заново. При изменении версии или настроек появляется новое задание. Старое Argo CD удалит в конце успешной синхронизации. Если поменялся только шаблон Job, нужно увеличить `bootstrap_revision`, чтобы Kubernetes получил новое имя вместо попытки изменить неизменяемые поля.
 
-Успешный `terraform apply` подтверждает регистрацию приложения. Чтобы проверить сам выпуск, нужно дождаться синхронизации, сверить SHA с выбранным коммитом и проверить готовность подов.
+Успешный `terraform apply` подтверждает регистрацию обоих приложений. Для проверки выпуска нужно убедиться, что оба приложения синхронизированы с выбранным коммитом и перешли в состояние `Healthy`. Отдельно проверяются задания подготовки и готовность сервисов.
 
 ```bash
 export KUBECONFIG="$MP_PRIMARY_KUBECONFIG"
-kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
+kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet application.argoproj.io/memoryplanet-monitoring \
   --for=jsonpath='{.status.sync.revision}'="$TF_VAR_gitops_revision" --timeout=100m
-kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
+kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet application.argoproj.io/memoryplanet-monitoring \
   --for=jsonpath='{.status.sync.status}'=Synced --timeout=100m
-kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet \
+kubectl --context "$KUBE_CONTEXT" -n argocd wait application.argoproj.io/memoryplanet application.argoproj.io/memoryplanet-monitoring \
   --for=jsonpath='{.status.health.status}'=Healthy --timeout=30m
 kubectl --context "$KUBE_CONTEXT" -n memoryplanet-app get jobs -l app.kubernetes.io/component=bootstrap
-kubectl --context "$KUBE_CONTEXT" -n argocd get application.argoproj.io/memoryplanet \
-  -o custom-columns=COMMIT:.status.sync.revision,SYNC:.status.sync.status,HEALTH:.status.health.status
+kubectl --context "$KUBE_CONTEXT" -n argocd get application.argoproj.io/memoryplanet application.argoproj.io/memoryplanet-monitoring \
+  -o custom-columns=NAME:.metadata.name,COMMIT:.status.sync.revision,SYNC:.status.sync.status,HEALTH:.status.health.status
 kubectl --context "$KUBE_CONTEXT" -n memoryplanet-app get deployments
 ```
 
-Если статус не меняется, причину можно поискать в `Conditions` и `Operation State`. Эти поля выводит `kubectl --context "$KUBE_CONTEXT" -n argocd describe application.argoproj.io/memoryplanet`. Ошибка чтения Git или сборки чарта появляется до запуска подов. Если манифесты уже совпадают с Git, а статус остаётся `Progressing`, нужно проверить загрузку образов, наличие Secret и readiness-пробы. После проверки HTTPS можно создать контрольные аккаунты и включить пробер.
+Если статус не меняется, причину можно поискать в `Conditions` и `Operation State`. Их выводит команда `kubectl --context "$KUBE_CONTEXT" -n argocd describe application.argoproj.io/memoryplanet`. Для проверки мониторинга вместо `memoryplanet` указывается `memoryplanet-monitoring`. Ошибка чтения Git или сборки чарта появляется до запуска подов. Если манифесты уже совпадают с Git, а статус остаётся `Progressing`, нужно проверить загрузку образов, наличие Secret и readiness-пробы. После проверки HTTPS можно создать контрольные аккаунты и включить пробер.
 
 ## Одна конфигурация выпуска
 
@@ -312,7 +321,9 @@ terraform -chdir=infra/platform apply "$MP_PLATFORM_DIR/release-prod.tfplan"
 
 ## Публичный доступ
 
-[Gateway и VirtualService](../../deploy/memoryplanet/templates/gateway.yaml) связывают домен с сервисом Web BFF. Входной шлюз перенаправляет HTTP на HTTPS и использует сертификат из Secret в `istio-ingress`. Между шлюзом и sidecar BFF применяется mTLS Istio; внутренние API дополнительно проверяют прикладные сертификаты своих вызывающих сервисов. Порт диагностики `9090` исключен из обязательного mTLS Istio, поскольку Prometheus работает вне mesh. Доступ к этому порту ограничен пространством имен мониторинга через NetworkPolicy.
+[Gateway](../../deploy/memoryplanet/templates/gateway.yaml) перенаправляет HTTP на HTTPS и использует сертификат из Secret в `istio-ingress`. [VirtualService](../../deploy/memoryplanet/templates/routes.yaml) выбирает маршрут по методу и пути запроса. Между шлюзом и прокси Web BFF действует mTLS Istio. Внутренние API дополнительно проверяют сертификат вызывающего сервиса. [Как устроено шифрование](../4-operations.md#два-уровня-шифрования).
+
+Prometheus работает вне сети Istio. Из обязательного mTLS приложения исключён только порт диагностики 9090. Метрики самого прокси доступны на порту 15090. Доступ к обоим портам в `memoryplanet-app` ограничивает [NetworkPolicy](../../deploy/memoryplanet/templates/network-policy.yaml).
 
 Автоматические повторы на публичном маршруте выключены: шлюз не должен повторять изменяющий запрос без знания его ключа идемпотентности. Общий тайм-аут маршрута не обрывает длительное чтение медиа. Ограничения отдельных операций и отмена запроса остаются в BFF и его внутренних клиентах.
 
