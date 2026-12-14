@@ -4,17 +4,17 @@ from pathlib import Path
 
 import yaml
 
+from operations import select
+
 
 def application_source(objects: list[dict], inputs: dict) -> dict:
-    (app,) = [item for item in objects if item["kind"] == "Application" and item["metadata"]["name"] == "memoryplanet"]
-    (project,) = [item for item in objects if item["kind"] == "AppProject" and item["metadata"]["name"] == "memoryplanet"]
-    spec = app["spec"]
+    spec = select(objects, "Application", "memoryplanet")
+    project = select(objects, "AppProject", "memoryplanet")
     source = spec["source"]
     policy = spec["syncPolicy"]["automated"]
     if (
-        app["metadata"]["name"] != "memoryplanet"
-        or spec["project"] != project["metadata"]["name"]
-        or project["spec"]["sourceRepos"] != [inputs["repository"]]
+        spec["project"] != "memoryplanet"
+        or project["sourceRepos"] != [inputs["repository"]]
         or source["repoURL"] != inputs["repository"]
         or source["targetRevision"] != inputs["revision"]
         or source["path"] != "deploy/memoryplanet"
@@ -38,35 +38,40 @@ def application_source(objects: list[dict], inputs: dict) -> dict:
     return spec
 
 
-
 def check_delivery(objects, spec, manifests):
-    monitors = {
-        item["kind"]: item["spec"]
-        for item in objects
-        if item["metadata"]["name"] == "memoryplanet-monitoring"
-    }
-    app = monitors["Application"]
-    project = monitors["AppProject"]
+    app = select(objects, "Application", "memoryplanet-monitoring")
+    project = select(objects, "AppProject", "memoryplanet-monitoring")
     source = app["source"]
-    destination = {"server": "https://kubernetes.default.svc", "namespace": "monitoring"}
+    destination = {
+        "server": "https://kubernetes.default.svc",
+        "namespace": "monitoring",
+    }
     if (
         app["project"] != "memoryplanet-monitoring"
         or source["path"] != "monitoring"
-        or source["directory"] != {"recurse": True, "include": "{scrape/*.yaml,rules/*.yaml}"}
+        or source["directory"]
+        != {"recurse": True, "include": "{scrape/*.yaml,rules/*.yaml}"}
         or source["repoURL"] != spec["source"]["repoURL"]
         or source["targetRevision"] != spec["source"]["targetRevision"]
         or app["destination"] != destination
         or project["destinations"] != [destination]
         or project["sourceRepos"] != [source["repoURL"]]
         or project["clusterResourceWhitelist"]
-        or project["namespaceResourceWhitelist"] != [
+        or project["namespaceResourceWhitelist"]
+        != [
             {"group": "monitoring.coreos.com", "kind": "PodMonitor"},
             {"group": "monitoring.coreos.com", "kind": "PrometheusRule"},
         ]
     ):
-        raise ValueError("Источник или права проекта мониторинга расходятся с настройками доставки")
+        raise ValueError(
+            "Источник или права проекта мониторинга расходятся с настройками доставки"
+        )
     for policy in (app["syncPolicy"], spec["syncPolicy"]):
-        if policy.get("automated") != {"prune": True, "selfHeal": True, "allowEmpty": False}:
+        if policy.get("automated") != {
+            "prune": True,
+            "selfHeal": True,
+            "allowEmpty": False,
+        }:
             raise ValueError("Нарушена политика синхронизации Argo CD")
 
     targets = {
@@ -84,13 +89,14 @@ def check_delivery(objects, spec, manifests):
             or rule["jsonPointers"] != ["/spec/replicas"]
             for rule in ignored
         )
-        or bool(targets) != ("RespectIgnoreDifferences=true" in spec["syncPolicy"]["syncOptions"])
+        or bool(targets)
+        != ("RespectIgnoreDifferences=true" in spec["syncPolicy"]["syncOptions"])
     ):
         raise ValueError("Исключения Argo CD не совпадают с целями HPA")
 
 
 def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> None:
-    (project,) = [item["spec"] for item in objects if item["kind"] == "AppProject" and item["metadata"]["name"] == "memoryplanet"]
+    project = select(objects, "AppProject", "memoryplanet")
     namespaces = {item["namespace"] for item in project["destinations"]}
     expected = {"memoryplanet-app", "istio-ingress"}
     if journey:
@@ -119,6 +125,13 @@ def check_access(objects: list[dict], manifests: list[dict], journey: bool) -> N
     }
     if bindings != namespaces | {"monitoring"} or roles.keys() != bindings:
         raise ValueError("missing or unexpected namespace binding for Argo CD")
+    if not any(
+        "monitoring.coreos.com" in rule["apiGroups"]
+        and {"podmonitors", "prometheusrules"} <= set(rule["resources"])
+        and {"create", "update", "patch", "delete"} <= set(rule["verbs"])
+        for rule in roles["monitoring"]
+    ):
+        raise ValueError("Контроллер не может обновить мониторинг")
     for item in manifests:
         group = item["apiVersion"].rpartition("/")[0]
         kind = item["kind"]

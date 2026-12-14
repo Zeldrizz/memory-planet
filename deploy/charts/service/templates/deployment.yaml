@@ -30,7 +30,11 @@ spec:
       labels:
         memoryplanet.io/metrics: application
         app: {{ include "memoryplanet.name" . }}
-        version: {{ .Values.image.tag | trunc 63 | trimSuffix "-" | trimSuffix "." | trimSuffix "_" | quote }}
+        {{- if regexMatch "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$" .Values.image.tag }}
+        version: {{ .Values.image.tag | quote }}
+        {{- else }}
+        version: {{ .Values.image.tag | sha256sum | trunc 16 | quote }}
+        {{- end }}
         app.kubernetes.io/name: {{ include "memoryplanet.name" . }}
         app.kubernetes.io/instance: {{ .Release.Name }}
         {{- range $targets }}

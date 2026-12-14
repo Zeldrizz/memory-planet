@@ -1,0 +1,92 @@
+rule_files: [rules.yaml]
+evaluation_interval: 15s
+
+tests:
+  - name: Оба окна превышены, ошибки других сценариев и прокси исключены
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-"}'
+        values: '0+90x240'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="429"}'
+        values: '0+5x240'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="0"}'
+        values: '0+5x240'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="403"}'
+        values: '0+500x240'
+      - series: 'istio_requests_total{mp_origin="sidecar",scenario="S2C",response_code="500"}'
+        values: '0+500x240'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="other",response_code="503"}'
+        values: '0+500x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="700"}'
+        values: '0+81x240'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="+Inf"}'
+        values: '0+90x240'
+    promql_expr_test:
+      - expr: round(mp:s2c_error_ratio:rate1h * 100)
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 10}]
+      - expr: round(mp:s2c_slow_ratio:rate1h * 100)
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 10}]
+      - expr: 'count(ALERTS{alertstate="firing",severity="page",scenario="S2C"})'
+        eval_time: 1h
+        exp_samples: [{labels: '{}', value: 2}]
+
+  - name: Всплеск виден только в коротком окне, затем только в длинном
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-"}'
+        values: '0+100x60'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="503"}'
+        values: '0+0x39 5 105+0x19'
+    promql_expr_test:
+      - expr: 'mp:s2c_error_ratio:rate2m > bool 0.003'
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: 'mp:s2c_error_ratio:rate10m > bool 0.003'
+        eval_time: 13m
+        exp_samples: [{labels: '{}', value: 1}]
+    alert_rule_test:
+      - {eval_time: 10m, alertname: MemoryPlanetS2CErrorBurn, exp_alerts: []}
+      - {eval_time: 13m, alertname: MemoryPlanetS2CErrorBurn, exp_alerts: []}
+
+  - name: Ровно три бюджета в час
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-"}'
+        values: '0+997x40'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="500"}'
+        values: '0+3x40'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="700"}'
+        values: '0+97x40'
+      - series: 'istio_request_duration_milliseconds_bucket{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",le="+Inf"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: MemoryPlanetS2CErrorBurn, exp_alerts: []}
+      - {eval_time: 10m, alertname: MemoryPlanetS2CLatencyBurn, exp_alerts: []}
+
+  - name: После сброса счётчика одной реплики продолжают учитываться обе
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="a"}'
+        values: '0+40x19 40+40x20'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="-",pod="b"}'
+        values: '0+50x40'
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="200",response_flags="DC",pod="b"}'
+        values: '0+10x40'
+    promql_expr_test:
+      - expr: round(mp:s2c_error_ratio:rate10m * 1000)
+        eval_time: 10m
+        exp_samples: [{labels: '{}', value: 100}]
+
+  - name: Нет запросов или нет успешных ответов
+    interval: 15s
+    input_series:
+      - series: 'istio_requests_total{mp_origin="ingress",scenario="S2C",response_code="503"}'
+        values: '0+0x40 1+1x40'
+    promql_expr_test:
+      - {expr: 'mp:s2c_error_ratio:rate1h', eval_time: 10m, exp_samples: []}
+      - {expr: 'mp:s2c_slow_ratio:rate1h', eval_time: 20m, exp_samples: []}
+      - expr: 'mp:s2c_error_ratio:rate1h'
+        eval_time: 20m
+        exp_samples: [{labels: 'mp:s2c_error_ratio:rate1h{}', value: 1}]
