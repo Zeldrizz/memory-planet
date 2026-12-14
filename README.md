@@ -11,6 +11,7 @@
 - [Требования, сценарии и модель нагрузки](docs/1-requirements.md).
 - [Контейнерная архитектура, контракты и расчёты связей](docs/2-architecture.md).
 - [Платформа, таблицы ресурсов и проверка конфигурации](docs/3-platform.md).
+- [Маршруты Istio, выпуск через Argo CD и контроль SLO](docs/4-operations.md).
 - [C4 Deployment: исходник](docs/diagrams/deployment.puml) и [SVG](docs/diagrams/deployment.svg).
 - [Решения по архитектуре](docs/adr/README.md).
 - [HTTP API и события](api/README.md), [схемы и запросы хранилищ](db/README.md).
@@ -26,6 +27,8 @@
 | --- | --- | --- |
 | Terraform | 1.17.3 | Инфраструктура Selectel, состояния и Helm-релизы |
 | Helm | 4.3.1 | Зависимости, lint и рендер чартов |
+| istioctl | 1.32.1 | Проверка правил Istio |
+| promtool | 3.5.0 | Проверка правил Prometheus и условий оповещения |
 | kubeconform | 0.7.0 | Строгая проверка схем Kubernetes 1.36.2 и установленных CRD |
 | Python | 3.12 | Проверки, расчёты и подготовка закрытой конфигурации |
 | Go | 1.27.1 | Сервисы и проверки приложения |
@@ -59,7 +62,8 @@ bash scripts/check-platform.sh
 | `services/`, `pkg/platform/`, `contracts/` | Сервисы, общие протоколы и инфраструктурные библиотеки Go |
 | `web/` | Интерфейс приложения |
 | `deploy/memoryplanet/` | Общий Helm-чарт для четырнадцати ролей приложения и расчёт их ресурсов |
-| [`deploy/argocd/`](deploy/argocd/) | Проект Argo CD, права контроллера и источник приложения в Git |
+| [`deploy/argocd/`](deploy/argocd/) | Проекты Argo CD, права контроллера и источники в Git |
+| [`monitoring/`](monitoring/) | Сбор метрик шлюза и прокси, расчёт SLI и условия оповещения |
 | `deploy/charts/` | Общий чарт роли, хранилища, подготовка, безопасность и сценарный пробер |
 | `infra/terraform/` | Облачные ресурсы; общая конфигурация с dev/prod tfvars |
 | `infra/platform/` | Установка платформы и Argo CD через Helm |

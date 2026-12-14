@@ -1,0 +1,235 @@
+# Управление трафиком, выпуск приложения и контроль SLO
+
+В Memory Planet можно открыть список воспоминаний или прочитать одну запись. В [требованиях](1-requirements.md) оба действия входят в сценарий С2. В [архитектуре](2-architecture.md) у них разные бюджеты задержки. Для списка (S2L) допустимы 1,5 с на p99, для карточки (S2C) — 700 мс.
+
+Для контроля на шлюзе выбрана карточка. Одному открытию соответствует один запрос `GET /api/v1/memories/{id}`. За каждый час доля успешных запросов должна составлять не менее 99,9%. Из них не менее 99% должны уложиться в 700 мс.
+
+## Как проходит запрос
+
+В dev и prod балансировщик передаёт запрос в `istio-ingress`. [Gateway](../deploy/memoryplanet/templates/gateway.yaml) выбирает поды с меткой `istio=ingressgateway`, перенаправляет HTTP на HTTPS и принимает TLS 1.3 на порту 443. В [VirtualService](../deploy/memoryplanet/templates/routes.yaml) маршрут `memoryplanet-public / op-1c` направляет запрос в Web BFF на порт 8080. На весь ответ у шлюза есть 700 мс.
+
+Web BFF получает у Identity токен для запроса от имени пользователя (2b) и обращается за карточкой к Memories (3c). На проверку сеанса и выдачу токена отведено 70 мс, на чтение — 400 мс. Сеть и работа самого Web BFF занимают ещё до 140 мс. В сумме получается 610 мс из 700 мс. Оставшихся 90 мс на повторное чтение недостаточно. В [бюджете S2C](2-architecture.md#budget-s2c) на каждый вызов предусмотрена одна попытка.
+
+### Два уровня шифрования
+
+Сервисы проверяют сертификаты [в самом приложении](../pkg/platform/identitytls/tls.go). Если прокси увидит только зашифрованный поток, он не отличит чтение карточки от публикации. У этих операций один адрес сервиса и разные таймауты.
+
+1. В [шаблоне пода](../deploy/charts/service/templates/deployment.yaml) адреса нужных API ведут на локальный вход Envoy. Например, Web BFF обращается к `https://memories.rpc.internal:18443`. Имя разрешается в `127.0.0.1` только внутри пода.
+2. [Локальный вход](../deploy/memoryplanet/templates/rpc-listeners.yaml) выбирает сертификат по имени сервера в TLS, проверяет идентификатор клиента в сертификате и сверяет HTTP-заголовок `:authority` с именем сервера. Для выбора маршрута Envoy запрашивает у Istiod таблицу HTTP-маршрутов порта `18080`. Именно здесь действуют таймаут и повторы из VirtualService.
+3. [ServiceEntry и DestinationRule](../deploy/memoryplanet/templates/rpc.yaml) направляют запрос через локальный туннель. Прокси устанавливает прикладное TLS-соединение от имени вызывающего сервиса. Внутри сети Istio этот поток дополнительно защищён mTLS до прокси получателя. На порту 8443 Memories по-прежнему проверяет клиентский сертификат Web BFF.
+
+Web BFF не получает закрытый ключ Memories. Для локального входа [выпускается отдельный сертификат](../deploy/bootstrap/rpc.py), пригодный только для роли сервера и имени `memories.rpc.internal`.
+
+Перед первым выпуском нужны шаги `prepare-rpc` и `apply-rpc` из [инструкции по подготовке](adr/0010-staged-deployment.md). Сертификаты хранятся вне Git. При смене ключей нужно обновить секреты и перезапустить поды с новой ревизией конфигурации.
+
+Ресурс EnvoyFilter зависит от версии Envoy. При смене версии Istio в dev нужно проверить, что прокси принял конфигурацию, видит таблицу `18080` и кластер `outbound|8443||memories.memoryplanet-app.svc.cluster.local`. Затем нужно открыть карточку и проверить в журнале прокси, что запрос прошёл по `op-3c`. Локальная проверка манифестов не подтверждает установку TLS-соединения в кластере.
+
+### MAPPING. От контракта до маршрута
+
+В таблице указаны номера из [CONTRACTS](2-architecture.md#5-contracts-операции-идемпотентность-и-ошибки). Идемпотентность означает, что повтор с теми же параметрами сохраняет результат операции в хранилище. Подписанная ссылка или токен при этом могут измениться. Для записи с ключом нужно передать тот же ключ и то же содержимое.
+
+В третьем столбце по порядку указаны бюджет связи, время одной попытки, число попыток и пауза. Все значения времени даны в миллисекундах. В [исходных данных маршрутов](../deploy/memoryplanet/routes.yaml) `timeout` ограничивает весь запрос. Поле `attempts` считает только повторы после первой попытки.
+
+| Связь | Операция и идемпотентность | Бюджет / попытка / число / пауза | VirtualService / маршрут | timeout | retries |
+| --- | --- | --- | --- | --- | --- |
+| 1a | `getMapMemories`, да (чтение) | 1500 / 1500 / 1 / 0 | `memoryplanet-public` / `op-1a` | `1500ms` | `attempts: 0` |
+| 1b | `getMemories`, да (чтение) | 1500 / 1500 / 1 / 0 | `memoryplanet-public` / `op-1b` | `1500ms` | `attempts: 0` |
+| 1c | `getMemoriesId`, да (чтение) | 700 / 700 / 1 / 0 | `memoryplanet-public` / `op-1c` | `700ms` | `attempts: 0` |
+| 1d | `postMemories`, да (ключ запроса) | 700 / 700 / 1 / 0 | `memoryplanet-public` / `op-1d` | `700ms` | `attempts: 0` |
+| 1e | `postMemoriesIdPublish`, да (ключ запроса) | 700 / 700 / 1 / 0 | `memoryplanet-public` / `op-1e` | `700ms` | `attempts: 0` |
+| 1f | `postMemoriesIdUploads`, да (ключ запроса) | 1800 / 1800 / 1 / 0 | `memoryplanet-public` / `op-1f` | `1800ms` | `attempts: 0` |
+| 1g | `postUploadsIdPartUrls`, да (та же часть файла) | 800 / 800 / 1 / 0 | `memoryplanet-public` / `op-1g` | `800ms` | `attempts: 0` |
+| 1h | `postUploadsIdComplete`, да (ключ запроса) | 800 / 800 / 1 / 0 | `memoryplanet-public` / `op-1h` | `800ms` | `attempts: 0` |
+| 1i | `getUploadsId`, да (чтение) | 800 / 800 / 1 / 0 | `memoryplanet-public` / `op-1i` | `800ms` | `attempts: 0` |
+| 1j | `putAccessCategoriesIdGrants`, да (ключ запроса) | 800 / 800 / 1 / 0 | `memoryplanet-public` / `op-1j` | `800ms` | `attempts: 0` |
+| 1k | `getOperationsId`, да (чтение) | 600 / 600 / 1 / 0 | `memoryplanet-public` / `op-1k` | `600ms` | `attempts: 0` |
+| 1l | `postMapClustersExpand`, да (чтение) | 1500 / 1500 / 1 / 0 | `memoryplanet-public` / `op-1l` | `1500ms` | `attempts: 0` |
+| 2a | `checkSession`, да (чтение) | 70 / 70 / 1 / 0 | `rpc-identity` / `op-2a` | `70ms` | `attempts: 0` |
+| 2b | `issueDelegation`, да (те же полномочия) | 70 / 70 / 1 / 0 | `rpc-identity` / `op-2b` | `70ms` | `attempts: 0` |
+| 3a | `getMapMemories`, да (чтение) | 1100 / 1100 / 1 / 0 | `rpc-memories` / `op-3a` | `1100ms` | `attempts: 0` |
+| 3b | `getMemories`, да (чтение) | 1100 / 1100 / 1 / 0 | `rpc-memories` / `op-3b` | `1100ms` | `attempts: 0` |
+| 3c | `getMemoriesId`, да (чтение) | 400 / 400 / 1 / 0 | `rpc-memories` / `op-3c` | `400ms` | `attempts: 0` |
+| 3d | `postMemories`, да (ключ запроса) | 350 / 350 / 1 / 0 | `rpc-memories` / `op-3d` | `350ms` | `attempts: 0` |
+| 3e | `postMemoriesIdPublish`, да (ключ запроса) | 350 / 350 / 1 / 0 | `rpc-memories` / `op-3e` | `350ms` | `attempts: 0` |
+| 3f | `postMemoriesIdUploads`, да (ключ запроса) | 1500 / 1500 / 1 / 0 | `rpc-memories` / `op-3f` | `1500ms` | `attempts: 0` |
+| 3g | `putAccessCategoriesIdGrants`, да (ключ запроса) | 500 / 500 / 1 / 0 | `rpc-memories` / `op-3g` | `500ms` | `attempts: 0` |
+| 3h | `getOperationsId`, да (чтение) | 330 / 330 / 1 / 0 | `rpc-memories` / `op-3h` | `330ms` | `attempts: 0` |
+| 3i | `postMapClustersExpand`, да (чтение) | 1100 / 1100 / 1 / 0 | `rpc-memories` / `op-3i` | `1100ms` | `attempts: 0` |
+| 4a | `postUploadsIdPartUrls`, да (та же часть файла) | 450 / 450 / 1 / 0 | `rpc-media` / `op-4a` | `450ms` | `attempts: 0` |
+| 4b | `postUploadsIdComplete`, да (ключ запроса) | 450 / 450 / 1 / 0 | `rpc-media` / `op-4b` | `450ms` | `attempts: 0` |
+| 4c | `getUploadsId`, да (чтение) | 450 / 450 / 1 / 0 | `rpc-media` / `op-4c` | `450ms` | `attempts: 0` |
+| 4d | `readAdminQuotas`, да (чтение) | 450 / 450 / 1 / 0 | `rpc-media` / `op-4d` | `450ms` | `attempts: 0` |
+| 4e | `readQuotaAudit`, да (чтение) | 450 / 450 / 1 / 0 | `rpc-media` / `op-4e` | `450ms` | `attempts: 0` |
+| 5a | `getMapCities`, да (чтение) | 1000 / 1000 / 1 / 0 | `rpc-discovery` / `op-5a` | `1000ms` | `attempts: 0` |
+| 6a | `checkSubjects`, да (чтение) | 100 / 100 / 1 / 0 | `rpc-identity` / `op-6a` | `100ms` | `attempts: 0` |
+| 7a | `checkMediaAuthority`, да (чтение) | 80 / 80 / 1 / 0 | `rpc-identity` / `op-7a` | `80ms` | `attempts: 0` |
+| 8a | `findCandidates`, да (чтение) | 250 / 250 / 1 / 0 | `rpc-discovery` / `op-8a` | `250ms` | `attempts: 0` |
+| 9a | `prepareUpload`, да (`upload_id` и хеш) | 650 / 650 / 1 / 0 | `rpc-media` / `op-9a` | `650ms` | `attempts: 0` |
+| 9b | `inspectAttachments`, да (чтение) | 250 / 250 / 1 / 0 | `rpc-media` / `op-9b` | `250ms` | `attempts: 0` |
+| 9c | `readReadyAsset`, да (чтение) | 250 / 250 / 1 / 0 | `rpc-media` / `op-9c` | `250ms` | `attempts: 0` |
+| 10a | `authorizeUpload`, да (чтение) | 150 / 150 / 1 / 0 | `rpc-memories` / `op-10a` | `150ms` | `attempts: 0` |
+| 10b | `authorizeContent`, да (чтение) | 300 / 300 / 1 / 0 | `rpc-memories` / `op-10b` | `300ms` | `attempts: 0` |
+| 23a | `appendPrivacy`, да (`event_id` и `digest`) | 500 / 200 / 2 / 50 | `rpc-privacy-journal` / `op-23a` | `500ms` | `attempts: 1`, `perTryTimeout: 200ms`, `retryOn: 503,504,connect-failure,reset,refused-stream`, `backoff: 50ms` |
+| 25a | `appendPrivacy`, да (`event_id` и `digest`) | 500 / 500 / 1 / 0 | `rpc-privacy-journal` / `op-25a` | `500ms` | `attempts: 0` |
+| 26a | `appendPrivacy`, да (`event_id` и `digest`) | 500 / 500 / 1 / 0 | `rpc-privacy-journal` / `op-26a` | `500ms` | `attempts: 0` |
+| 32a | `readProjectionDelta`, да (чтение) | 500 / 500 / 1 / 0 | `rpc-memories` / `op-32a` | `500ms` | `attempts: 0` |
+
+Memories, Identity и Media отправляют одну и ту же команду `PUT /internal/v1/events/{id}`. Istio различает их по метке `app.kubernetes.io/name` вызывающего пода.
+
+Только на связи 23a у Memories есть запас на повтор. Две попытки по 200 мс и базовая пауза 50 мс занимают 450 мс из 500 мс. [Клиент журнала](../pkg/platform/privacysink/client.go) вызывает `Do` один раз. При повторе журнал сверяет идентификатор и контрольную сумму события. Если квитанция потерялась, журнал вернёт её ещё раз без второй записи. У Identity и Media на весь вызов есть одна попытка. Для остальных путей без отдельного бюджета повторы отключены, срок определяет клиент.
+
+У [внутреннего HTTP-клиента](../pkg/platform/servicehttp/rpc.go) по умолчанию есть 2 с на вызов. Это верхняя граница ожидания. Клиент не запускает собственный цикл повторов поверх политики Istio.
+
+В нескольких местах пути в клиенте и спецификации различаются.
+
+- Для 4d [Web BFF](../services/web-bff/internal/transport/administration.go) использует `POST /internal/v1/quotas:batch`. Помимо контрактного пути, для этого адреса есть маршрут `op-quota-batch` с тем же лимитом 450 мс.
+- Для 4e задан путь из спецификации Media. Текущая панель управления читает журнал действий через Identity. Метод Media `POST /internal/v1/audit:page` возвращает отдельную страницу аудита. Для него действует маршрут `op-audit-page` с лимитом 450 мс.
+- Перед 9a клиент резервирует место через `PUT /internal/v1/uploads/{id}`. Маршрут `op-upload-reserve` ограничивает этот шаг 650 мс. Общий срок операции ограничен запросом на подготовку загрузки.
+
+### Где заданы таймауты вне Istio
+
+- **11–14, PostgreSQL.** Срок операции ограничивает контекст запроса. [Повтор допуска к шарду](../pkg/platform/shards/admission_retry.go) возможен до начала транзакции. Уже выполненные изменения повторно не отправляются.
+- **15 и 16, файлы.** [Клиент S3](../services/media/internal/s3store/store.go) разрешает до трёх попыток SDK. На соединение отведено 5 с, на ожидание заголовков ответа — 10 с. [Браузер](../web/src/features/media/upload.ts) делает до трёх попыток загрузить часть файла с паузами 500 и 1 000 мс. Настройки этих клиентов могут отличаться от расчёта одной попытки в BUDGET. Шлюз обрабатывает запросы на подготовку и завершение загрузки, сами части файла проходят мимо него.
+- **24a и 33a, сохранность журнала.** На [запись реплики](../services/privacy-journal/internal/journal/remote.go) отведено 150 мс. [Фиксация квитанции](../services/privacy-journal/internal/witness/ledger.go) имеет общий срок 150 мс. [Клиент хранилища](../services/privacy-journal/internal/witness/object_store.go) не повторяет запросы сам.
+- **27, Redis.** [Поиск кандидатов](../services/discovery/internal/candidatecache/service.go) ограничен 20 мс. В [клиенте Redis](../services/discovery/internal/candidatecache/redis.go) автоматические повторы выключены.
+- **28–30, карта и поиск.** Таймауты источника тайлов задаёт провайдер [CDN](../db/cdn.md). Браузер получает адрес Photon из [настроек Discovery](../services/discovery/internal/config/config.go). Срок ожидания в 10 с для обращения к провайдеру задаёт [клиент поиска](../web/src/map/search.ts).
+- **31, почта.** [SMTP-клиент](../services/identity/internal/mail/smtp.go) отводит 5 с на соединение и 10 с на обмен с сервером. Повторную доставку организует фоновый обработчик.
+
+Связи 17–22 асинхронные. За повторную доставку событий отвечают [издатель и потребитель JetStream](../pkg/platform/events/). Эти попытки не входят в политику HTTP-маршрутов.
+
+### POOL. Защита Web BFF от перегрузки
+
+Web BFF одновременно обслуживает короткие запросы карточек и долгие передачи файлов. Один под уже мог ответить на все запросы, пока другой ещё передаёт файл. Поэтому [правило `web-bff-mesh`](../deploy/memoryplanet/templates/gateway.yaml) учитывает текущую занятость пода. Лимиты действуют в каждом прокси для выбранного кластера назначения.
+
+| Поле DestinationRule | Значение | Как влияет на запросы |
+| --- | --- | --- |
+| `trafficPolicy.loadBalancer.simple` | `LEAST_REQUEST` | При равных весах Envoy сравнивает случайно выбранные экземпляры и предпочитает тот, у которого меньше активных запросов. |
+| `trafficPolicy.connectionPool.tcp.maxConnections` | 256 | Ограничивает число соединений с Web BFF. Прокси не открывает новые сокеты без ограничений при замедлении сервиса. |
+| `trafficPolicy.connectionPool.http.http1MaxPendingRequests` | 128 | Если все соединения заняты и очередь заполнена, следующий запрос получит отказ. |
+| `trafficPolicy.connectionPool.http.http2MaxRequests` | 512 | Ограничивает число одновременных запросов к сервису, в том числе при передаче нескольких запросов через одно соединение. |
+| `trafficPolicy.outlierDetection.consecutive5xxErrors` | 5 | После пяти ответов 5xx подряд от одного пода прокси может временно перестать направлять ему запросы. |
+| `trafficPolicy.outlierDetection.interval` | `5s` | Прокси пересматривает состояние исключённых экземпляров каждые пять секунд. |
+| `trafficPolicy.outlierDetection.baseEjectionTime` | `30s` | Первый период исключения длится около 30 секунд. При повторных сбоях срок растёт. |
+| `trafficPolicy.outlierDetection.maxEjectionPercent` | 20 | Прокси может исключить до 20% экземпляров. При одной реплике в dev исключить единственный под при таком лимите нельзя. |
+
+## Как Argo CD выпускает изменения
+
+В каждом кластере [Terraform](../infra/platform/application.tf) регистрирует [два приложения](../deploy/argocd/templates/). Оба читают один репозиторий и одну ревизию. Адрес `https://kubernetes.default.svc` указывает на локальный API каждого кластера.
+
+- `memoryplanet` собирает [общий чарт](../deploy/memoryplanet/) с [профилем dev](../deploy/memoryplanet/values-dev.yaml) или [профилем prod](../deploy/memoryplanet/values-prod.yaml). Через `valuesObject` поступают адреса и параметры конкретной установки. Сервисы, обработчики и их ServiceMonitor попадают в `memoryplanet-app`. В `istio-ingress` попадают Gateway и Telemetry. Сам входной шлюз устанавливает Terraform.
+- `memoryplanet-monitoring` выбирает в [каталоге мониторинга](../monitoring/) файлы `scrape/*.yaml` и `rules/*.yaml`. Это готовые объекты PodMonitor и PrometheusRule. Их можно синхронизировать независимо от миграций приложения. Тестовые ряды для promtool лежат [за пределами этого каталога](../tools/platform/s2c-prometheus-tests.yaml).
+
+По умолчанию [dev](../deploy/argocd/values-dev.yaml) следит за `refs/heads/releases/dev`, [prod](../deploy/argocd/values-prod.yaml) — за `refs/heads/releases/prod`. Отдельные ветки позволяют проверить выпуск в dev до его переноса в prod.
+
+Для первого размещения данных нужна фиксированная ревизия. Terraform передаёт её через `gitops_revision` вместо значения по умолчанию. Пока ревизия пуста, регистрация отключена. При отдельной сборке чарта без параметров кластера автосинхронизация тоже выключена.
+
+При регистрации Terraform включает [одинаковую политику синхронизации](../deploy/argocd/templates/_sync.tpl) в обоих окружениях. Argo CD исправляет ручные изменения (`selfHeal`) и удаляет исчезнувшие из Git ресурсы в конце синхронизации (`prune`, `PruneLast`). Пустой результат сборки не даёт удалить всё приложение. Если объект уже принадлежит другому приложению, синхронизация останавливается.
+
+Проект мониторинга разрешает только два вида ресурсов и только в `monitoring`. [Проект приложения](../deploy/argocd/templates/project.yaml) ограничивает источник, адрес кластера и виды объектов. [Роли Kubernetes](../deploy/argocd/templates/permissions.yaml) уточняют права для каждого пространства имён. Например, в `istio-ingress` разрешена запись только Gateway и Telemetry.
+
+При включении отдельного пробера добавляются права на его ресурсы в `monitoring`. Права на запись Secret и создание общекластерных объектов этим проектам не нужны.
+
+### Кто управляет числом реплик
+
+В dev число реплик задаёт Helm. В prod каждая из 14 ролей имеет HPA. [Шаблон Deployment](../deploy/charts/service/templates/deployment.yaml) опускает `spec.replicas`, а [Application](../deploy/argocd/templates/application.yaml) исключает это поле из сравнения только у целей HPA. Параметр `RespectIgnoreDifferences=true` сохраняет значение и при записи. Например, если HPA увеличил число реплик Web BFF перед выпуском, обновление образа не вернёт их к минимуму.
+
+## Как Prometheus находит источники
+
+В [dev](../infra/platform/monitoring-values-dev.yaml) и [prod](../infra/platform/monitoring-values-prod.yaml) чарт kube-prometheus-stack создаёт Prometheus с пустыми селекторами `serviceMonitorSelector`, `podMonitorSelector`, `ruleSelector` и соответствующими селекторами пространств имён. Значение `{}` разрешает выбор независимо от меток, включая `release`. Дальше каждый монитор выбирает свои цели.
+
+[ServiceMonitor](../deploy/charts/service/templates/monitoring.yaml) находит Service по паре меток. В таблице A означает `app.kubernetes.io/instance=memoryplanet`, N — `app.kubernetes.io/name`.
+
+У [диагностического Service](../deploy/charts/service/templates/service.yaml) порт `http-metrics` ведёт на порт `diagnostics` контейнера (9090). У публичного и внутреннего API такого порта в Service нет. Поэтому даже при совпадении меток остаётся одна цель на под.
+
+[PodMonitor шлюза](../monitoring/scrape/gateway.yaml) выбирает поды в `istio-ingress`, [PodMonitor прокси](../monitoring/scrape/sidecars.yaml) — в `memoryplanet-app`. В обоих случаях `http-envoy-prom` указывает на 15090. К рядам добавляется `mp_origin=ingress` или `mp_origin=sidecar`. Так один запрос, замеченный на нескольких участках пути, входит в SLI только на шлюзе.
+
+### SCRAPE. Источники метрик
+
+| Источник | Вид и имя | Селектор | Порт | Путь | Интервал |
+| --- | --- | --- | --- | --- | --- |
+| Входной шлюз | PodMonitor `memoryplanet-gateway` | `istio=ingressgateway`, `app=istio-ingressgateway` | `http-envoy-prom` | `/stats/prometheus` | 15s |
+| API `web-bff` | ServiceMonitor `web-bff` | A, `N=web-bff` | `http-metrics` | `/metrics` | 15s |
+| API `identity` | ServiceMonitor `identity` | A, `N=identity` | `http-metrics` | `/metrics` | 15s |
+| API `memories` | ServiceMonitor `memories` | A, `N=memories` | `http-metrics` | `/metrics` | 15s |
+| API `media` | ServiceMonitor `media` | A, `N=media` | `http-metrics` | `/metrics` | 15s |
+| API `discovery` | ServiceMonitor `discovery` | A, `N=discovery` | `http-metrics` | `/metrics` | 15s |
+| API `archives` | ServiceMonitor `archives` | A, `N=archives` | `http-metrics` | `/metrics` | 15s |
+| API `privacy-journal` | ServiceMonitor `privacy-journal` | A, `N=privacy-journal` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `identity-worker` | ServiceMonitor `identity-worker` | A, `N=identity-worker` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `memories-worker` | ServiceMonitor `memories-worker` | A, `N=memories-worker` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `discovery-projector` | ServiceMonitor `discovery-projector` | A, `N=discovery-projector` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `media-control` | ServiceMonitor `media-control` | A, `N=media-control` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `media-transfer` | ServiceMonitor `media-transfer` | A, `N=media-transfer` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `media-codec` | ServiceMonitor `media-codec` | A, `N=media-codec` | `http-metrics` | `/metrics` | 15s |
+| Обработчик `archives-worker` | ServiceMonitor `archives-worker` | A, `N=archives-worker` | `http-metrics` | `/metrics` | 15s |
+| Прокси всех 14 ролей выше | PodMonitor `memoryplanet-sidecars` | A, `memoryplanet.io/metrics=application` | `http-envoy-prom` | `/stats/prometheus` | 15s |
+
+В [PeerAuthentication](../deploy/memoryplanet/templates/gateway.yaml) для приложения действует `STRICT`. Единственное исключение — порт 9090. Порт 15090 принадлежит самому прокси и не требует исключения из mTLS приложения.
+
+[NetworkPolicy](../deploy/memoryplanet/templates/network-policy.yaml) разрешает вход на оба порта только подам с меткой `app.kubernetes.io/name=prometheus` из `monitoring`. В этом пространстве имён автоматическая инъекция прокси выключена. Объединение метрик Istio и приложения отключено. Общая точка на 15020 не опрашивается.
+
+Между опросами проходит 15 с, на ответ отведено 5 с. В самое короткое окно `rate` длиной 2 мин обычно попадает восемь измерений. Даже при пропуске одного опроса остаётся семь. В большом окне на 10 мин будет 40 измерений, за час — 240.
+
+## Какие открытия карточки считаются успешными
+
+В [таблице METRICS](2-architecture.md) клиент в точке M1 проверяет конечный результат действия. Для этих правил точку измерения перенесли на шлюз. [Telemetry](../deploy/memoryplanet/templates/telemetry.yaml) добавляет метку `scenario="S2C"` к счётчику запросов и гистограмме длительности.
+
+Условие проверяет метод GET и путь с одним сегментом после `/api/v1/memories/`. Параметр `owner_id` в строке запроса не влияет на отбор. Идентификаторы записей и пользователей в метки не попадают.
+
+Шлюз измеряет время от получения запроса до конца ответа. Он не видит сбой до входа в кластер, загрузку вложений и отрисовку карточки в браузере. Поэтому эти показатели отвечают на вопрос о качестве HTTP-ответов. Проверка полного пользовательского пути и годовой доступности остаётся за [контрольными пробами](adr/0011-calendar-journey-totals.md).
+
+**Доступность.** Успехом считается HTTP 200 без флагов ошибки Envoy (`response_flags="-"`). Знаменатель включает все ответы 200, коды 408, 429, 5xx и код 0 при обрыве до ответа. Например, 200 с признаком обрыва попадает только в знаменатель. Отказы в доступе, ошибки ввода и другие ожидаемые 4xx исключены. Доля ошибок равна единице минус доля успехов.
+
+**Задержка.** Среди успешных ответов гистограмма показывает, сколько уложилось в 700 мс включительно. Для этого в настройках шлюза для [dev](../infra/platform/gateway-values-dev.yaml) и [prod](../infra/platform/gateway-values-prod.yaml) добавлена [граница бакета](https://istio.io/latest/docs/reference/config/annotations/#SidecarStatsHistogramBuckets) 700. Доля медленных ответов равна единице минус отношение бакета `le="700"` к бакету `le="+Inf"`. Условие p99 выполнено, если доля медленных ответов не превышает 1%.
+
+Сначала `rate` учитывает сбросы счётчика каждой реплики, затем `sum` складывает скорости. Благодаря этому под с одним запросом не получает такой же вес, как под с тысячей. Если знаменатель равен нулю, показатель отсутствует. Если все запросы завершились ошибкой, доля ошибок равна 100%, а задержку успешных ответов вычислить нельзя.
+
+### SLI. Часовые показатели и расход бюджета
+
+Оба ряда и оба оповещения определены в [monitoring/rules/s2c.yaml](../monitoring/rules/s2c.yaml). Число допустимых сбоев округлено вниз по [таблице SLO](2-architecture.md#8-slo-и-бюджеты-ошибок). При другой нагрузке меняется допустимое число событий, доля остаётся прежней.
+
+| НФТ | SLO и окно | Бюджет ошибок | Ряд за час и файл | Бакет | Алерт | Окна и порог | severity |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Раздел 7, ERR-S2C | Успешны ≥ 99,9% за час | 0,1%, до 41 666 ошибок на 41 666 667 запросов | `mp:s2c_error_ratio:rate1h`, [s2c.yaml](../monitoring/rules/s2c.yaml) | — | `MemoryPlanetS2CErrorBurn` | 10 и 2 мин, оба > 3× | `page` |
+| Раздел 6, LAT-S2C-99 | p99 ≤ 700 мс за час | 1%, до 416 666 медленных ответов на 41 666 667 успешных | `mp:s2c_slow_ratio:rate1h`, [s2c.yaml](../monitoring/rules/s2c.yaml) | 700 мс | `MemoryPlanetS2CLatencyBurn` | 10 и 2 мин, оба > 3× | `page` |
+
+### Когда придёт уведомление
+
+Скорость расходования бюджета равна доле плохих событий, делённой на допустимую долю. Например, 0,4% ошибок при допустимых 0,1% дают четырёхкратный расход. При постоянном потоке за 10 мин так расходуется около двух третей часового бюджета. Если за последние 2 мин ошибок уже меньше 0,3%, оповещение не сработает.
+
+Алерт срабатывает, только если в обоих окнах коэффициент расхода больше трёх. Для ошибок граница составляет 0,3%, для задержки — 3%. При равномерной нагрузке и трёхкратном расходе за 10 мин уйдёт половина бюджета, за 20 мин — весь бюджет.
+
+Длинное окно отсеивает короткие всплески, короткое позволяет прекратить оповещение после восстановления. Перед сравнением коэффициент округляется до шестого знака, чтобы погрешность вычисления на самой границе не вызвала тревогу.
+
+Prometheus Operator находит PrometheusRule в `monitoring` и передаёт группы правил Prometheus. В одной группе каждые 15 с сначала вычисляются доли за час, 10 и 2 мин, затем проверяются оба условия оповещения.
+
+Prometheus направляет сигнал в доступный в кластере Alertmanager. В профилях указан Service `alertmanager`, пространство имён `monitoring`, порт `web`, API v2. Если у существующего сервиса другое имя, нужно изменить `alertingEndpoints`.
+
+Часовое окно укладывается в срок хранения prod, равный семи суткам. У каждой реплики Prometheus есть том 4 ТиБ и предел блоков 3 ТБ. Срок и размер тома сохранены. После запуска часовой показатель отражает только уже накопленные измерения.
+
+## Как повторить проверку
+
+Команды выполняются из корня репозитория. Нужны Python 3.12, OpenSSL 3, Terraform 1.17.3, Helm 4.3.1, istioctl 1.32.1, kubeconform 0.7.0 и promtool 3.5.0. Для загрузки чартов, провайдеров и схем нужен доступ в интернет. Для проверки шифрования нужны `age` и `age-keygen` 1.4.0, для проверки совместимости с SDK — Go 1.27.1.
+
+```bash
+python3 -m venv .venv-platform
+. .venv-platform/bin/activate
+python -m pip install -r tools/platform/requirements.txt
+MP_RELEASE_CHECK_GO=1 python -m unittest discover -s deploy/bootstrap
+python -m unittest discover -s tools/platform
+bash scripts/check-platform.sh
+```
+
+[Скрипт](../tools/platform/check.py) проверяет оба окружения без подключения к кластеру и без `terraform apply`.
+
+1. Helm собирает локальные зависимости и выполняет `helm lint` и `helm template` для релизов. Проверка включает параметры из планов Terraform и манифесты, которые Argo CD получает из общего чарта.
+2. [Проверка маршрутов](../tools/platform/operations.py) сопоставляет метод и путь из OpenAPI, сроки из BUDGET и настройки Istio. Дополнительно запускается `istioctl validate`. [Проверка доставки](../tools/platform/gitops.py) сверяет права контроллера и исключения для HPA.
+3. Для `infra/terraform` и `infra/platform` проверяются формат, инициализация с отключённым хранилищем состояния, `validate` и тесты с имитацией провайдеров.
+4. [Проверка правил](../tools/platform/prometheus_rules.py) извлекает `spec` каждого PrometheusRule. Одинаковые наборы проверяются один раз через `promtool check rules`. Для правил проекта также выполняется `promtool test rules`. Проверяются два окна, точное равенство порогу, перезапуск реплики, отсутствие запросов и сбои всех запросов.
+5. [Скрипт подготовки схем](../tools/platform/schemas.py) извлекает схемы CRD из тех же чартов, что устанавливает платформа. Используются Istio 1.32.1, kube-prometheus-stack 94.5.0, argo-cd 10.20.9 и cloudnative-pg 0.29.2. Для стандартных ресурсов kubeconform использует схемы Kubernetes 1.36.2, для самой CustomResourceDefinition — OpenAPI Kubernetes той же версии. Все манифесты проходят `kubeconform -strict`. Пропуск неизвестной схемы считается ошибкой.
+
+Путь к результатам записан в `.local/platform-check/last-run.json`. Для двух окружений с учётом вариантов установки проверено 4 560 объектов в 187 наборах манифестов. Не пропущено ни одной схемы. Извлечено 38 разных наборов правил.
+
+У проверок есть два предупреждения. В стандартных правилах kube-prometheus-stack четыре выражения записывают `code_verb:apiserver_request_total:increase1h` для разных классов HTTP-ответов. Promtool отмечает одинаковые имена, хотя выражения сохраняют метку `code` и выбирают непересекающиеся диапазоны. Для собственных правил действует `--lint-fatal`. Istioctl предупреждает о зависимости EnvoyFilter от версии прокси.
+
+В расчёте сети остаётся [ограничение общего NAT](3-platform.md) для копирования объектов S3 и холодного восстановления PostgreSQL. Общий NAT пропускает до 5 Гбит/с. Для копирования с запасом требуется 9,89 Гбит/с на отправку и 19,79 Гбит/с на приём, для восстановления — 55,04 Гбит/с. Для таких операций нужен отдельный сетевой маршрут.
