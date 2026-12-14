@@ -22,6 +22,10 @@ routerGlobalSeries: 4
 preparedSeriesPerShard: 84
 preparedOwners: [memories]
 # Запас для метрик контейнеров, узлов, CloudNativePG и остальных компонентов платформы.
+# После фильтрации PodMonitor. Оценки числа рядов на один под, без ограничения сбора.
+# Для шлюза учтены 40 наборов меток по 24 ряда и три метрики процесса Envoy.
+seriesPerGateway: 963
+seriesPerSidecar: 160
 seriesPerNode: 4000
 seriesPerPostgresInstance: 2000
 otherPlatformSeries: 300000

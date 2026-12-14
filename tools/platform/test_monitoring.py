@@ -23,8 +23,31 @@ class MonitoringBudgetTest(unittest.TestCase):
             (ROOT / "deploy/charts/data/values-prod.yaml").read_text()
         )["postgresql"]["owners"]
 
+        self.gateway = yaml.safe_load(
+            (ROOT / "infra/platform/gateway-values-prod.yaml").read_text()
+        )
+
     def estimate(self):
-        return estimate(self.model, self.profiles, self.owners, 228)
+        return estimate(self.model, self.profiles, self.owners, 984, self.gateway)
+
+    def test_proxy_budget_includes_rollout_and_tracks_replica_counts(self):
+        before = self.estimate()
+        self.assertEqual(before["proxy_series"], 1461 * 160 + 109 * 963)
+        self.gateway["strategy"]["rollingUpdate"]["maxSurge"] += 1
+        self.profiles["media"]["autoscaling"]["maxReplicas"] += 2
+        after = self.estimate()
+        self.assertEqual(after["proxy_series"] - before["proxy_series"], 963 + 2 * 160)
+        self.assertEqual(
+            after["infrastructure_series"] - before["infrastructure_series"], 963 + 2 * 160
+        )
+
+    def test_unsupported_gateway_sizing_is_rejected(self):
+        self.gateway["strategy"]["rollingUpdate"]["maxSurge"] = "10%"
+        with self.assertRaisesRegex(ValueError, "maxSurge"):
+            self.estimate()
+        self.gateway["autoscaling"]["enabled"] = True
+        with self.assertRaisesRegex(ValueError, "fixed replica"):
+            self.estimate()
 
     def test_histograms_and_prepared_phases_are_separate_series(self):
         rows = {r["role"]: r for r in self.estimate()["roles"]}

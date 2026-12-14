@@ -39,7 +39,9 @@ def positive(value, name: str) -> Decimal:
     return result
 
 
-def estimate(model: dict, profiles: dict, owners: dict, node_count: int) -> dict:
+def estimate(
+    model: dict, profiles: dict, owners: dict, node_count: int, gateway: dict
+) -> dict:
     numbers = {
         name: positive(value, name)
         for name, value in model.items()
@@ -77,8 +79,7 @@ def estimate(model: dict, profiles: dict, owners: dict, node_count: int) -> dict
             else 0
         )
         per_process = int(sql_series + http + numbers["otherSeriesPerProcess"])
-        # Every production Deployment has maxSurge=1. Include the explicit
-        # extra BFF canary as well, exactly as the rendered placement model does.
+        # В REQUESTS есть запас на обновление каждой роли и ещё один под Web BFF.
         replicas = profile["autoscaling"]["maxReplicas"] + 1 + (name == "web-bff")
         rows.append(
             {
@@ -92,10 +93,21 @@ def estimate(model: dict, profiles: dict, owners: dict, node_count: int) -> dict
     if {row["role"] for row in rows if row["role"] in pairs} != HTTP_ROLES:
         raise ValueError("missing HTTP application roles")
     database_instances = sum(int(owner["shards"]) for owner in owners.values()) * 3
+    if gateway["autoscaling"]["enabled"]:
+        raise ValueError("gateway sizing requires a fixed replica count in prod")
+    surge = gateway["strategy"]["rollingUpdate"]["maxSurge"]
+    if type(surge) is not int or surge < 0:
+        raise ValueError("gateway maxSurge must be a non-negative pod count")
+    gateway_pods = gateway["replicaCount"] + surge
+    sidecars = sum(row["replicas_with_surge"] for row in rows)
+    proxy_series = int(
+        gateway_pods * numbers["seriesPerGateway"] + sidecars * numbers["seriesPerSidecar"]
+    )
     infrastructure = int(
         node_count * numbers["seriesPerNode"]
         + database_instances * numbers["seriesPerPostgresInstance"]
         + numbers["otherPlatformSeries"]
+        + proxy_series
     )
     series = sum(row["series"] for row in rows) + infrastructure
     samples = Decimal(series) / numbers["scrapeIntervalSeconds"]
@@ -114,6 +126,7 @@ def estimate(model: dict, profiles: dict, owners: dict, node_count: int) -> dict
     cpu = samples * numbers["cpuReserveFactor"] / numbers["samplesPerCPUSecond"]
     return {
         "roles": rows,
+        "proxy_series": proxy_series,
         "infrastructure_series": infrastructure,
         "series_per_ha_replica": series,
         "samples_per_second": str(samples),
@@ -204,7 +217,8 @@ def check(root: Path) -> dict:
     for name, actual in collector_shape(root).items():
         if positive(model[name], name) < actual:
             raise ValueError(f"collector growth exceeds the planning shape: {name}")
-    result = estimate(model, profiles, data["postgresql"]["owners"], nodes)
+    gateway = yaml.safe_load((root / "infra/platform/gateway-values-prod.yaml").read_text())
+    result = estimate(model, profiles, data["postgresql"]["owners"], nodes, gateway)
     values = yaml.safe_load(
         (root / "infra/platform/monitoring-values-prod.yaml").read_text()
     )
