@@ -21,6 +21,7 @@ from schemas import documents, extract, kubernetes_crd
 from sizing import check as check_sizing
 from storage_capacity import check as check_storage_capacity
 from storage_capacity import check_transport as check_storage_transport
+from storage_capacity import prod_network
 from monitoring import check as check_monitoring
 from network_capacity import check as check_network_capacity
 from journal import validate as validate_journal
@@ -195,6 +196,8 @@ def validate_rollout(parsed: list[dict], profiles: dict, environment: str) -> No
         proxy = json.loads(annotations["proxy.istio.io/config"])
         pod = template["spec"]
         container = pod["containers"][0]
+        if container["resources"] != profiles[role]["resources"]:
+            raise ValueError(f"rendered requests or limits differ from {environment} values: {role}")
         if (
             not selector.items() <= template["metadata"]["labels"].items()
             or annotations["sidecar.istio.io/nativeSidecar"] != "true"
@@ -825,11 +828,14 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
                 installed,
                 cloud["node_groups"]["application"]["nodes_per_zone"],
             )
+            storage, source = prod_network(ROOT / "infra/terraform", cloud["storage_network"])
+            report["storage_network_source"] = source
+            architecture = ROOT / "docs/2-architecture.md"
             report["network_capacity"].update(
-                check_storage_transport(
-                    ROOT / "docs/2-architecture.md", stores, cloud["storage_network"]
-                )
+                check_storage_transport(architecture, stores, storage)
             )
+            report["s3_nat_comparison"] = check_storage_transport(architecture, stores, None)
+            print(f"Расчёт сети S3 для prod по infra/terraform/{source}. Общий NAT проверен отдельно.")
         capacity_path = work / f"capacity-{environment}.json"
         capacity_path.write_text(json.dumps(capacity, indent=2) + "\n")
         report["capacity"][environment] = {
@@ -896,6 +902,13 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         report["manifests"].append(
             {"file": path.name, "resources": len(parsed), "result": "passed"}
         )
+    shortfalls = [
+        path for path, estimate in report["network_capacity"].items()
+        if estimate["status"] == "insufficient"
+    ]
+    if shortfalls:
+        raise ValueError("Недостаточная пропускная способность для prod: " + ", ".join(shortfalls))
+
     report_path = work / "result.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     (state / "last-run.json").write_text(
@@ -905,12 +918,6 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         f"Validated {len(rendered)} rendered releases. No Kubernetes resource schema was skipped.",
         flush=True,
     )
-    shortfalls = [
-        path for path, estimate in report["network_capacity"].items()
-        if estimate["status"] == "insufficient"
-    ]
-    if shortfalls:
-        print("Production network capacity shortfalls: " + ", ".join(shortfalls), flush=True)
     print(f"Report: {report_path}", flush=True)
     return report_path
 
