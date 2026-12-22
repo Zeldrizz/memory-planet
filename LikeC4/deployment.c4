@@ -135,7 +135,7 @@ deployment {
                     workload workers 'Постоянные обработчики · число реплик' {
                         technology 'Go · CPU HPA · Istio sidecar'
                         description '''
-                            identity 3–6; memories 6–9; discovery 3–6
+                            identity 3–6; memories 9–12; discovery 3–6
                             media-control 24–30; transfer 9–12; codec 117–147; archives 3–6
                         '''
                     }

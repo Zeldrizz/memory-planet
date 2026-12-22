@@ -29,7 +29,7 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
         Container(discovery, "Discovery · 126–159 реплик", "Go · mTLS · Istio sidecar", "Индекс кандидатов карты и справочник мест")
         Container(media, "Media API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Загрузка, файлы и квота")
         Container(archives, "Archives API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Импорт, экспорт и состояние операций")
-        Container(workers, "Постоянные обработчики · число реплик", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 6–9; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
+        Container(workers, "Постоянные обработчики · число реплик", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 9–12; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
       }
       Deployment_Node(datanodes, "Пул данных · 138 узлов", "46 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; отдельные Cinder PVC") {
         ContainerDb(postgres, "PostgreSQL · 97 шардов ×3", "CloudNativePG · PostGIS", "Identity 64, Media 16, Discovery 16, Archives 1; копии по зонам")
