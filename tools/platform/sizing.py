@@ -85,8 +85,36 @@ def operation_values(
     return result
 
 
-def memories_capacity(
-    document: Path, assumption: dict, peaks: dict, target: int
+def api_costs(
+    role: str, model: dict, peak: dict, size: dict, physical: dict
+) -> dict[str, Decimal]:
+    """Стоимость одного входного вызова, включая работу с зависимостями."""
+    if role == "memories":
+        return request_costs(model, peak | physical, size)
+
+    cpu = {k: decimal(v, k) for k, v in model["cpuUs"].items()}
+    if not all(cpu.values()):
+        raise ValueError(f"positive CPU budgets required: {role}")
+    if role == "web-bff":
+        return {op: cpu["request"] + kb * cpu["perKB"] for op, kb in size.items()}
+    if role == "identity":
+        # 11b считает обращения к шардам, 6a — входящие пакеты статусов.
+        if peak["6a"] <= 0 or physical["11b"] < peak["6a"]:
+            raise ValueError("inconsistent Identity fan-out")
+        cpu["6a"] += cpu.pop("perShard") * physical["11b"] / peak["6a"]
+        return cpu
+    if role == "discovery":
+        if not 0 <= physical["14a"] <= peak["8a"] or peak["8a"] == 0:
+            raise ValueError("inconsistent Discovery cache misses")
+        misses = physical["14a"] / peak["8a"]
+        return {"8a": cpu["hit"] * (1 - misses) + cpu["miss"] * misses}
+    if role == "media":
+        return cpu
+    raise ValueError(f"unknown API role: {role}")
+
+
+def api_capacity(
+    document: Path, role: str, assumption: dict, peaks: dict, target: int
 ) -> tuple[Decimal, dict]:
     section = document.read_text().partition("### Суммы по связям\n")[0]
     load, _, traffic = section.partition("### TRAFFIC\n")
@@ -94,27 +122,38 @@ def memories_capacity(
     links = set(assumption["links"])
     peak = operation_values(load, links)
     size = operation_values(traffic, links, traffic=True)
-    physical = operation_values(load, {"8", "12"})
+    physical = operation_values(load, {"8", "11", "12", "14"})
     try:
-        costs = request_costs(assumption["requestMix"], peak | physical, size)
+        costs = api_costs(role, assumption["requestMix"], peak, size, physical)
     except KeyError as error:
-        raise ValueError(f"missing Memories input: {error}") from error
-    if peak.keys() != costs.keys() or size.keys() != costs.keys() or not all(size.values()):
-        raise ValueError("Memories operations must match LOAD and TRAFFIC")
+        raise ValueError(f"missing {role} input: {error}") from error
+    # Административные операции вне сценариев не получают условной цены.
+    # При появлении нагрузки их придётся явно включить в расчёт.
+    active = {op for op, rate in peak.items() if rate > 0}
+    if (
+        peak.keys() != size.keys()
+        or not active <= costs.keys() <= peak.keys()
+        or not all(size.values())
+    ):
+        raise ValueError(f"{role} operations must match LOAD and TRAFFIC")
     for link, weight in assumption["links"].items():
         total = sum(
             rate for op, rate in peak.items() if re.fullmatch(link + r"[a-z]+", op)
         )
         if decimal(weight, link) != 1 or abs(total - peaks[link]) > Decimal("0.01"):
-            raise ValueError(f"Memories operation rates differ from link {link}")
+            raise ValueError(f"{role} operation rates differ from link {link}")
 
     cpu = quantity(assumption["assumedRequests"]["cpu"])
     budget = cpu * target / 100 * 1_000_000  # CPU microseconds per second
     demand = sum(peak[op] * cost for op, cost in costs.items())
     if demand <= 0:
-        raise ValueError("positive Memories CPU demand required")
+        raise ValueError(f"positive CPU demand required: {role}")
     average = demand / sum(peak.values())
-    return budget // average, {
+    # Для Memories в REPLICAS нужен расчёт вплоть до запроса в секунду.
+    # У остальных API округляем оценку вниз до сотен.
+    step = 1 if role == "memories" else 100
+    return (budget // average // step) * step, {
+        "raw_capacity": str(budget / average),
         "mean_cpu_us": str(average),
         "peak_cpu_cores": str(demand / 1_000_000),
         "operations": {
@@ -126,6 +165,33 @@ def memories_capacity(
             }
             for op, cost in costs.items()
         },
+    }
+
+
+def queue_occupancy(document: Path, queue: dict, profile: dict) -> tuple[Decimal, dict]:
+    """Доля занятых исполнителей при обработке всей очереди одним подом."""
+    section = document.read_text().partition("### TRAFFIC\n")[0].rpartition("\n## ")[2]
+    rates = operation_values(section, {"3", "21", "23"})
+    connections = int(profile["env"]["MP_DATABASE_MAX_CONNS_PER_SHARD"])
+    parallel = min(3, connections)
+    durations = queue["meanMs"]
+    if (
+        set(durations) != {"3f", "21a", "23a"}
+        or parallel < 1
+        or queue["parallelism"] != parallel
+    ):
+        raise ValueError("queue model differs from Memories worker concurrency or job types")
+    busy = {}
+    for op, duration in durations.items():
+        seconds = decimal(duration, op) / 1000
+        if not seconds or op not in rates:
+            raise ValueError(f"missing job cost or LOAD input: {op}")
+        busy[op] = rates[op] * seconds
+    total = sum(busy.values())
+    return total / parallel, {
+        "parallelism": parallel,
+        "busy_slots": str(total),
+        "busy_slots_by_operation": {op: str(value) for op, value in busy.items()},
     }
 
 
@@ -168,9 +234,9 @@ def check(root: Path) -> list[dict]:
             decimal(assumption.get("extraDemand", "0"), "extraDemand"),
         )
         details = {}
-        if name == "memories":
-            capacity, details = memories_capacity(
-                document, assumption, peaks, scaling["cpuTarget"]
+        if "requestMix" in assumption:
+            capacity, details = api_capacity(
+                document, name, assumption, peaks, scaling["cpuTarget"]
             )
         else:
             capacity = decimal(assumption["perReplica"], "perReplica")
@@ -178,7 +244,11 @@ def check(root: Path) -> list[dict]:
             raise ValueError(
                 f"positive demand and an explained planning capacity are required: {name}"
             )
-        required = rounded_replicas(rate * reserve * zones / remaining / capacity, zones)
+        demand = rate / capacity
+        if "jobQueue" in assumption:
+            jobs, details["queue"] = queue_occupancy(document, assumption["jobQueue"], profile)
+            demand = max(demand, jobs)
+        required = rounded_replicas(demand * reserve * zones / remaining, zones)
         minimum = scaling["minReplicas"]
         maximum = scaling["maxReplicas"]
         if (
@@ -193,7 +263,7 @@ def check(root: Path) -> list[dict]:
         surviving_capacity = maximum // zones * remaining * capacity
         if (
             maximum != rounded_replicas(Decimal(minimum) / window, zones)
-            or surviving_capacity < burst * reserve
+            or maximum // zones * remaining < demand * reserve / window
             or scaling["cpuTarget"] != 70
         ):
             raise ValueError(

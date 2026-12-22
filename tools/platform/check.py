@@ -205,6 +205,8 @@ def validate_rollout(parsed: list[dict], profiles: dict, environment: str) -> No
         proxy = json.loads(annotations["proxy.istio.io/config"])
         pod = template["spec"]
         container = pod["containers"][0]
+        if container["resources"] != profiles[role]["resources"]:
+            raise ValueError(f"rendered requests or limits differ from {environment} values: {role}")
         if (
             not selector.items() <= template["metadata"]["labels"].items()
             or annotations["sidecar.istio.io/nativeSidecar"] != "true"

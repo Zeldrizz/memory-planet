@@ -373,7 +373,7 @@ memories-worker:
     pullPolicy: IfNotPresent
   args:
   - worker
-  replicaCount: 6
+  replicaCount: 9
   service:
     enabled: false
     port: 8443
@@ -398,8 +398,8 @@ memories-worker:
       ephemeral-storage: 3Gi
   autoscaling:
     enabled: true
-    minReplicas: 6
-    maxReplicas: 9
+    minReplicas: 9
+    maxReplicas: 12
     cpuTarget: 70
   pdb:
     enabled: true
