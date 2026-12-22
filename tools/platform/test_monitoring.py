@@ -32,7 +32,19 @@ class MonitoringBudgetTest(unittest.TestCase):
 
     def test_proxy_budget_includes_rollout_and_tracks_replica_counts(self):
         before = self.estimate()
-        self.assertEqual(before["proxy_series"], 1461 * 160 + 109 * 963)
+        maxima = [
+            role["autoscaling"]["maxReplicas"]
+            for role in self.profiles.values()
+            if isinstance(role, dict) and "autoscaling" in role
+        ]
+        self.assertEqual(len(maxima), 14)
+        # По одному поду на обновление каждой роли и один на канарейку Web BFF.
+        sidecars = sum(maxima) + len(maxima) + 1
+        gateways = (
+            self.gateway["replicaCount"]
+            + self.gateway["strategy"]["rollingUpdate"]["maxSurge"]
+        )
+        self.assertEqual(before["proxy_series"], sidecars * 160 + gateways * 963)
         self.gateway["strategy"]["rollingUpdate"]["maxSurge"] += 1
         self.profiles["media"]["autoscaling"]["maxReplicas"] += 2
         after = self.estimate()
