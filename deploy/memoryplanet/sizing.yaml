@@ -7,10 +7,11 @@ roles:
   web-bff:
     links:
       '1': '1'
-    perReplica: '2200'
     unit: requests/s
-    basis: Публичный JSON API; средний ответ около 111 КБ по TRAFFIC. Первичный бюджет
-      сериализации и маршрутизации при 1 CPU.
+    basis: Маршрутизация и передача данных по операциям 1a–1l из LOAD и TRAFFIC.
+    requestMix:
+      # Оценки CPU в микросекундах. Пропускная способность округляется вниз до сотен.
+      cpuUs: {request: 95, perKB: 2}
     assumedRequests:
       cpu: 1000m
       memory: 512Mi
@@ -19,10 +20,11 @@ roles:
       '2': '1'
       '6': '1'
       '7': '1'
-    perReplica: '2200'
     unit: requests/s
-    basis: Проверка сеанса и пакетные факты статуса; один RPC считается целиком с
-      внутренним fan-out. Первичный CPU-бюджет при 1 CPU.
+    basis: Выдача полномочий, проверка статусов по шардам и проверка доступа к файлу.
+    requestMix:
+      # Оценки CPU в микросекундах. Пропускная способность округляется вниз до сотен.
+      cpuUs: {2a: 200, 2b: 250, 6a: 140, perShard: 100, 7a: 200}
     assumedRequests:
       cpu: 1000m
       memory: 512Mi
@@ -56,10 +58,11 @@ roles:
     links:
       '4': '1'
       '9': '1'
-    perReplica: '600'
     unit: requests/s
-    basis: Управление загрузкой и права на вложение; байты оригинала идут прямо в
-      S3. Первичный CPU-бюджет при 0,5 CPU.
+    basis: Подготовка загрузки, выдача ссылок, завершение и чтение статусов. Файлы идут в S3.
+    requestMix:
+      # Оценки CPU в микросекундах. Пропускная способность округляется вниз до сотен.
+      cpuUs: {4a: 600, 4b: 700, 4c: 250, 9a: 650, 9c: 700}
     assumedRequests:
       cpu: 500m
       memory: 512Mi
@@ -67,10 +70,11 @@ roles:
     links:
       '5': '1'
       '8': '1'
-    perReplica: '1100'
     unit: requests/s
-    basis: Пакет кандидатов карты с Redis и SQL; исходная доля попаданий и размеры
-      ответа из LOAD и TRAFFIC.
+    basis: Поиск кандидатов карты в Redis с обращением к PostgreSQL при промахе.
+    requestMix:
+      # Оценки CPU в микросекундах. Пропускная способность округляется вниз до сотен.
+      cpuUs: {hit: 500, miss: 1000}
     assumedRequests:
       cpu: 1000m
       memory: 512Mi
@@ -110,8 +114,15 @@ roles:
       '21': '1'
     perReplica: '150'
     unit: messages/s
-    basis: Публикация из outbox и приём file_ready выполняются в независимых циклах.
-      Загрузка очереди ASSET_REFRESH и PRIVACY_JOURNAL рассчитана отдельно в REPLICAS.
+    basis: Публикация из outbox и приём file_ready работают параллельно с очередью
+      PostgreSQL. Число подов определяет более требовательный из двух потоков.
+    # По одному заданию на операцию LOAD. Время включает ожидание ответа.
+    jobQueue:
+      parallelism: 3
+      meanMs:
+        3f: 10  # UPLOAD_SAGA
+        21a: 25  # ASSET_REFRESH
+        23a: 200  # PRIVACY_JOURNAL
     assumedRequests:
       cpu: 500m
       memory: 512Mi

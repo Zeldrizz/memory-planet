@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from sizing import check, load_peaks, memories_capacity, rounded_replicas
+from sizing import api_capacity, check, load_peaks, rounded_replicas
 
 
 class ReplicaSizingTest(unittest.TestCase):
@@ -122,7 +122,7 @@ class ReplicaSizingTest(unittest.TestCase):
                     check(self.root)
 
 
-class MemoriesMixTest(unittest.TestCase):
+class ProductionMixTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
         self.chart = self.root / "deploy/memoryplanet"
@@ -147,6 +147,44 @@ class MemoriesMixTest(unittest.TestCase):
                 row["role"],
             )
 
+    def test_capacity_uses_the_cost_of_each_api_operation(self):
+        rows = {row["role"]: row for row in check(self.root)}
+        for name, expected in {
+            "web-bff": (2200, "317.84"),
+            "identity": (2200, "307.28"),
+            "media": (600, "525.00"),
+            "discovery": (1100, "600.00"),
+        }.items():
+            with self.subTest(role=name):
+                row = rows[name]
+                self.assertEqual(int(row["per_replica"]), expected[0])
+                self.assertEqual(round(Decimal(row["mean_cpu_us"]), 2), Decimal(expected[1]))
+        self.assertEqual(Decimal(rows["web-bff"]["operations"]["1c"]["cpu_us"]), 191)
+        self.assertEqual(Decimal(rows["web-bff"]["operations"]["1b"]["cpu_us"]), 351)
+
+    def test_larger_pages_and_cache_misses_change_the_replica_budget(self):
+        roles = yaml.safe_load((self.chart / "sizing.yaml").read_text())["roles"]
+        peaks = load_peaks(self.doc)
+        memories = roles["memories"]
+        memories["requestMix"]["listRowsPerBatch"] = 101
+        capacity, _ = api_capacity(self.doc, "memories", memories, peaks, 70)
+        self.assertEqual(capacity, 672)
+        self.assertEqual(rounded_replicas(Decimal("175838.82") * Decimal("1.65") / capacity, 3), 432)
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / self.doc.name
+            doc.write_text(self.doc.read_text().replace("**16 776,51**", "**41 941,28**"))
+            capacity, _ = api_capacity(doc, "discovery", roles["discovery"], peaks, 70)
+            self.assertEqual(capacity, 900)
+
+    def test_background_slots_can_require_more_pods_than_the_message_stream(self):
+        worker = next(r for r in check(self.root) if r["role"] == "memories-worker")
+        slots = Decimal(worker["queue"]["busy_slots"]) * Decimal("1.10")
+        self.assertEqual(slots, Decimal("13.0713"))
+        self.assertGreater(slots, 4 * 3)
+        self.assertLessEqual(slots, 6 * 3)
+        self.assertLessEqual(slots / Decimal("0.8"), 8 * 3)
+        self.assertEqual((worker["minimum"], worker["maximum"]), (9, 12))
+
     def test_larger_cards_lower_capacity_and_inconsistent_sql_is_rejected(self):
         model = yaml.safe_load((self.chart / "sizing.yaml").read_text())
         role = model["roles"]["memories"]
@@ -155,11 +193,11 @@ class MemoriesMixTest(unittest.TestCase):
             doc = Path(tmp) / self.doc.name
             text = self.doc.read_text()
             doc.write_text(text.replace("| 3c | 48,00 |", "| 3c | 128,00 |"))
-            capacity, _ = memories_capacity(doc, role, peaks, 70)
+            capacity, _ = api_capacity(doc, "memories", role, peaks, 70)
             self.assertLess(capacity, 769)
             doc.write_text(text.replace("| 12n |", "| missing |"))
             with self.assertRaisesRegex(ValueError, "12n"):
-                memories_capacity(doc, role, peaks, 70)
+                api_capacity(doc, "memories", role, peaks, 70)
             role["requestMix"]["shardShares"] = {1: "1"}
             with self.assertRaisesRegex(ValueError, "fan-out"):
-                memories_capacity(self.doc, role, peaks, 70)
+                api_capacity(self.doc, "memories", role, peaks, 70)
