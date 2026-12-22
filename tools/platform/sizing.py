@@ -6,11 +6,13 @@ claim that real databases, codecs or network paths sustain the selected rate.
 
 from __future__ import annotations
 
+import re
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 
 import yaml
 
+from memories_sizing import request_costs
 from resources import quantity
 
 
@@ -57,6 +59,76 @@ def load_peaks(document: Path) -> dict[str, Decimal]:
     return link_totals(document, column=3, name="LOAD")
 
 
+def operation_values(
+    section: str, links: set[str], *, traffic: bool = False
+) -> dict[str, Decimal]:
+    """Read only the requested operations from one of the two architecture tables."""
+    result = {}
+    for line in section.splitlines():
+        cells = [part.strip() for part in line.split("|")[1:-1]]
+        if not cells:
+            continue
+        op = cells[0]
+        match = re.fullmatch(r"(\d+)[a-z]+", op)
+        if not match or match[1] not in links:
+            continue
+        if op in result or len(cells) != (5 if traffic else 4):
+            raise ValueError(f"duplicate or malformed operation: {op}")
+        if traffic:
+            result[op] = document_number(cells[1], op)
+        else:
+            # The peak column ends with the bold result of the calculation.
+            values = re.findall(r"\*\*(.*?)\*\*", cells[2])
+            if not values:
+                raise ValueError(f"missing LOAD peak: {op}")
+            result[op] = document_number(values[-1], op)
+    return result
+
+
+def memories_capacity(
+    document: Path, assumption: dict, peaks: dict, target: int
+) -> tuple[Decimal, dict]:
+    section = document.read_text().partition("### Суммы по связям\n")[0]
+    load, _, traffic = section.partition("### TRAFFIC\n")
+    load = load.rpartition("\n## ")[2]
+    links = set(assumption["links"])
+    peak = operation_values(load, links)
+    size = operation_values(traffic, links, traffic=True)
+    physical = operation_values(load, {"8", "12"})
+    try:
+        costs = request_costs(assumption["requestMix"], peak | physical, size)
+    except KeyError as error:
+        raise ValueError(f"missing Memories input: {error}") from error
+    if peak.keys() != costs.keys() or size.keys() != costs.keys() or not all(size.values()):
+        raise ValueError("Memories operations must match LOAD and TRAFFIC")
+    for link, weight in assumption["links"].items():
+        total = sum(
+            rate for op, rate in peak.items() if re.fullmatch(link + r"[a-z]+", op)
+        )
+        if decimal(weight, link) != 1 or abs(total - peaks[link]) > Decimal("0.01"):
+            raise ValueError(f"Memories operation rates differ from link {link}")
+
+    cpu = quantity(assumption["assumedRequests"]["cpu"])
+    budget = cpu * target / 100 * 1_000_000  # CPU microseconds per second
+    demand = sum(peak[op] * cost for op, cost in costs.items())
+    if demand <= 0:
+        raise ValueError("positive Memories CPU demand required")
+    average = demand / sum(peak.values())
+    return budget // average, {
+        "mean_cpu_us": str(average),
+        "peak_cpu_cores": str(demand / 1_000_000),
+        "operations": {
+            op: {
+                "peak": str(peak[op]),
+                "size_kb": str(size[op]),
+                "cpu_us": str(cost),
+                "per_replica": str(budget // cost),
+            }
+            for op, cost in costs.items()
+        },
+    }
+
+
 def rounded_replicas(value: Decimal, zones: int) -> int:
     return max(
         zones, int((value / zones).to_integral_value(rounding=ROUND_CEILING)) * zones
@@ -67,7 +139,8 @@ def check(root: Path) -> list[dict]:
     chart = root / "deploy/memoryplanet"
     model = yaml.safe_load((chart / "sizing.yaml").read_text())
     profiles = yaml.safe_load((chart / "values-prod.yaml").read_text())
-    peaks = load_peaks(root / "docs/2-architecture.md")
+    document = root / "docs/2-architecture.md"
+    peaks = load_peaks(document)
     roles = {
         name
         for name, value in profiles.items()
@@ -79,11 +152,10 @@ def check(root: Path) -> list[dict]:
     remaining = model["survivingZones"]
     if zones != 3 or remaining != 2:
         raise ValueError("this model covers three zones with one zone lost")
-    if (
-        decimal(model["protocolReserve"], "protocolReserve") < 1
-        or decimal(model["maximumReserve"], "maximumReserve") < 1
-    ):
-        raise ValueError("planning reserves cannot reduce the required capacity")
+    reserve = decimal(model["protocolReserve"], "protocolReserve")
+    window = decimal(model["burstWindowFraction"], "burstWindowFraction")
+    if reserve < 1 or not 0 < window < 1:
+        raise ValueError("invalid planning reserves or burst window")
     result = []
     for name, assumption in model["roles"].items():
         profile = profiles[name]
@@ -95,35 +167,35 @@ def check(root: Path) -> list[dict]:
             ),
             decimal(assumption.get("extraDemand", "0"), "extraDemand"),
         )
-        capacity = decimal(assumption["perReplica"], "perReplica")
+        details = {}
+        if name == "memories":
+            capacity, details = memories_capacity(
+                document, assumption, peaks, scaling["cpuTarget"]
+            )
+        else:
+            capacity = decimal(assumption["perReplica"], "perReplica")
         if rate <= 0 or capacity <= 0 or not assumption["basis"]:
             raise ValueError(
                 f"positive demand and an explained planning capacity are required: {name}"
             )
-        required = rounded_replicas(
-            rate
-            * decimal(model["protocolReserve"], "protocolReserve")
-            * zones
-            / remaining
-            / capacity,
-            zones,
-        )
+        required = rounded_replicas(rate * reserve * zones / remaining / capacity, zones)
         minimum = scaling["minReplicas"]
         maximum = scaling["maxReplicas"]
-        selected = assumption.get("selectedMinimum", required)
         if (
             not scaling["enabled"]
-            or minimum != selected
-            or minimum < required
+            or minimum != required
             or profile["replicaCount"] != minimum
         ):
             raise ValueError(
-                f"configured minimum does not match the zone-loss calculation: {name}, need {required}, selected {selected}"
+                f"configured minimum does not match the zone-loss calculation: {name}, need {required}"
             )
-        expected_maximum = rounded_replicas(
-            Decimal(minimum) * decimal(model["maximumReserve"], "maximumReserve"), zones
-        )
-        if maximum != expected_maximum or scaling["cpuTarget"] != 70:
+        burst = rate / window
+        surviving_capacity = maximum // zones * remaining * capacity
+        if (
+            maximum != rounded_replicas(Decimal(minimum) / window, zones)
+            or surviving_capacity < burst * reserve
+            or scaling["cpuTarget"] != 70
+        ):
             raise ValueError(
                 f"HPA range/CPU target differs from the planning model: {name}"
             )
@@ -144,6 +216,11 @@ def check(root: Path) -> list[dict]:
                 "calculated_minimum": required,
                 "minimum": minimum,
                 "maximum": maximum,
+                "burst_peak": str(burst),
+                "burst_with_reserve": str(burst * reserve),
+                "maximum_capacity": str(maximum * capacity),
+                "maximum_after_zone_loss": str(surviving_capacity),
+                **details,
                 "basis": assumption["basis"],
                 "cpu_request": str(quantity(requests["cpu"])),
                 "memory_request_bytes": int(quantity(requests["memory"])),

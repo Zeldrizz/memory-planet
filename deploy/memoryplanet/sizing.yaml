@@ -1,7 +1,8 @@
 protocolReserve: '1.10'
 survivingZones: 2
 totalZones: 3
-maximumReserve: '1.25'
+# То же число операций за 8 минут вместо 10 при неизменной смеси LOAD.
+burstWindowFraction: '0.80'
 roles:
   web-bff:
     links:
@@ -30,11 +31,24 @@ roles:
       '3': '1'
       '10': '1'
       '32': '1'
-    perReplica: '800'
-    selectedMinimum: 378
     unit: requests/s
-    basis: Смесь карт, страниц и карточек; до 50 результатов, распределение владельцев
-      из LOAD. Дополнительно к расчётному минимуму сохранены 15 реплик.
+    basis: Взвешенная стоимость операций из LOAD при целевой загрузке CPU.
+      Размеры обмена взяты из TRAFFIC. Допущения и расчёт приведены в REPLICAS.
+    requestMix:
+      # Доля запросов карты и списка с таким числом шардов в LOAD.
+      shardShares: {1: '0.80', 4: '0.15', 16: '0.05'}
+      parallelBatches: 4
+      listRowsPerBatch: 51
+      projectionRows: 128
+      # Бюджеты процессорного времени в микросекундах, без ожидания сети и SQL.
+      cpuUs:
+        request: 60
+        perKB: 5
+        sqlBatch: 40
+        discovery: 90
+        listWave: 50
+        row: 6
+        mutation: 500
     assumedRequests:
       cpu: 1000m
       memory: 512Mi

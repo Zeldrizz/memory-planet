@@ -175,6 +175,8 @@ Terraform регистрирует приложения, когда `deploy_work
 
 В prod у каждой из 14 ролей приложения есть свой HPA. Он подбирает число реплик по загрузке процессора. [Шаблон Deployment](../deploy/charts/service/templates/deployment.yaml) опускает `spec.replicas`, а [Application](../deploy/argocd/templates/application.yaml) исключает это поле из сравнения только у целей HPA. Параметр `RespectIgnoreDifferences=true` сохраняет значение и при записи. Например, если HPA увеличил число реплик Web BFF перед выпуском, обновление образа не вернёт их к минимуму.
 
+Для Memories в prod установлены границы от 378 до 474 подов. [Расчёт по операциям LOAD](3-platform.md#сколько-запросов-выдержит-реплика-memories) даёт 769 запросов/с на под при целевых 70% CPU. Минимум покрывает пик при потере зоны. [Верхняя граница](3-platform.md#какую-нагрузку-покрывает-максимум-hpa) позволяет заранее подготовиться к росту потока на 25% с тем же запасом на отказ. Argo CD применяет обе границы из Git, а текущее число реплик в этих пределах выбирает HPA.
+
 ## Как Prometheus находит источники
 
 В [dev](../infra/platform/monitoring-values-dev.yaml) и [prod](../infra/platform/monitoring-values-prod.yaml) чарт kube-prometheus-stack создаёт Prometheus с пустыми селекторами `serviceMonitorSelector`, `podMonitorSelector`, `ruleSelector` и соответствующими селекторами пространств имён. Значение `{}` разрешает выбор независимо от меток, включая `release`. Дальше каждый монитор выбирает свои цели.
