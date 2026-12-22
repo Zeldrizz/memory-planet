@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from files import directory, lock, sync_directory, sync_tree
 from material import ANNOTATION, generate, validate
+from rpc import certificates
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,7 +119,7 @@ def apply(context: str, metadata: dict, resources: list[dict]) -> tuple[int, int
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("initialize", "check", "apply"))
+    parser.add_argument("action", choices=("initialize", "check", "apply", "prepare-rpc", "apply-rpc"))
     parser.add_argument("--environment", choices=("dev", "prod"), required=True)
     parser.add_argument(
         "--directory",
@@ -137,9 +138,9 @@ def main() -> int:
     target = args.directory.expanduser().resolve()
     if target.is_relative_to(ROOT):
         parser.error("bootstrap credentials must be stored outside the repository")
-    if args.action == "apply" and not args.context:
+    if args.action in {"apply", "apply-rpc"} and not args.context:
         parser.error("--context is required for apply")
-    if args.action != "apply" and args.context:
+    if args.action not in {"apply", "apply-rpc"} and args.context:
         parser.error("--context only applies to the apply action")
     try:
         version = subprocess.run(
@@ -155,7 +156,9 @@ def main() -> int:
             directory(target)
             with lock(target):
                 metadata, resources = validate(target, args.environment, args.openssl)
-                if args.action == "apply":
+                if args.action in {"prepare-rpc", "apply-rpc"}:
+                    resources = certificates(target, args.openssl, metadata)
+                if args.action in {"apply", "apply-rpc"}:
                     created, unchanged = apply(args.context, metadata, resources)
                     print(
                         f"Secrets created: {created}; unchanged: {unchanged}. No workloads or cloud resources were created."

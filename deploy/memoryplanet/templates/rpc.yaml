@@ -1,0 +1,51 @@
+{{- range $name, $rpc := .Values.global.rpc }}
+{{- $local := printf "%s.rpc.internal" $name }}
+{{- $remote := printf "%s.%s.svc.cluster.local" $name $.Release.Namespace }}
+---
+# Go проверяет и DNS, и SPIFFE URI. Локальный вход принимает только сертификат
+# своего клиента. Во внешний канал уходит его исходная сервисная идентичность.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: rpc-{{ $name }}
+spec:
+  exportTo: ["."]
+  hosts: [{{ $local }}]
+  location: MESH_EXTERNAL
+  resolution: STATIC
+  ports:
+    - {name: http-rpc, number: 18080, protocol: HTTP}
+  endpoints:
+    - address: 127.0.0.1
+      ports: {http-rpc: {{ $rpc.port }}}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: rpc-{{ $name }}
+spec:
+  host: {{ $local }}
+  exportTo: ["."]
+  workloadSelector:
+    matchLabels:
+      memoryplanet.io/calls-{{ $name }}: "true"
+  trafficPolicy:
+    tls:
+      mode: MUTUAL
+      sni: {{ $remote }}
+      subjectAltNames: [{{ $remote }}]
+      clientCertificate: /etc/mp/client/tls.crt
+      privateKey: /etc/mp/client/tls.key
+      caCertificates: /etc/mp/client/ca.crt
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: mesh-{{ $name }}
+spec:
+  host: {{ $remote }}
+  exportTo: ["."]
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+{{- end }}

@@ -1,0 +1,103 @@
+{{- range $role, $profile := .Values }}
+{{- if and (kindIs "map" $profile) (hasKey $profile "existingTLSSecret") }}
+{{- $targets := dict }}
+{{- range $name, $rpc := $.Values.global.rpc }}
+{{- if has $role $rpc.callers }}
+{{- $_ := set $targets $name $rpc.port }}
+{{- end }}
+{{- end }}
+{{- if $targets }}
+---
+# Один локальный вход с выбором сертификата по SNI. Правила HTTP берутся
+# из таблицы маршрутов Istio для порта ServiceEntry, а не дублируются здесь.
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: rpc-{{ $role }}
+spec:
+  workloadSelector:
+    labels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/name: {{ $role }}
+  configPatches:
+    - applyTo: LISTENER
+      match: {context: SIDECAR_OUTBOUND}
+      patch:
+        operation: ADD
+        value:
+          name: rpc-client
+          address:
+            socket_address: {address: 127.0.0.1, port_value: 18443}
+          listener_filters:
+            - name: envoy.filters.listener.tls_inspector
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+          filter_chains:
+            {{- range $name, $_ := $targets }}
+            - filter_chain_match:
+                server_names: [{{ $name }}.rpc.internal]
+              transport_socket:
+                name: envoy.transport_sockets.tls
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+                  require_client_certificate: true
+                  common_tls_context:
+                    tls_params: {tls_minimum_protocol_version: TLSv1_3}
+                    alpn_protocols: [http/1.1]
+                    tls_certificates:
+                      - certificate_chain: {filename: /etc/mp/servers/{{ $name }}/tls.crt}
+                        private_key: {filename: /etc/mp/servers/{{ $name }}/tls.key}
+                    validation_context:
+                      trusted_ca: {filename: /etc/mp/client/ca.crt}
+                      match_typed_subject_alt_names:
+                        - san_type: URI
+                          matcher:
+                            exact: spiffe://memoryplanet.local/service/{{ trimSuffix "-tls" $profile.existingTLSSecret }}
+              filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: rpc_{{ $name }}
+                    strip_any_host_port: true
+                    stream_idle_timeout: 1800s
+                    rds:
+                      route_config_name: "18080"
+                      config_source: {ads: {}, resource_api_version: V3}
+                    http_filters:
+                      - name: envoy.filters.http.rbac
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.rbac.v3.RBAC
+                          rules:
+                            action: ALLOW
+                            policies:
+                              same_host:
+                                permissions:
+                                  - header:
+                                      name: ":authority"
+                                      string_match: {exact: {{ $name }}.rpc.internal}
+                                principals: [{any: true}]
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+            {{- end }}
+    {{- range $name, $port := $targets }}
+    # Внутри потока Istio mTLS проходит прикладной TLS до Go-сервера.
+    - applyTo: LISTENER
+      match: {context: SIDECAR_OUTBOUND}
+      patch:
+        operation: ADD
+        value:
+          name: rpc-{{ $name }}-tunnel
+          address:
+            socket_address: {address: 127.0.0.1, port_value: {{ $port }}}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.tcp_proxy
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                    stat_prefix: tunnel_{{ $name }}
+                    cluster: outbound|8443||{{ $name }}.{{ $.Release.Namespace }}.svc.cluster.local
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

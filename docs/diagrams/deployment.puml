@@ -20,16 +20,16 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
     Container(lb, "72 публичных IP и балансировщика", "OpenStack LoadBalancer · Advanced HA", "Один адрес на Service; все направляют в общий пул Istio")
     Deployment_Node(mks, "MKS memoryplanet-prod", "Managed Kubernetes · Calico", "Control plane HIGH_AVAILABILITY_MULTI_AZ; приватный API") {
       Deployment_Node(ingressns, "Пул входных шлюзов · 111 узлов", "37 узлов в каждой из трёх зон") {
-        Container(ingress, "istio-ingressgateway ×108", "Envoy · Istio", "HTTPS; 36 реплик на зону, по одной на узел")
+        Container(ingress, "istio-ingressgateway ×108", "Envoy · Istio", "TLS 1.3, по 36 реплик в каждой зоне")
       }
       Deployment_Node(appnodes, "Пул приложений · 234 узла", "78 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; Cinder boot 150 ГБ") {
-        Container(bff, "Web BFF · 132–165 реплик", "Go · HTTPS · Istio sidecar", "Публичный API; вход, маршрутизация и выдача Web")
+        Container(bff, "Web BFF · 132–165 реплик", "Go · HTTP внутри mTLS Istio", "Публичный API; вход, маршрутизация и выдача Web")
         Container(identity, "Identity · 330–414 реплик", "Go · mTLS · Istio sidecar", "Аккаунты, сеансы, факты статуса и делегирование")
         Container(memories, "Memories · 378–474 реплик", "Go · mTLS · Istio sidecar", "Записи, библиотека и актуальные права")
         Container(discovery, "Discovery · 126–159 реплик", "Go · mTLS · Istio sidecar", "Индекс кандидатов карты и справочник мест")
         Container(media, "Media API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Загрузка, файлы и квота")
         Container(archives, "Archives API · 3–6 реплик", "Go · mTLS · Istio sidecar", "Импорт, экспорт и состояние операций")
-        Container(workers, "Постоянные обработчики · число реплик", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 6–9; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
+        Container(workers, "Постоянные обработчики · число реплик", "Go · CPU HPA · Istio sidecar", "identity 3–6; memories 9–12; discovery 3–6\nmedia-control 24–30; transfer 9–12; codec 117–147; archives 3–6")
       }
       Deployment_Node(datanodes, "Пул данных · 138 узлов", "46 узлов в каждой из трёх зон", "На узел: 32 vCPU, 128 ГиБ RAM; отдельные Cinder PVC") {
         ContainerDb(postgres, "PostgreSQL · 97 шардов ×3", "CloudNativePG · PostGIS", "Identity 64, Media 16, Discovery 16, Archives 1; копии по зонам")
@@ -47,8 +47,9 @@ Deployment_Node(selectel, "Selectel", "Облачная платформа") {
         Container(memoriespooler, "PgBouncer Memories · 64 ×3", "TLS 1.3 · SCRAM", "Один пул на шард; реплики разнесены по зонам")
       }
       Deployment_Node(opsns, "Мониторинг и операторы", "Pod на тех же узлах data-pool") {
-        Container(monitoring, "Prometheus и операторы", "Prometheus Operator · ServiceMonitor", "Служебные метрики; Istio CNI и istiod; оператор PostgreSQL")
-        Container(argocd, "Argo CD", "Helm · Kubernetes API", "Запускает миграции и обновляет сервисы из Git")
+        Container(monitoring, "Prometheus ×2 и операторы", "Prometheus Operator · ServiceMonitor", "Сбор метрик и расчёт SLO. Здесь же работают istiod и оператор PostgreSQL.")
+        Container(alertmanager, "Alertmanager", "API v2", "Принимает оповещения о расходе бюджета ошибок")
+        Container(argocd, "Argo CD", "Helm · Kubernetes API", "Синхронизирует приложение и правила мониторинга из Git")
         Container(prober, "Journey Prober ×1", "Go · публичный HTTPS · PVC", "S1, S2L, S2C, S3, S4, S5; календарные суммы и независимый backup")
       }
     }
@@ -84,8 +85,8 @@ Rel(browser, dns, "Разрешение имени API", "DNS")
 Rel(dns, lb, "Проверка адресов", "TCP :443")
 Rel_R(browser, lb, "Пользовательские запросы", "HTTPS :443")
 Rel_R(lb, ingress, "Service LoadBalancer", "TCP :443")
-Rel_R(ingress, bff, "Публичный маршрут", "Istio mTLS + HTTPS")
-Rel(bff, identity, "Сеанс и выдача делегирования", "mTLS 1.3")
+Rel_R(ingress, bff, "Публичный API · порт 8080", "HTTP внутри mTLS Istio")
+Rel(bff, identity, "Проверка сеанса и выдача токена", "mTLS 1.3")
 Rel(bff, memories, "Записи и права", "mTLS 1.3")
 Rel(bff, media, "Загрузка и выдача вложений", "mTLS 1.3")
 Rel(bff, archives, "Запуск и статус архива", "mTLS 1.3")
@@ -112,8 +113,12 @@ Rel(router, backups, "Копии PostgreSQL и WAL", "S3 / HTTPS")
 prober -[norank,dashed]-> lb : Шесть сценариев через публичный HTTPS
 Rel(prober, annualobjects, "Независимая копия годовых сумм", "S3 / TLS 1.3")
 Rel(argocd, git, "Чтение версии выпуска", "HTTPS")
-argocd -[norank,dashed]-> appnodes : Синхронизация через API Kubernetes
-monitoring -[norank,dashed]-> appnodes : Метрики API и workers · закрытый HTTP :9090
+argocd -[norank,dashed]-> appnodes : Релиз приложения через API Kubernetes
+monitoring -[norank,dashed]-> appnodes : Сервисы и обработчики · 9090, прокси · 15090
+argocd -[norank,dashed]-> monitoring : PodMonitor и PrometheusRule через API Kubernetes
+monitoring -[norank,dashed]-> ingress : Метрики шлюза · 15090
+monitoring -[norank,dashed]-> journal : Журнал · 9090, прокси · 15090
+Rel(monitoring, alertmanager, "Оповещения S2C", "API v2")
 monitoring -[norank,dashed]-> prober : Метрики сценариев · закрытый HTTP :9090
 Rel(browser, edge, "Публичные тайлы", "HTTPS")
 Rel(edge, maporigin, "Чтение при промахе", "S3 / HTTPS · подписанный GET")

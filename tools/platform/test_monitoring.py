@@ -23,8 +23,43 @@ class MonitoringBudgetTest(unittest.TestCase):
             (ROOT / "deploy/charts/data/values-prod.yaml").read_text()
         )["postgresql"]["owners"]
 
+        self.gateway = yaml.safe_load(
+            (ROOT / "infra/platform/gateway-values-prod.yaml").read_text()
+        )
+
     def estimate(self):
-        return estimate(self.model, self.profiles, self.owners, 228)
+        return estimate(self.model, self.profiles, self.owners, 984, self.gateway)
+
+    def test_proxy_budget_includes_rollout_and_tracks_replica_counts(self):
+        before = self.estimate()
+        maxima = [
+            role["autoscaling"]["maxReplicas"]
+            for role in self.profiles.values()
+            if isinstance(role, dict) and "autoscaling" in role
+        ]
+        self.assertEqual(len(maxima), 14)
+        # По одному поду на обновление каждой роли и один на канарейку Web BFF.
+        sidecars = sum(maxima) + len(maxima) + 1
+        gateways = (
+            self.gateway["replicaCount"]
+            + self.gateway["strategy"]["rollingUpdate"]["maxSurge"]
+        )
+        self.assertEqual(before["proxy_series"], sidecars * 160 + gateways * 963)
+        self.gateway["strategy"]["rollingUpdate"]["maxSurge"] += 1
+        self.profiles["media"]["autoscaling"]["maxReplicas"] += 2
+        after = self.estimate()
+        self.assertEqual(after["proxy_series"] - before["proxy_series"], 963 + 2 * 160)
+        self.assertEqual(
+            after["infrastructure_series"] - before["infrastructure_series"], 963 + 2 * 160
+        )
+
+    def test_unsupported_gateway_sizing_is_rejected(self):
+        self.gateway["strategy"]["rollingUpdate"]["maxSurge"] = "10%"
+        with self.assertRaisesRegex(ValueError, "maxSurge"):
+            self.estimate()
+        self.gateway["autoscaling"]["enabled"] = True
+        with self.assertRaisesRegex(ValueError, "fixed replica"):
+            self.estimate()
 
     def test_histograms_and_prepared_phases_are_separate_series(self):
         rows = {r["role"]: r for r in self.estimate()["roles"]}

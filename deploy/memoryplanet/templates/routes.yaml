@@ -1,0 +1,58 @@
+{{- $contracts := .Files.Get "routes.yaml" | fromYaml }}
+{{- $destinations := keys .Values.global.rpc }}
+{{- if .Values.gateway.enabled }}
+  {{- $destinations = append $destinations "web-bff" }}
+{{- end }}
+{{- range $name := sortAlpha $destinations }}
+{{- $public := eq $name "web-bff" }}
+{{- $host := printf "%s.rpc.internal" $name }}
+{{- if $public }}
+  {{- $host = printf "web-bff.%s.svc.cluster.local" $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ if $public }}memoryplanet-public{{ else }}rpc-{{ $name }}{{ end }}
+spec:
+  {{- if $public }}
+  hosts: [{{ $.Values.gateway.hostname | quote }}]
+  gateways: [{{ printf "%s/memoryplanet-public" $.Values.gateway.namespace | quote }}]
+  {{- else }}
+  hosts: [{{ $host }}]
+  gateways: [mesh]
+  exportTo: ["."]
+  {{- end }}
+  http:
+    {{- range $rule := index $contracts $name }}
+    - name: op-{{ $rule.id }}
+      match:
+        {{- range $caller := $rule.callers | default (list "") }}
+        - method: {exact: {{ $rule.method }}}
+          {{- if $caller }}
+          sourceLabels:
+            app.kubernetes.io/name: {{ $caller }}
+          {{- end }}
+          uri:
+            {{- if contains "{id}" $rule.path }}
+            regex: {{ printf "^%s$" (replace "{id}" "[^/]+" $rule.path) | quote }}
+            {{- else }}
+            exact: {{ $rule.path | quote }}
+            {{- end }}
+        {{- end }}
+      timeout: {{ $rule.timeout }}
+      retries:
+        {{- default (dict "attempts" 0) $rule.retries | toYaml | nindent 8 }}
+      route:
+        - destination:
+            host: {{ $host }}
+            port: {number: {{ ternary 8080 18080 $public }}}
+    {{- end }}
+    # Для потоков и операций вне BUDGET срок задаёт сам клиент.
+    - name: other
+      retries: {attempts: 0}
+      route:
+        - destination:
+            host: {{ $host }}
+            port: {number: {{ ternary 8080 18080 $public }}}
+{{- end }}

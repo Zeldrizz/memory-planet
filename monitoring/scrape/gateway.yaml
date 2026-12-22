@@ -1,0 +1,24 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: memoryplanet-gateway
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [istio-ingress]
+  selector:
+    matchLabels:
+      istio: ingressgateway
+      app: istio-ingressgateway
+  podMetricsEndpoints:
+    - port: http-envoy-prom
+      path: /stats/prometheus
+      interval: 15s
+      scrapeTimeout: 5s
+      relabelings:
+        - targetLabel: mp_origin
+          replacement: ingress
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: 'istio_requests_total|istio_request_duration_milliseconds_(bucket|sum|count)|envoy_server_(live|memory_allocated|uptime)'

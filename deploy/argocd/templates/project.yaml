@@ -20,8 +20,10 @@ spec:
     - {group: "", kind: Service}
     - {group: "", kind: ServiceAccount}
     - {group: apps, kind: Deployment}
+    {{- if eq .Values.environment "prod" }}
     - {group: autoscaling, kind: HorizontalPodAutoscaler}
     - {group: policy, kind: PodDisruptionBudget}
+    {{- end }}
     - {group: batch, kind: CronJob}
     - {group: batch, kind: Job}
     {{- if .Values.runtime.journey.enabled }}
@@ -34,3 +36,6 @@ spec:
     - {group: networking.istio.io, kind: VirtualService}
     - {group: networking.istio.io, kind: DestinationRule}
     - {group: security.istio.io, kind: PeerAuthentication}
+    - {group: networking.istio.io, kind: ServiceEntry}
+    - {group: networking.istio.io, kind: EnvoyFilter}
+    - {group: telemetry.istio.io, kind: Telemetry}

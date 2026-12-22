@@ -1,0 +1,75 @@
+# Номер связи из CONTRACTS, метод, шаблон пути и общий срок из BUDGET.
+web-bff:
+  - {id: 1a, method: GET, path: /api/v1/map/memories, timeout: 1500ms}
+  - {id: 1b, method: GET, path: /api/v1/memories, timeout: 1500ms}
+  - {id: 1c, method: GET, path: '/api/v1/memories/{id}', timeout: 700ms}
+  - {id: 1d, method: POST, path: /api/v1/memories, timeout: 700ms}
+  - {id: 1e, method: POST, path: '/api/v1/memories/{id}/publish', timeout: 700ms}
+  - {id: 1f, method: POST, path: '/api/v1/memories/{id}/uploads', timeout: 1800ms}
+  - {id: 1g, method: POST, path: '/api/v1/uploads/{id}/part-urls', timeout: 800ms}
+  - {id: 1h, method: POST, path: '/api/v1/uploads/{id}/complete', timeout: 800ms}
+  - {id: 1i, method: GET, path: '/api/v1/uploads/{id}', timeout: 800ms}
+  - {id: 1j, method: PUT, path: '/api/v1/access-categories/{id}/grants', timeout: 800ms}
+  - {id: 1k, method: GET, path: '/api/v1/operations/{id}', timeout: 600ms}
+  - {id: 1l, method: POST, path: /api/v1/map/clusters/expand, timeout: 1500ms}
+
+identity:
+  - {id: 2a, method: POST, path: /internal/v1/auth/session, timeout: 70ms}
+  - {id: 2b, method: POST, path: /internal/v1/delegations, timeout: 70ms}
+  - {id: 6a, method: POST, path: /internal/v1/subjects/status:batch, timeout: 100ms}
+  - {id: 7a, method: POST, path: /internal/v1/sessions/check, timeout: 80ms}
+
+memories:
+  - {id: 3a, method: GET, path: /internal/v1/public/api/v1/map/memories, timeout: 1100ms}
+  - {id: 3b, method: GET, path: /internal/v1/public/api/v1/memories, timeout: 1100ms}
+  - {id: 3c, method: GET, path: '/internal/v1/public/api/v1/memories/{id}', timeout: 400ms}
+  - {id: 3d, method: POST, path: /internal/v1/public/api/v1/memories, timeout: 350ms}
+  - {id: 3e, method: POST, path: '/internal/v1/public/api/v1/memories/{id}/publish', timeout: 350ms}
+  - {id: 3f, method: POST, path: '/internal/v1/public/api/v1/memories/{id}/uploads', timeout: 1500ms}
+  - {id: 3g, method: PUT, path: '/internal/v1/public/api/v1/access-categories/{id}/grants', timeout: 500ms}
+  - {id: 3h, method: GET, path: '/internal/v1/public/api/v1/operations/{id}', timeout: 330ms}
+  - {id: 3i, method: POST, path: /internal/v1/public/api/v1/map/clusters/expand, timeout: 1100ms}
+  - {id: 10a, method: POST, path: '/internal/v1/uploads/{id}/access', timeout: 150ms}
+  - {id: 10b, method: POST, path: /internal/v1/access/media:authorize, timeout: 300ms}
+  - {id: 32a, method: POST, path: '/internal/v1/projection-owners/{id}/delta', timeout: 500ms}
+
+media:
+  - {id: 4a, method: POST, path: '/internal/v1/public/api/v1/uploads/{id}/part-urls', timeout: 450ms}
+  - {id: 4b, method: POST, path: '/internal/v1/public/api/v1/uploads/{id}/complete', timeout: 450ms}
+  - {id: 4c, method: GET, path: '/internal/v1/public/api/v1/uploads/{id}', timeout: 450ms}
+  - {id: 4d, method: POST, path: /internal/v1/admin/quota-snapshots, timeout: 450ms}
+  - {id: 4e, method: GET, path: /internal/v1/admin/quota-audit, timeout: 450ms}
+  - {id: 9a, method: POST, path: '/internal/v1/prepared-uploads/{id}', timeout: 650ms}
+  - {id: 9b, method: POST, path: '/internal/v1/asset-inspections/{id}', timeout: 250ms}
+  - {id: 9c, method: POST, path: '/internal/v1/assets/{id}/ready', timeout: 250ms}
+  # Альтернативные пути в клиенте Web BFF и первый шаг подготовки загрузки.
+  - {id: quota-batch, method: POST, path: /internal/v1/quotas:batch, timeout: 450ms}
+  - {id: audit-page, method: POST, path: /internal/v1/audit:page, timeout: 450ms}
+  - {id: upload-reserve, method: PUT, path: '/internal/v1/uploads/{id}', timeout: 650ms}
+
+discovery:
+  - {id: 5a, method: GET, path: /internal/v1/public/api/v1/map/cities, timeout: 1000ms}
+  - {id: 8a, method: POST, path: /internal/v1/candidates, timeout: 250ms}
+
+privacy-journal:
+  - id: 23a
+    callers: [memories-worker, memories]
+    method: PUT
+    path: /internal/v1/events/{id}
+    timeout: 500ms
+    retries:
+      attempts: 1
+      perTryTimeout: 200ms
+      backoff: 50ms
+      retryOn: "503,504,connect-failure,reset,refused-stream"
+      retryIgnorePreviousHosts: false
+  - id: 25a
+    callers: [identity-worker, identity]
+    method: PUT
+    path: /internal/v1/events/{id}
+    timeout: 500ms
+  - id: 26a
+    callers: [media-control, media]
+    method: PUT
+    path: /internal/v1/events/{id}
+    timeout: 500ms

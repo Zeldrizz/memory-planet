@@ -362,13 +362,16 @@ def inventory(objects: list[dict]) -> list[Workload]:
                 raise ValueError("unknown backup implementation")
         elif (
             obj.get("apiVersion") == "argoproj.io/v1alpha1"
-            and name == "memoryplanet"
+            and name in {"memoryplanet", "memoryplanet-monitoring"}
             and obj["metadata"].get("namespace") == "argocd"
             and kind in {"AppProject", "Application"}
         ):
             # Роли этого приложения уже учтены по манифестам deploy/memoryplanet.
             continue
         elif (obj.get("apiVersion"), kind) in {
+            ("networking.istio.io/v1", "ServiceEntry"),
+            ("networking.istio.io/v1alpha3", "EnvoyFilter"),
+            ("telemetry.istio.io/v1", "Telemetry"),
             ("networking.istio.io/v1", "Gateway"),
             ("networking.istio.io/v1", "VirtualService"),
             ("networking.istio.io/v1", "DestinationRule"),

@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from files import read
-from material import ANNOTATION, inventory, validate
+from material import ANNOTATION, inventory, openssl, validate
 from prepare import apply, initialize
+from rpc import certificates
 
 
 class BootstrapTest(unittest.TestCase):
@@ -32,6 +33,17 @@ class BootstrapTest(unittest.TestCase):
         self.addCleanup(self.working.cleanup)
         self.state = Path(self.working.name) / "state"
         shutil.copytree(self.template, self.state)
+
+    def test_local_rpc_keys_are_server_only_and_repeatable(self):
+        items = certificates(self.state, "openssl", self.metadata)
+        self.assertEqual(len(items), 6)
+        self.assertEqual(items, certificates(self.state, "openssl", self.metadata))
+        validate(self.state, "dev", "openssl")
+        for item in items:
+            leaf = self.state / "rpc" / item["metadata"]["name"] / "tls.crt"
+            with self.assertRaises(ValueError):
+                openssl("openssl", "verify", "-CAfile", str(self.state / "authority/ca.crt"),
+                        "-purpose", "sslclient", str(leaf))
 
     def test_repeated_initialization_preserves_every_key_and_identity(self):
         before = {

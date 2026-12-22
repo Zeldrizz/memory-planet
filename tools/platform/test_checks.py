@@ -9,6 +9,7 @@ import yaml
 
 from config import Inputs, variables
 from schemas import documents, extract, json_schema
+from storage_capacity import prod_network
 from terraform import backends, local_release_inputs, check_node_groups
 
 
@@ -280,6 +281,38 @@ class PlannedHelmInputsTest(unittest.TestCase):
                         local_release_inputs(json.dumps(event), module)
             with self.assertRaisesRegex(ValueError, "no local"):
                 local_release_inputs(json.dumps({"type": "test_summary"}), module)
+
+
+class StorageNetworkTest(unittest.TestCase):
+    def test_explicit_profile_takes_precedence(self):
+        profile = {"primary_gbit": 50}
+        self.assertEqual(prod_network(Path("."), profile), (profile, "prod.tfvars"))
+
+    def test_offline_profile_must_be_unambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            module = Path(tmp)
+            (module / "tests").mkdir()
+            path = module / "tests/regional.tftest.hcl"
+            case = """
+run "private_link" {
+  variables {
+    environment = "prod"
+    storage_network = { primary_gbit = 40 }
+  }
+}
+"""
+            path.write_text(case)
+            network, source = prod_network(module, None)
+            self.assertEqual(source, "tests/regional.tftest.hcl")
+            self.assertEqual(network["primary_gbit"], 40)
+
+            path.write_text(case + case.replace("private_link", "another_link"))
+            with self.assertRaises(ValueError):
+                prod_network(module, None)
+
+            path.write_text(case.replace('"prod"', '"dev"'))
+            with self.assertRaises(ValueError):
+                prod_network(module, None)
 
 
 if __name__ == "__main__":

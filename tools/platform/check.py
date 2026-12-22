@@ -21,10 +21,13 @@ from schemas import documents, extract, kubernetes_crd
 from sizing import check as check_sizing
 from storage_capacity import check as check_storage_capacity
 from storage_capacity import check_transport as check_storage_transport
+from storage_capacity import prod_network
 from monitoring import check as check_monitoring
 from network_capacity import check as check_network_capacity
 from journal import validate as validate_journal
 from gitops import render_application
+from operations import check_routes, check_scrape, select
+from prometheus_rules import check_rules
 from terraform import backends
 from terraform import check as check_terraform
 
@@ -93,10 +96,17 @@ def render(
         KUBERNETES_VERSION,
         "--include-crds",
     ]
+    parameters = []
     for path in values:
-        arguments.extend(["-f", str(path)])
+        parameters.extend(["-f", str(path)])
     for value in overrides:
-        arguments.extend(["--set-string", value])
+        parameters.extend(["--set-string", value])
+    strict = ["--strict"] if chart.is_dir() else []
+    command(
+        "helm", "lint", *strict, str(chart), "--namespace", namespace,
+        "--kube-version", KUBERNETES_VERSION, *parameters,
+    )
+    arguments.extend(parameters)
     if upgrade:
         arguments.append("--is-upgrade")
     raw = command(*arguments)
@@ -195,6 +205,8 @@ def validate_rollout(parsed: list[dict], profiles: dict, environment: str) -> No
         proxy = json.loads(annotations["proxy.istio.io/config"])
         pod = template["spec"]
         container = pod["containers"][0]
+        if container["resources"] != profiles[role]["resources"]:
+            raise ValueError(f"rendered requests or limits differ from {environment} values: {role}")
         if (
             not selector.items() <= template["metadata"]["labels"].items()
             or annotations["sidecar.istio.io/nativeSidecar"] != "true"
@@ -299,7 +311,7 @@ def validate_application(
             monitor["endpoints"]
             != [
                 {
-                    "port": "diagnostics",
+                    "port": "http-metrics",
                     "path": "/metrics",
                     "interval": "15s",
                     "scrapeTimeout": "5s",
@@ -423,7 +435,10 @@ def validate_application(
             "journal peer egress must be scoped to its private namespace and coordinator"
         )
     gateways = [item for item in parsed if item["kind"] == "Gateway"]
-    routes = [item for item in parsed if item["kind"] == "VirtualService"]
+    routes = [
+        item for item in parsed
+        if item["kind"] == "VirtualService" and item["spec"]["gateways"] != ["mesh"]
+    ]
     if len(gateways) != 1 or len(routes) != 1:
         raise ValueError("application must expose one explicit public HTTPS route")
     hostname = profiles["gateway"]["hostname"]
@@ -459,7 +474,6 @@ def bootstrap_charts(environment: str, work: Path):
     charts = ROOT / "deploy/charts"
     bootstrap = charts / "bootstrap"
     bootstrap_values = bootstrap / f"values-{environment}.yaml"
-    command("helm", "lint", "--strict", str(bootstrap), "-f", str(bootstrap_values))
     profiles = yaml.safe_load(
         (ROOT / "deploy/memoryplanet" / f"values-{environment}.yaml").read_text()
     )
@@ -606,7 +620,6 @@ def cache_charts(environment: str, work: Path):
     charts = ROOT / "deploy/charts"
     chart = charts / "cache"
     values = chart / f"values-{environment}.yaml"
-    command("helm", "lint", "--strict", str(chart), "-f", str(values))
     stages = yaml.safe_load((chart / "values.yaml").read_text()) | yaml.safe_load(
         values.read_text()
     )
@@ -641,7 +654,7 @@ def local_charts(environment: str, work: Path):
     charts = ROOT / "deploy/charts"
     plans = [
         ("memoryplanet", ROOT / "deploy/memoryplanet", "memoryplanet-app"),
-        ("memoryplanet-gitops", charts / "gitops", "argocd"),
+        ("memoryplanet-gitops", ROOT / "deploy/argocd", "argocd"),
         ("memoryplanet-foundation", charts / "foundation", "kube-system"),
         (
             "memoryplanet-security-profiles",
@@ -662,8 +675,6 @@ def local_charts(environment: str, work: Path):
         cloud = variables(platform, environment)
         addresses.write_text(yaml.safe_dump({"addresses": cloud["additional_ingress_ips"]}))
         values = [platform / "gateway-values-prod.yaml", profile, addresses]
-        arguments = [argument for value in values for argument in ("-f", str(value))]
-        command("helm", "lint", "--strict", str(chart), *arguments)
         path = work / f"{name}-{environment}.yaml"
         rendered.append((path, render(name, chart, "istio-ingress", values, path)))
     else:
@@ -672,12 +683,11 @@ def local_charts(environment: str, work: Path):
             raise ValueError("additional ingress addresses must be absent in dev")
     for name, chart, namespace in plans:
         values = chart / f"values-{environment}.yaml"
-        command("helm", "lint", "--strict", str(chart), "-f", str(values))
         path = work / f"{name}-{environment}.yaml"
         parsed = render(name, chart, namespace, [values], path)
         rendered.append((path, parsed))
         if name == "memoryplanet-gitops":
-            (app,) = [item["spec"] for item in parsed if item["kind"] == "Application"]
+            app = select(parsed, "Application", "memoryplanet")
             if "automated" in app["syncPolicy"] or app["source"]["helm"]["valueFiles"] != [
                 f"values-{environment}.yaml"
             ]:
@@ -701,8 +711,6 @@ def local_charts(environment: str, work: Path):
             if name == "regional-foundation"
             else f"values-{environment}.yaml"
         )
-        arguments = [arg for value in overrides for arg in ("--set-string", value)]
-        command("helm", "lint", "--strict", str(chart), "-f", str(chart / profile), *arguments)
         path = work / f"{name}-{environment}.yaml"
         parsed = render(
             "memoryplanet-foundation"
@@ -748,10 +756,6 @@ def planned_local_charts(releases: list[dict], work: Path):
         if release["resource"] == "gitops":
             inputs = yaml.safe_load(release["values"][0])
             environment = inputs["environment"]
-            if environment not in gitops_profiles:
-                command(
-                    "helm", "lint", "--strict", str(release["chart"]), "-f", str(values[0])
-                )
             gitops_profiles.add(environment)
             application = render_application(ROOT, work, prefix, parsed, inputs, render)
             profile = ROOT / "deploy/memoryplanet" / f"values-{environment}.yaml"
@@ -790,6 +794,10 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         "--skip-refresh",
     )
     rendered = []
+    monitoring = [
+        (path, documents(path.read_text()))
+        for path in sorted((ROOT / "monitoring").glob("*/*.yaml"))
+    ]
     for environment in ("dev", "prod"):
         cloud = variables(ROOT / "infra/terraform", environment)
         report["s3_capacity"][environment] = check_storage_capacity(ROOT, cloud)
@@ -818,6 +826,11 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
             and not path.name.startswith("regional-")
             for item in parsed
         ]
+        check_routes(ROOT, applications)
+        check_scrape(
+            installed, applications, [item for _, items in monitoring for item in items]
+        )
+        command("istioctl", "validate", "-f", str(work / f"memoryplanet-{environment}.yaml"))
         capacity = check_capacity(installed, cloud)
         if environment == "prod":
             report["network_capacity"] = check_network_capacity(
@@ -825,11 +838,14 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
                 installed,
                 cloud["node_groups"]["application"]["nodes_per_zone"],
             )
+            storage, source = prod_network(ROOT / "infra/terraform", cloud["storage_network"])
+            report["storage_network_source"] = source
+            architecture = ROOT / "docs/2-architecture.md"
             report["network_capacity"].update(
-                check_storage_transport(
-                    ROOT / "docs/2-architecture.md", stores, cloud["storage_network"]
-                )
+                check_storage_transport(architecture, stores, storage)
             )
+            report["s3_nat_comparison"] = check_storage_transport(architecture, stores, None)
+            print(f"Расчёт сети S3 для prod по infra/terraform/{source}. Общий NAT проверен отдельно.")
         capacity_path = work / f"capacity-{environment}.json"
         capacity_path.write_text(json.dumps(capacity, indent=2) + "\n")
         report["capacity"][environment] = {
@@ -869,6 +885,8 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
     if not skip_terraform:
         report["terraform"], planned = check_terraform(ROOT, work, command)
         rendered.extend(planned_local_charts(planned, work))
+    rendered.extend(monitoring)
+    report["rule_specs"] = check_rules(rendered, work, command)
     for _, parsed in rendered:
         extract(parsed, schemas)
     for path, parsed in rendered:
@@ -896,21 +914,23 @@ def run(state: Path, chart_cache: Path, skip_terraform: bool) -> Path:
         report["manifests"].append(
             {"file": path.name, "resources": len(parsed), "result": "passed"}
         )
+    shortfalls = [
+        path for path, estimate in report["network_capacity"].items()
+        if estimate["status"] == "insufficient"
+    ]
+    if shortfalls:
+        raise ValueError("Недостаточная пропускная способность для prod: " + ", ".join(shortfalls))
+
     report_path = work / "result.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")
     (state / "last-run.json").write_text(
         json.dumps({"report": str(report_path)}) + "\n"
     )
     print(
-        f"Validated {len(rendered)} rendered releases. No Kubernetes resource schema was skipped.",
+        f"Наборов манифестов: {len(rendered)}. Объектов: {sum(len(items) for _, items in rendered)}. "
+        f"Наборов правил Prometheus: {report['rule_specs']}. Пропущенных схем нет.",
         flush=True,
     )
-    shortfalls = [
-        path for path, estimate in report["network_capacity"].items()
-        if estimate["status"] == "insufficient"
-    ]
-    if shortfalls:
-        print("Production network capacity shortfalls: " + ", ".join(shortfalls), flush=True)
     print(f"Report: {report_path}", flush=True)
     return report_path
 
@@ -931,7 +951,7 @@ def main() -> int:
         help="Check manifests only; the report records this omission",
     )
     args = parser.parse_args()
-    for binary in ("helm", "kubeconform", "terraform"):
+    for binary in ("istioctl", "promtool", "helm", "kubeconform", "terraform"):
         if shutil.which(binary) is None and (
             binary != "terraform" or not args.skip_terraform
         ):

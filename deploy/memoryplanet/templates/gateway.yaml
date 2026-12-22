@@ -18,24 +18,7 @@ spec:
         mode: SIMPLE
         credentialName: {{ .Values.gateway.credentialSecret }}
         minProtocolVersion: TLSV1_3
----
-apiVersion: networking.istio.io/v1
-kind: VirtualService
-metadata:
-  name: memoryplanet-public
-  namespace: {{ .Release.Namespace }}
-spec:
-  hosts: [{{ .Values.gateway.hostname | quote }}]
-  gateways: [{{ printf "%s/memoryplanet-public" .Values.gateway.namespace | quote }}]
-  http:
-    - route:
-        - destination:
-            host: web-bff.{{ .Release.Namespace }}.svc.cluster.local
-            port: {number: 8080}
-      # Streaming media can outlive an ordinary API request. The BFF and its
-      # internal clients retain their own cancellation and operation deadlines.
-      timeout: 0s
-      retries: {attempts: 0}
+{{- end }}
 ---
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
@@ -45,6 +28,19 @@ metadata:
 spec:
   host: web-bff.{{ .Release.Namespace }}.svc.cluster.local
   trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    connectionPool:
+      tcp:
+        maxConnections: 256
+      http:
+        http1MaxPendingRequests: 128
+        http2MaxRequests: 512
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 20
     tls:
       mode: ISTIO_MUTUAL
 ---
@@ -73,4 +69,3 @@ spec:
   portLevelMtls:
     9090:
       mode: DISABLE
-{{- end }}
